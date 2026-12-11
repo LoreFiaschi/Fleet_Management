@@ -34,6 +34,12 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 CASE = HERE.parents[1]                  # .../case_study
 REPO = CASE.parent
+try:
+    import fleet_management  # noqa: F401
+except ImportError:
+    sys.path.insert(0, str(REPO / "src"))
+from fleet_management.degradation_model.gamma import sharp_cap
+from fleet_management.degradation_model.inverse_gaussian import ig_mean_cap
 FEATURES_CSV = CASE / "zurich_city_line_features.csv"
 
 # ---------------------------------------------------------------------------
@@ -87,7 +93,8 @@ TIRE_RHO = {"steer": 0.2, "driveN": 0.2, "driveR": 0.15}
 TIRE_CREP_P = {"steer": 2.0, "driveN": 4.0, "driveR": 2.0}                         # multiples of P
 TIRE_CR_P = {"steer": 0.08, "driveN": 0.16, "driveR": 0.19}                        # per mm, multiples of P
 TIRE_ETA = 0.09
-TIRE_MU0_STEP = 0.1
+TIRE_MU0_STAGGER = 5                            # mu_0 = ((i - 1) mod 5) / 5 of the reliability cap
+DEPOT_WINDOWS = (1, 2, 4, 8, 13)                # periods w of the table "Depot capacity"
 
 # Weekly design (design s. 8.1)
 WEATHER_CSV = CASE / "data" / "zurich_weekly_temperature.csv"
@@ -387,7 +394,8 @@ def build(args):
             rho[i, c] = TIRE_RHO[kind]
             c_rep[i, c] = TIRE_CREP_P[kind] * P
             c_r[i, c] = TIRE_CR_P[kind] * P
-            mu0[i, c] = ((i % 5) * TIRE_MU0_STEP) * TIRE_TAU[kind]      # (((i - 1) mod 5) / 10) tau, i from 1
+            cap_il = ig_mean_cap(TIRE_ETA, TIRE_TAU[kind], eps)
+            mu0[i, c] = ((i % TIRE_MU0_STAGGER) / TIRE_MU0_STAGGER) * cap_il                        # (((i - 1) mod 5) / 5) cap, i from 1
             allow_rep[i, c] = True
             allow_repl[i, c] = True
 
@@ -597,7 +605,8 @@ def report_text(args, data, ctx):
         ("Tire price P (EUR)", f"{args.tire_price:g}", "our estimate (argument)"),
         ("Tire C_rep per set", "steer 2P; drive N 4P; drive R 2P", "our estimate"),
         ("Tire C_R per mm and set", "steer 0.08P; drive N 0.16P; drive R 0.19P", "our estimate (dossier: 0.192P for drive R)"),
-        ("Tire mu_0", "(((i - 1) mod 5) / 10) tau, i from 1", "our design"),
+        ("Tire mu_0", "(((i - 1) mod 5) / 5) cap, i from 1, cap = ig_mean_cap(eta, tau, epsilon) of the cell "
+                      "(0, 0.2, 0.4, 0.6, 0.8 of the cap); inert cell 0", "our design"),
         ("Inert cell (tires drive 2 of HESS and MAN 12 E)", "tau 1, mu 0, mu_0 0, both flags false, C_rep = C_R = 0, eta 0.09, rho 1",
          "our design"),
         ("epsilon", f"{args.epsilon:g} for every component", "user decision (s. 9)"),
@@ -776,6 +785,97 @@ def report_text_week(args, data, ctx, rows):
 
 
 # ---------------------------------------------------------------------------
+# Depot capacity and reliability cap (no Gurobi)
+# ---------------------------------------------------------------------------
+def _arr(x):
+    """Nested list of the input mapping to a float array (None -> nan)."""
+    return np.array(x, dtype=float)
+
+
+def depot_capacity(data):
+    """Depot periods that the tire cells need against the free bus-periods (as in depot_need.py).
+
+    A tire cell goes from its reset state to the cap in n = (cap - reset) / inc periods, inc the mean of its
+    profile over the eligible lines and the operating periods; it needs periods_per_year / n interventions a year.
+    The cells of a bus are synchronised (one depot period serves all): the bus needs the maximum over its cells.
+    Returns a dict with the free bus-periods and the arrays per bus.
+    """
+    F, L, eps = data["F"], data["L"], float(data["epsilon"])
+    week = data.get("cycles") is not None
+    per_year = WEEKS if week else 365
+    demand = int(_arr(data["vehicles_per_mission"]).sum(axis=0).max())
+    free = F - demand
+    mu, elig = _arr(data["mu"]), np.array(data["eligible"], dtype=bool)
+    mu_0, reset = _arr(data["mu_0"]), float(data["replacement_mu"])
+    need, first = np.zeros(F), np.full(F, np.inf)
+    for i in range(F):
+        for l in range(L):
+            if data["model"][i][l] != "inverse_gaussian" or not data["allow_replacement"][i][l]:
+                continue
+            cap = ig_mean_cap(data["eta"][i][l], data["tau"][i][l], eps)
+            inc = float(mu[i, l][elig[i]].mean())
+            if inc <= 0:
+                continue
+            need[i] = max(need[i], per_year / ((cap - reset) / inc))
+            first[i] = min(first[i], (cap - mu_0[i, l]) / inc)
+    return dict(F=F, demand=demand, free=free, per_year=per_year, need=need, first=first, week=week)
+
+
+def depot_section(data, number):
+    """Section "Depot capacity" of the report, as lines of text."""
+    d = depot_capacity(data)
+    unit = "week" if d["week"] else "day"
+    free, py, need, first = d["free"], d["per_year"], d["need"], d["first"]
+    out = [f"## {number}. Depot capacity\n"]
+    out.append(f"Unit of a period: one {unit}; {py} periods a year. Tire cells only; the tires of a bus are served "
+               f"together (the cells of a bus are synchronised).\n")
+    out.append(f"- **Free bus-periods.** F = {d['F']}, demand {d['demand']}: {free} free per period, {free * py} per year.")
+    out.append(f"- **Depot periods the tires need per year.** Total {need.sum():.1f} for the fleet (per bus "
+               f"{need.min():.2f} to {need.max():.2f}); free {free * py}.\n")
+    out.append("Buses whose first tire intervention is due within w periods, against the free slots in that time:\n")
+    out.append("| w (periods) | Buses due within w | Free slots (free x w) |\n|---|---|---|")
+    for w in DEPOT_WINDOWS:
+        out.append(f"| {w} | {int((first <= w).sum())} | {free * w} |")
+    out.append("")
+    return out
+
+
+def cap_check(data):
+    """Cells whose mu_0 exceeds the reliability cap that the generator can compute; buses due in period 1.
+
+    Inverse Gaussian cells: ig_mean_cap(eta, tau, epsilon). Gamma cells: sharp_cap(beta tau, epsilon) / beta,
+    beta = gamma_beta of the cell. Other models (rainflow) have no cap here. Returns (lines of text, number above).
+    """
+    F, L, eps = data["F"], data["L"], float(data["epsilon"])
+    counts = {"inverse_gaussian": [0, 0, 0.0], "gamma": [0, 0, 0.0]}      # cells, above, max mu_0 / cap
+    for i in range(F):
+        for l in range(L):
+            m = data["model"][i][l]
+            tau, mu_0 = data["tau"][i][l], data["mu_0"][i][l]
+            if m == "inverse_gaussian":
+                cap = ig_mean_cap(data["eta"][i][l], tau, eps)
+            elif m == "gamma":
+                beta = data["gamma_beta"][i][l]
+                cap = sharp_cap(beta * tau, eps) / beta
+            else:
+                continue
+            c = counts[m]
+            c[0] += 1
+            c[1] += int(mu_0 > cap)
+            c[2] = max(c[2], mu_0 / cap)
+    above = counts["inverse_gaussian"][1] + counts["gamma"][1]
+    out = [f"reliability cap check: cells with mu_0 above the cap = {above} (must be 0); "
+           f"inverse Gaussian: {counts['inverse_gaussian'][0]} cells, {counts['inverse_gaussian'][1]} above, max mu_0/cap "
+           f"{counts['inverse_gaussian'][2]:.3f}; Gamma: {counts['gamma'][0]} cells, {counts['gamma'][1]} above, "
+           f"max mu_0/cap {counts['gamma'][2]:.3f}"]
+    d = depot_capacity(data)
+    due = int((d["first"] <= 1).sum())
+    out.append(f"buses due in the first period: {due} against {d['free']} free slots "
+               f"({'ok' if due <= d['free'] else 'MORE DUE THAN FREE'})")
+    return out, above
+
+
+# ---------------------------------------------------------------------------
 # Checks (no Gurobi)
 # ---------------------------------------------------------------------------
 def run_checks(path):
@@ -919,21 +1019,29 @@ def main(argv=None):
     out_path.parent.mkdir(parents=True, exist_ok=True)
     write_input(data, out_path)
     report_path = out_path.with_name(out_path.stem + "_report.md")
-    text = report_text(args, data, ctx)
+    week = args.period == "week"
+    text = report_text(args, data, ctx) + "\n".join(depot_section(data, 5 if week else 6)) + "\n"
     report_path.write_text(text, encoding="utf-8", newline="\n")
     print(f"wrote {out_path} ({out_path.stat().st_size} bytes) and {report_path}")
-    ok = True
+    cap_lines, above = cap_check(data)
+    for ln in cap_lines:
+        print(ln)
+    ok = above == 0
+    lines = list(cap_lines)
     if not args.no_check:
         try:
-            lines, ok = run_checks(out_path)
+            more, ok_checks = run_checks(out_path)
         except Exception as e:                       # report the failure, do not hide it
-            lines, ok = [f"check failed: {type(e).__name__}: {e}"], False
-        for ln in lines:
+            more, ok_checks = [f"check failed: {type(e).__name__}: {e}"], False
+        for ln in more:
             print(ln)
+        lines += more
+        ok = ok and ok_checks
+    if lines:
         with open(report_path, "a", encoding="utf-8", newline="\n") as f:
-            f.write(f"\n## {5 if args.period == 'week' else 6}. Checks after writing\n\n" + "\n".join("- " + ln.strip() if not ln.startswith("  ") else "  - " + ln.strip()
+            f.write(f"\n## {6 if week else 7}. Checks after writing\n\n" + "\n".join("- " + ln.strip() if not ln.startswith("  ") else "  - " + ln.strip()
                                                                    for ln in lines) + "\n")
-    return 0 if ok else 1
+    return 0 if (ok or args.no_check) else 1
 
 
 if __name__ == "__main__":

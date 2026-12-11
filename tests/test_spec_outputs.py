@@ -40,6 +40,10 @@ RESULT_KEYS = (
     "projected_evaluation_cost", "evaluation_objective", "component_costs",
     "performance", "optimization_progress", "warm_start", "relaxation_warm_start",
 )
+CYCLE_KEYS = (
+    "mu_cycles", "v_cycles", "R_cycles", "K_cycles", "g_mu_cycles", "g_v_cycles", "g_R_cycles", "g_K_cycles",
+    "r_cycles", "z_cycles", "idle_cycles",
+)  # written only when some C_il > 1 (spec, Result Dictionary); "cycles" itself is always written
 Y_KEYS = ("y_mu", "y_v", "y_R", "y_K", "y_g_mu", "y_g_v", "y_g_R", "y_g_K")   # start of the repetition, F x L
 SOLUTION_KEYS = ("x", "m", "r", "idle", "mu", "v", "z", "R", "K", "g_mu", "g_v", "g_R", "g_K") + Y_KEYS + ("u",)  # 1730-1740
 COST_KEYS = (
@@ -142,6 +146,16 @@ def _grid(value, F, L):
         return [list(row) for row in value]
     assert len(value) == L
     return [list(value) for _ in range(F)]
+
+
+def _has_cycles(data):
+    """True if some cell of the input has cycles > 1."""
+    return bool(np.any(np.asarray(data.get("cycles", 1)) > 1))
+
+
+def _expected_keys(data):
+    """The keys of a solved result: the 11 keys of the cycles only if some C_il > 1."""
+    return set(RESULT_KEYS) if _has_cycles(data) else set(RESULT_KEYS) - set(CYCLE_KEYS)
 
 
 def _sizes(data):
@@ -316,7 +330,7 @@ def test_result_keys_shapes_and_problem_entries(name, changes):
     res, _, data = _solved(name, changes)
     F, M, L, H1, H2 = _sizes(data)
     T = H1 + H2
-    assert set(res) == set(RESULT_KEYS)
+    assert set(res) == _expected_keys(data)
     assert res["status"] == "optimal"
     assert (res["F"], res["M"], res["L"], res["H1"], res["H2"], res["T"]) == (F, M, L, H1, H2, T)
     assert list(np.atleast_1d(res["H"])) == list(np.atleast_1d(data["H"]))
@@ -485,10 +499,11 @@ def test_z_on_transitory_days_in_operating_average_mode():
 def test_infeasible_input_has_no_solution():
     """Spec 1759 and 1201-1205: W cells, no replacement, a mission in the operating phase: infeasible."""
     res, _ = _solved_infeasible()
+    data = yaml.safe_load((DATA / "infeasible_wiener.yaml").read_text(encoding="utf-8"))
     assert res["status"] in ("infeasible", "inf_or_unbounded")
     for key in SOLUTION_KEYS + COST_KEYS + ("objective", "mip_gap"):
         assert res[key] is None, key
-    assert set(res) == set(RESULT_KEYS)
+    assert set(res) == _expected_keys(data)
     assert isinstance(res["performance"], dict)  # 1750: the reports are always present
     assert isinstance(res["optimization_progress"], list)
 
@@ -630,7 +645,11 @@ def test_hdf5_layout_of_a_solved_fleet():
         shapes = {key: (F, L, T) for key in HDF5_DATASETS}
         shapes.update({"x": (F, M + 1, T), "step_costs": (T,), "tau": (F, L), "mu_0": (F, L), "v_0": (F, L)})
         shapes.update({key: (F, L) for key in Y_KEYS})
+        shapes["cycles"] = (F, L)   # the cycles of each cell; the *_cycles datasets are absent without C_il > 1
+        assert not any(key in f for key in CYCLE_KEYS)
         for key in HDF5_DATASETS:
+            if key in CYCLE_KEYS:
+                continue
             assert key in f and key not in f.attrs, key
             assert f[key].dtype == np.float64, key
             assert f[key].shape == shapes[key], key
@@ -753,9 +772,9 @@ def test_round_trip_of_a_solved_result(ext):
     """Spec 1883: the writer and read_result agree for the three formats (arrays equal with NaN equal, scalars equal)."""
     res, out, _ = _solved("mixed_example", {"time_limit": 60}, ext)
     back = read_result(out)
-    assert set(back) == set(RESULT_KEYS)
+    assert set(back) == set(RESULT_KEYS)   # read_result returns every key of the table, None if absent
     for key in RESULT_KEYS:
-        assert _same(res[key], back[key]), key
+        assert _same(res.get(key), back[key]), key
 
 
 # ---------------------------------------------------------------------------

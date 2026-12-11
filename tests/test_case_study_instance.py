@@ -73,6 +73,26 @@ def test_inert_cells_have_zero_increments(generated):
     _check_inert_cells(cfg)
 
 
+def _check_tire_mu_0(cfg):
+    """Tire mu_0 = (((i - 1) mod 5) / 5) cap: 0, 0.2, ..., 0.8 of the inverse Gaussian mean cap, never above it."""
+    from fleet_management.degradation_model.inverse_gaussian import ig_mean_cap
+    two_axle = np.arange(cfg.F) < 15 + 22
+    for i in range(cfg.F):
+        for l in (STEER, DRIVE1, DRIVE2):
+            if l == DRIVE2 and two_axle[i]:
+                continue                                   # inert cell, mu_0 = 0 (see _check_inert_cells)
+            cap = ig_mean_cap(cfg.eta[i, l], cfg.tau[i, l], cfg.epsilon[i, l])
+            assert cfg.mu_0[i, l] == pytest.approx(((i % 5) / 5) * cap, rel=1e-8)
+            assert cfg.mu_0[i, l] <= 0.8 * cap * (1 + 1e-8)
+    assert cfg.mu_0[0, STEER] == 0.0
+    assert cfg.mu_0[1, STEER] < cfg.mu_0[2, STEER] < cfg.mu_0[3, STEER] < cfg.mu_0[4, STEER]
+
+
+def test_tire_mu_0_is_staggered_below_the_cap(generated):
+    _, _, cfg = generated
+    _check_tire_mu_0(cfg)
+
+
 # ---------------------------------------------------------------------------
 # Weekly mode (design s. 8.1): --period week --H1 13, spec version 1.2
 # ---------------------------------------------------------------------------
@@ -120,3 +140,19 @@ def test_week_mu_off_positive_only_on_the_battery(generated_week):
 def test_week_inert_cells_have_zero_increments(generated_week):
     _, _, cfg = generated_week
     _check_inert_cells(cfg)
+
+
+def test_week_tire_mu_0_is_staggered_below_the_cap(generated_week):
+    _, _, cfg = generated_week
+    _check_tire_mu_0(cfg)
+
+
+def test_week_depot_capacity_and_cap_check(generated_week):
+    module, path, cfg = generated_week
+    report = path.with_name("week_report.md").read_text(encoding="utf-8")
+    assert "Depot capacity" in report and "cells with mu_0 above the cap = 0" in report
+    data = module.build(module.parse_args(["--period", "week", "--H1", "13", "--out", str(path)]))[0]
+    lines, above = module.cap_check(data)
+    assert above == 0
+    cap = module.depot_capacity(data)
+    assert cap["free"] == 4 and (cap["first"] <= 1).sum() <= cap["free"]

@@ -86,7 +86,11 @@ silicon IGBT and silicon-carbide inverters; N and R = new and retreaded tires.
   C_rep per set = 2P (steer), 4P (drive N, twin tires), 2P (drive R: four retreads at half price);
   C_R per mm and set = 0.08P, 0.16P, 0.19P (`types_tires.md`).
 - No off-mission increment (`types_tires.md`, calendar ageing not relevant to tread wear).
-- Initial state, staggered so that the buses do not all wear out together: mu_0 = (((i - 1) mod 5) / 10) * tau.
+- Initial state, staggered so that the buses do not all wear out together: mu_0 = (((i - 1) mod 5) / 5) * cap, where
+  cap is the inverse Gaussian mean cap of the cell (0.396 tau at epsilon 1e-3 and eta 0.09). So every tire set starts
+  below its cap, at 0, 0.2, 0.4, 0.6 or 0.8 of it. With a start of up to 0.4 tau, 13 buses of the weekly instance
+  started above the cap and needed a depot week in week 1, with 4 buses free: the model was infeasible (Euler job
+  24483964, 11 Dec 2026).
 - The inert cell "tires drive 2" of the two-axle buses: tau 1, mu 0 on every mission, mu_0 0, both flags false,
   C_rep and C_R 0, model inverse Gaussian with eta 0.09.
 

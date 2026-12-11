@@ -126,7 +126,7 @@ def test_extract_solution_reports_a_non_finite_bound_as_none(bound):
         opts={"objective_mode": "evaluation_total", "evaluation_horizon": 2},
     )
     cfg = SimpleNamespace(
-        model=np.array([["gaussian"]]), component_names=["c"], tau=1.0, mu_0=0.0, v_0=0.0,
+        F=1, L=1, model=np.array([["gaussian"]]), component_names=["c"], tau=1.0, mu_0=0.0, v_0=0.0,
         bound_method=np.array([[""]]), repair_model=np.array([["ard1"]]),
         reliability_impl=np.array([["exact"]]), encoding=np.array([["bigm"]]), H=[1, 1],
     )

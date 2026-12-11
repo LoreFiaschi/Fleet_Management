@@ -61,6 +61,14 @@ weekday demand is 61 buses, so `F = 65 > max_k sum_j d_jk` and the input check o
 - Profiles: operating `(F, L, M, 52)`, transitory `(F, L, M, H1)` (always written); `C_M` is paid per depot week (600).
 - Initial states: 3.75 years x 52 x the mean weekly increment over the eligible lines and the 52 weeks (battery at
   most 0.15, inverter at most 0.5 tau).
+- Tire `mu_0` (both modes): `(((i - 1) mod 5) / 5) cap`, `i` from 1, with `cap = ig_mean_cap(eta, tau, epsilon)` of the
+  cell (0, 0.2, 0.4, 0.6 and 0.8 of the cap), so that no tire cell starts above its reliability cap; the inert cell has 0.
+- The report has the section "Depot capacity" (both modes): the free bus-periods per period and per year, the depot
+  periods that the tires need per year (the cells of a bus synchronised) and, for w = 1, 2, 4, 8, 13 periods, the buses
+  whose first tire intervention is due within w against the free slots. After writing, the script prints and appends to
+  the report a cap check: the number of cells whose `mu_0` exceeds the reliability cap that it can compute (inverse
+  Gaussian tires; Gamma battery, `sharp_cap(beta tau, epsilon) / beta`; must be 0) and the buses due in the first period
+  against the free slots. With `--no-check` the exit code ignores the checks.
 - The report lists the parameters with their basis, the increments of line 70 in weeks 3, 15, 33 and 45 and the
   eligible buses per line.
 - The checks use the cycles: the greedy warm start returns `r_cycles`; the minimal result for the structural validator
@@ -75,5 +83,9 @@ weekday demand is 61 buses, so `F = 65 > max_k sum_j d_jk` and the input check o
 PYTHONPATH=src python case_study/scripts/instance/build_instance.py --H1 7 --H2 28 --out instance.yaml
 PYTHONPATH=src python case_study/scripts/instance/build_instance.py --period week --H1 13 --out week.h5
 ```
+
+`solve_case.py INPUT [--time-limit S] [--threads N] [--iis]` solves an input (Gurobi needed). With `--iis`, an
+infeasible status is followed by an irreducible infeasible subsystem, written to `<input stem>_iis.ilp` beside the
+input, with a summary by row-name prefix, cell and day.
 
 The test `tests/test_case_study_instance.py` runs the generator with `--H1 7 --H2 7` and with `--period week --H1 13`.

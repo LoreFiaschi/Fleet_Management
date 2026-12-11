@@ -1,7 +1,7 @@
 #!/bin/bash
 # Solve one case-study input on Euler.
 # Run from /cluster/scratch/lfiaschi/fleet_management (it has src/ and logs/):
-#   sbatch --time=<limit+30 min> run_case.sbatch case_runs/week65.h5 [TIME_LIMIT_SECONDS]
+#   sbatch --time=<limit+30 min> run_case.sbatch case_runs/week65.h5 [TIME_LIMIT_SECONDS] [EXTRA_OPTIONS, e.g. --iis]
 # The --time below fits the default limit of 3600 s plus 30 minutes; for another limit, pass --time on the command line.
 #SBATCH --job-name=fm-case
 #SBATCH --ntasks=1
@@ -17,6 +17,7 @@ VENV=/cluster/home/lfiaschi/fleet_management/venv
 
 INPUT=${1:?usage: sbatch run_case.sbatch INPUT [TIME_LIMIT_SECONDS]}
 TIME_LIMIT=${2:-3600}
+EXTRA=${3:-}                     # extra options of solve_case.py, for example "--iis" (one word or quoted)
 
 echo "START $(date) job=$SLURM_JOB_ID node=$SLURMD_NODENAME pwd=$PWD input=$INPUT time_limit=$TIME_LIMIT"
 
@@ -42,7 +43,7 @@ if ! python -c "import gurobipy as gp; print(gp.gurobi.version()); m = gp.Model(
 fi
 
 rc=0
-python solve_case.py "$INPUT" --time-limit "$TIME_LIMIT" --threads "${SLURM_CPUS_PER_TASK:-32}" || rc=$?
+python solve_case.py "$INPUT" --time-limit "$TIME_LIMIT" --threads "${SLURM_CPUS_PER_TASK:-32}" $EXTRA || rc=$?
 
 echo "END $(date) exit=$rc"
 exit "$rc"

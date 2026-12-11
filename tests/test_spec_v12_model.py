@@ -495,6 +495,8 @@ def test_the_warm_start_sets_the_binaries_of_the_cycles():
               "r_cycles": r_cycles, "H1": H1, "H2": H2}
     report = base.apply_binary_warm_start(ctx, source, "start")
     assert report["applied"]
+    ctx.model.update()                                               # Gurobi reads a new Start only after the update
+    # virtual day of cycle c (1-based), operating day h (1..H2): H1 + (c - 1) * H2 + h - 1, so cycle 3, day 2 is 6
     assert ctx.r_rep[0, 0, 6].Start == 1.0 and ctx.r_rep[0, 0, 5].Start == 0.0
     assert ctx.r_rep[1, 1, 4].Start == 0.0                           # cycle 2 of cell (1, 1)
 
@@ -503,14 +505,14 @@ def test_the_warm_start_sets_the_binaries_of_the_cycles():
 # With a licensed Gurobi: a small solve
 # ---------------------------------------------------------------------------
 def _inverter_like(cycles):
-    """One train, one mission flown on the first operating day only, no repair.
+    """One train that flies, one train that cannot (F > M), one mission on the first operating day only, no repair.
 
     Day index 0 is the transitory day, 1 the operating day with the mission, 2 the operating
     day without it. A flight adds 0.3 to the mean (tau = 1, no variance), so a loop of three
     flights needs one replacement and a loop of one flight needs one in every repetition.
     """
-    return {"F": 1, "M": 1, "L": 1, "H": [1, 2], "model": "gaussian", "tau": 1.0,
-            "epsilon": 0.1, "mu_0": 0.0, "v_0": 0.0, "mu": 0.3, "v": 0.0,
+    return {"F": 2, "M": 1, "L": 1, "H": [1, 2], "eligible": [[True], [False]], "model": "gaussian", "tau": 1.0,
+            "epsilon": 0.1, "rho": 1.0, "mu_0": 0.0, "v_0": 0.0, "mu": 0.3, "v": 0.0,
             "vehicles_per_mission": [[1, 0]], "vehicles_per_mission_trans": [[0]],
             "allow_repair": False, "allow_replacement": True, "cycles": cycles,
             "reliability_impl": "exact", "C_M": 1.0, "C_R": 0.0, "C_rep": 3.0, "C_D": 0.0,
@@ -527,8 +529,8 @@ def test_an_inverter_like_cell_is_replaced_once_in_three_cycles(tmp_path):
     # C = 3: one replacement in the three cycles; the depot day is paid in every repetition
     assert three["objective"] == pytest.approx(1.0 + 3.0 / 3)
     r_cycles = three["r_cycles"]
-    assert r_cycles.shape == (1, 1, 3, 2)
-    assert r_cycles.sum() == 1.0
+    assert r_cycles.shape == (2, 1, 3, 2)                            # train 1 never flies: no replacement
+    assert np.nansum(r_cycles) == 1.0
     assert r_cycles[0, 0, :, 0].sum() == 0.0                         # no replacement on the flight day
     assert three["r"][0, 0, 1:].sum() == r_cycles[0, 0, 0].sum()     # `r` holds cycle 1
     assert three["J_op"] == pytest.approx(2.0) and three["J_initialization"] == pytest.approx(0.0)
@@ -542,7 +544,7 @@ def test_an_inverter_like_cell_is_replaced_once_in_three_cycles(tmp_path):
     # the file round trip keeps the four-dimensional arrays
     back = solver.read_result(tmp_path / "three.h5")
     np.testing.assert_allclose(back["mu_cycles"], three["mu_cycles"], atol=1e-9)
-    np.testing.assert_array_equal(back["cycles"], [[3]])
+    np.testing.assert_array_equal(back["cycles"], [[3], [3]])
     # a warm start from the result has the same objective
     again = solver.solve_mapping(_inverter_like(3), warm_start=three)
     assert again["objective"] == pytest.approx(three["objective"])
