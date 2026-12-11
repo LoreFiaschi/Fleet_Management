@@ -392,7 +392,7 @@ def _hand_result():
 
 def test_result_keys_and_hdf5_datasets_hold_the_start_keys():
     keys = list(solver.RESULT_KEYS)
-    assert len(keys) == len(set(keys)) == 59
+    assert len(keys) == len(set(keys)) == 71
     for key in Y_KEYS:
         assert key in keys and key in solver._HDF5_DATASET_KEYS, key
     # in the table the start keys follow the anchors and come before u

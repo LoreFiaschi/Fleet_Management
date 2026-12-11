@@ -25,17 +25,23 @@ import numpy as np
 
 from fleet_management.config import FleetConfig, _integer
 from fleet_management.degradation_model.gamma_utils.gamma_replay_validator import (
+    _UNSET,
     _array,
     _binary,
     _check_report_path,
     _check_tolerance,
-    _event,
     _finish,
     _increments,
+    _off_increments,
     _read_pair,
     _record,
     _schedule_violations,
+    cell_days,
+    cell_event,
+    cycle_tag,
     gamma_cells,
+    gamma_cycle_data,
+    saved_value,
 )
 from fleet_management.degradation_model.gamma_utils.gamma_tail_bound import (
     moschopoulos_tail_probability,
@@ -161,7 +167,10 @@ def validate_gamma_tail_bound_schedule(
     mu = _array(result, "mu", states, cells)
     g_mu = _array(result, "g_mu", states, ard1) if ard1 else None
     mu_inc, beta_inc = _increments(cfg)
-    global_violations = _schedule_violations(cfg, result, x, m, r)
+    mu_off, beta_off = _off_increments(cfg)
+    data = gamma_cycle_data(cfg, result, cells, tol_binary, ("mu",) + (("g_mu",) if any(
+        cfg.cycles[i, l] > 1 for i, l in ard1) else ()))
+    global_violations = _schedule_violations(cfg, result, x, m, r, data)
 
     maxima = dict.fromkeys(("reliability", "tracked_mean", "mean_anchor"), 0.0)
     maxima_tolerance = {"reliability": tol_reliability,
@@ -169,19 +178,19 @@ def validate_gamma_tail_bound_schedule(
                         "mean_anchor": float(tol_cell[cells[0]])}
     violations: list[dict[str, Any]] = []
     steps: list[dict[str, Any]] = []
-    repairs = replacements = 0
+    repairs = replacements = transitions = 0
     exact_tail_seconds = 0.0
     exact_tail_evaluations = total_series_terms = maximum_series_terms_used = 0
     maximum_remaining_mass = 0.0
     minimum_slack = math.inf
     worst_reliability = None
 
-    def check(i, l, k, event, field, expected, saved, error):
+    def check(i, l, k, event, field, expected, saved, error, cycle=_UNSET):
         tol = tol_reliability if field == "reliability" else float(tol_cell[i, l])
         if error > maxima[field]:
             maxima[field], maxima_tolerance[field] = error, tol
         if error > tol:
-            violations.append(_record(i, l, k, event, field, expected, saved, error))
+            violations.append(_record(i, l, k, event, field, expected, saved, error, cycle))
 
     for i, l in cells:
         anchored = str(cfg.repair_model[i, l]) == "ard1"
@@ -195,8 +204,11 @@ def validate_gamma_tail_bound_schedule(
         else:
             frozen, c_frozen = [], 0.0
             active, c_active = _seed(mu_0, beta_0, "initial", -1)
-        for k in range(T):
-            event = _event(x, m, r, i, l, k)
+        days = cell_days(cfg, i, l, data)
+        transitions += len(days)
+        for k, c in days:
+            tag = cycle_tag(data, i, l, c)
+            event = cell_event(x, m, r, data, i, l, k, c)
             if event == "replacement":
                 replacements += 1
                 seed, c_seed = _seed(float(cfg.replacement_mu[i, l]), beta_new, "replacement", k)
@@ -217,6 +229,10 @@ def validate_gamma_tail_bound_schedule(
                     mean, rate = float(mu_inc[i, l, j0, k]), float(beta_inc[i, l, j0, k])
                     if mean > 0.0:
                         active.append(ExactGammaTerm(mean * rate, rate, f"mission_{j0 + 1}", k))
+            else:                                     # idle: the off-mission term
+                mean, rate = float(mu_off[i, l, k]), float(beta_off[i, l, k])
+                if mean > 0.0:
+                    active.append(ExactGammaTerm(mean * rate, rate, "off_mission", k))
 
             terms = frozen + active
             constant = c_frozen + c_active
@@ -233,14 +249,15 @@ def validate_gamma_tail_bound_schedule(
             frozen_mean = c_frozen + sum(t.mean for t in frozen)
             upper = tail["upper_bound"]
             slack = eps - upper
-            saved = float(mu[i, l, k])
-            check(i, l, k, event, "reliability", eps, upper, max(0.0, upper - eps))
-            check(i, l, k, event, "tracked_mean", exact_mean, saved, max(0.0, exact_mean - saved))
+            saved = saved_value(mu, data, "mu", i, l, k, c)
+            check(i, l, k, event, "reliability", eps, upper, max(0.0, upper - eps), tag)
+            check(i, l, k, event, "tracked_mean", exact_mean, saved, max(0.0, exact_mean - saved),
+                  tag)
             saved_anchor = None
             if anchored:
-                saved_anchor = float(g_mu[i, l, k])
+                saved_anchor = saved_value(g_mu, data, "g_mu", i, l, k, c)
                 check(i, l, k, event, "mean_anchor", frozen_mean, saved_anchor,
-                      max(0.0, frozen_mean - saved_anchor))
+                      max(0.0, frozen_mean - saved_anchor), tag)
 
             step = {
                 "i": i, "l": l, "k": k, "event": event, "epsilon": eps,
@@ -253,6 +270,8 @@ def validate_gamma_tail_bound_schedule(
                 "series_terms": tail["series_terms"],
                 "reliability_slack": slack,
             }
+            if tag is not _UNSET:
+                step["cycle"] = tag
             if include_steps or slack < minimum_slack:
                 step["terms"] = ([{**t.as_dict(), "part": "frozen"} for t in frozen]
                                  + [{**t.as_dict(), "part": "active"} for t in active])
@@ -268,7 +287,7 @@ def validate_gamma_tail_bound_schedule(
         "dimensions": {"F": F, "M": M, "L": L, "H1": cfg.H1, "H2": cfg.H2, "T": T},
         "gamma_cells": len(cells),
         "gamma_ard1_cells": len(ard1),
-        "transitions_checked": len(cells) * T,
+        "transitions_checked": transitions,
         "repairs": repairs,
         "replacements": replacements,
         "tolerance": report_tolerance(cfg, single),

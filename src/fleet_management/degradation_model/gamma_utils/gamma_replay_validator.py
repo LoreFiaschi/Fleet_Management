@@ -21,7 +21,7 @@ from typing import Any
 import numpy as np
 import yaml
 
-from fleet_management.config import FleetConfig, _lookup, load_config, read_input
+from fleet_management.config import FleetConfig, _lookup, load_config, off_profile, read_input
 from fleet_management.solver import _to_plain, read_result
 from fleet_management.validation.tolerance import (
     binary_tolerance,
@@ -110,6 +110,17 @@ def _increments(cfg: FleetConfig) -> tuple[np.ndarray, np.ndarray]:
             _lookup(cfg.gamma_beta, cfg.gamma_beta_trans, cfg.H1, cfg.H2))
 
 
+def _off_increments(cfg: FleetConfig) -> tuple[np.ndarray, np.ndarray]:
+    """Mean and rate of the off-mission term on the days ``1..T``: two ``(F, L, T)`` arrays.
+
+    Spec, "Common rules", off-mission terms. The mean is ``mu_off`` after the phase lookup
+    (zero where the input gives none); the rate is ``gamma_beta_off`` (``NaN`` where not
+    given, which is where the mean is zero).
+    """
+    mu_off = off_profile(cfg, "mu_off")
+    return mu_off, np.broadcast_to(cfg.gamma_beta_off[:, :, None], mu_off.shape)
+
+
 def gamma_cell_caps(cfg: FleetConfig, cells: list[tuple[int, int]]) -> dict[tuple[int, int], float]:
     """The cap ``A_1(beta* tau, epsilon) / beta*`` of every Gamma cell (Eqs. gm_betastar, gm_row).
 
@@ -119,21 +130,120 @@ def gamma_cell_caps(cfg: FleetConfig, cells: list[tuple[int, int]]) -> dict[tupl
     from fleet_management.degradation_model.gamma import mean_cap, smallest_rate
 
     mu_inc, beta_inc = _increments(cfg)
+    mu_off, beta_off = _off_increments(cfg)
     caps = {}
     for i, l in cells:
         beta_star = smallest_rate(
-            mu_inc[i, l], beta_inc[i, l],
+            np.concatenate([np.ravel(mu_inc[i, l]), mu_off[i, l]]),
+            np.concatenate([np.ravel(beta_inc[i, l]), beta_off[i, l]]),
             float(cfg.mu_0[i, l]), float(cfg.gamma_beta_0[i, l]),
             float(cfg.replacement_mu[i, l]), float(cfg.gamma_beta_new[i, l]),
-            bool(cfg.allow_replacement),
+            bool(cfg.allow_replacement[i, l]),
         )
         caps[i, l] = mean_cap(beta_star, float(cfg.tau[i, l]), float(cfg.epsilon[i, l]))
     return caps
 
 
-def _event(x: np.ndarray, m: np.ndarray, r: np.ndarray, i: int, l: int, k: int) -> str:
-    """The event of cell ``(i, l)`` on day ``k`` (spec, "Replay validator", step 3)."""
-    if r[i, l, k]:
+_UNSET = object()          # a record of a cell with C = 1 has no key "cycle"
+
+
+def gamma_cycle_data(cfg: FleetConfig, result: dict, cells: list[tuple[int, int]],
+                     tol_binary: float, need: tuple[str, ...] = ()) -> dict | None:
+    """The arrays of the cycles of the Gamma cells with ``C > 1``, or ``None`` if there is none.
+
+    Spec, "Validators of the Gamma Model", bullet "Cycles". ``r_cycles`` is optional like
+    ``r`` (zeros if absent); each key of ``need`` (``mu``, ``g_mu``, ``z``) is read as
+    ``<key>_cycles`` with the shape ``F x L x C_max x H2`` and is required. The entries of
+    the cycles ``c > C_il`` are ignored. Returns a dictionary with ``multi`` (the cells with
+    ``C > 1``), ``valid`` (``F x L x C_max x 1``, true for ``c <= C_il``), ``r`` (integers,
+    zero at the cycles that do not exist) and ``<key>`` for each key of ``need``.
+    """
+    multi = [(i, l) for i, l in cells if cfg.cycles[i, l] > 1]
+    if not multi:
+        return None
+    c_max = int(np.max(cfg.cycles))
+    shape = (cfg.F, cfg.L, c_max, cfg.H2)
+    valid = np.arange(c_max)[None, None, :, None] < cfg.cycles[:, :, None, None]
+    only = np.zeros(shape[:2], dtype=bool)
+    for i, l in multi:
+        only[i, l] = True
+    mask = np.broadcast_to(valid & only[:, :, None, None], shape)   # the entries read at the Gamma cells
+    data = {"multi": set(multi), "valid": valid, "H1": cfg.H1}
+
+    def read(name):
+        if result.get(name) is None:
+            raise ValueError(f"result is missing {name!r}.")
+        value = np.asarray(result[name], dtype=float)
+        if value.shape != shape:
+            raise ValueError(f"result {name!r} has shape {value.shape}; expected {shape}.")
+        return value
+
+    if result.get("r_cycles") is None:
+        data["r"] = np.zeros(shape, dtype=np.int64)
+    else:
+        value = read("r_cycles")
+        if not np.all(np.isfinite(value[mask])):
+            raise ValueError("result 'r_cycles' has a non-finite entry.")
+        value = np.where(valid, np.nan_to_num(value, nan=0.0), 0.0)
+        rounded = np.rint(value)
+        error = max(float(np.max(np.abs(value - rounded))), float(np.max(-value)),
+                    float(np.max(value - 1.0)), 0.0)
+        if error > tol_binary:
+            raise ValueError(
+                f"result 'r_cycles' is not binary within tolerance; maximum error={error:.3e}.")
+        data["r"] = rounded.astype(np.int64)
+    for key in need:
+        value = read(f"{key}_cycles")
+        entries = value[mask & ~np.isnan(value)] if key == "z" else value[mask]
+        if not np.all(np.isfinite(entries)):
+            raise ValueError(f"result '{key}_cycles' has a non-finite entry.")
+        data[key] = value
+    return data
+
+
+def cell_days(cfg: FleetConfig, i: int, l: int, data: dict | None) -> list[tuple[int, int | None]]:
+    """The days ``(k, c)`` of the replay of cell ``(i, l)``, in order (spec, bullet "Cycles").
+
+    ``c`` is ``None`` for a day of the transitory phase and at a cell with ``C = 1``;
+    otherwise the days ``H1 .. T - 1`` are repeated for the cycles ``c = 1, ..., C`` (1-based),
+    chained, after the days ``0 .. H1 - 1``.
+    """
+    if data is None or (i, l) not in data["multi"]:
+        return [(k, None) for k in range(cfg.T)]
+    days = [(k, None) for k in range(cfg.H1)]
+    for c in range(1, int(cfg.cycles[i, l]) + 1):
+        days += [(k, c) for k in range(cfg.H1, cfg.T)]
+    return days
+
+
+def cycle_tag(data: dict | None, i: int, l: int, c: int | None):
+    """The value of ``cycle`` of a record at cell ``(i, l)``: ``_UNSET`` (no key) at ``C = 1``."""
+    return c if data is not None and (i, l) in data["multi"] else _UNSET
+
+
+def saved_value(base: np.ndarray, data: dict | None, key: str, i: int, l: int, k: int,
+                c: int | None) -> float:
+    """The saved ``key`` of day ``k``: of the cycle ``c`` (``key_cycles``) or of the base array."""
+    if c is None:
+        return float(base[i, l, k])
+    return float(data[key][i, l, c - 1, k - data["H1"]])
+
+
+def cell_event(x: np.ndarray, m: np.ndarray, r: np.ndarray, data: dict | None, i: int, l: int,
+               k: int, c: int | None) -> str:
+    """The event of cell ``(i, l)`` on day ``k`` of cycle ``c``: ``x^{r,c}`` replaces ``x^r``."""
+    if c is None:
+        return _event(x, m, r, i, l, k)
+    return _event(x, m, r, i, l, k, int(data["r"][i, l, c - 1, k - data["H1"]]))
+
+
+def _event(x: np.ndarray, m: np.ndarray, r: np.ndarray, i: int, l: int, k: int,
+           cycle_replacement: int | None = None) -> str:
+    """The event of cell ``(i, l)`` on day ``k`` (spec, "Replay validator", step 3).
+
+    ``cycle_replacement`` is the value of ``x^{r,c}`` of the day in a cycle (``None``: read ``r``).
+    """
+    if (r[i, l, k] if cycle_replacement is None else cycle_replacement):
         return "replacement"
     if m[i, l, k]:
         return "repair"
@@ -143,8 +253,13 @@ def _event(x: np.ndarray, m: np.ndarray, r: np.ndarray, i: int, l: int, k: int) 
 
 
 def _schedule_violations(cfg: FleetConfig, result: dict, x: np.ndarray, m: np.ndarray,
-                         r: np.ndarray) -> list[str]:
-    """The global violations of the saved schedule, one string per occurrence (spec, step 1)."""
+                         r: np.ndarray, data: dict | None = None) -> list[str]:
+    """The global violations of the saved schedule, one string per occurrence (spec, step 1).
+
+    With ``data`` (``gamma_cycle_data``) the replacements of the cycles ``c >= 2`` are checked
+    like those of ``r`` (the cycle is named in the string), and a difference between cycle 1
+    and ``r`` on an operating day is a violation too.
+    """
     out = []
     horizon = result.get("T")
     if horizon is None or int(horizon) != cfg.T:
@@ -154,6 +269,15 @@ def _schedule_violations(cfg: FleetConfig, result: dict, x: np.ndarray, m: np.nd
     for j0, k in np.argwhere(x[:, 1:, :].sum(axis=0) != cfg.d):
         out.append(f"mission j={int(j0) + 1} is flown by {int(x[:, j0 + 1, k].sum())} "
                    f"trains on day k={int(k)}, not {int(cfg.d[j0, k])}")
+    for i, j0, k in np.argwhere((x[:, 1:, :] > 0) & ~cfg.eligible[:, :, None]):
+        out.append(f"mission j={int(j0) + 1} is flown on day k={int(k)} by train i={int(i)}, "
+                   f"which is not eligible for it")
+    for i, l, k in np.argwhere((m > 0) & ~cfg.allow_repair[:, :, None]):
+        out.append(f"cell (i={int(i)}, l={int(l)}) has a repair on day k={int(k)}, "
+                   f"but allow_repair is false there")
+    for i, l, k in np.argwhere((r > 0) & ~cfg.allow_replacement[:, :, None]):
+        out.append(f"cell (i={int(i)}, l={int(l)}) has a replacement on day k={int(k)}, "
+                   f"but allow_replacement is false there")
     for i, l, k in np.argwhere((m == 1) & (r == 1)):
         out.append(f"cell (i={int(i)}, l={int(l)}) has a repair and a replacement "
                    f"on day k={int(k)}")
@@ -166,14 +290,44 @@ def _schedule_violations(cfg: FleetConfig, result: dict, x: np.ndarray, m: np.nd
                 + (["without a depot day"] if without_depot else []))
             out.append(f"cell (i={int(i)}, l={int(l)}) has an intervention on day "
                        f"k={int(k)} {reasons}")
+    if data is not None:
+        H1 = cfg.H1
+        rc = data["r"]
+        for i, l, h in np.argwhere(rc[:, :, 0, :] != r[:, :, H1:]):
+            out.append(f"cell (i={int(i)}, l={int(l)}) has r_cycles of cycle 1 different from "
+                       f"r on day k={H1 + int(h)}")
+        later = rc[:, :, 1:, :]
+        for i, l, c0, h in np.argwhere((later > 0) & ~cfg.allow_replacement[:, :, None, None]):
+            out.append(f"cell (i={int(i)}, l={int(l)}) has a replacement on day k={H1 + int(h)} "
+                       f"of cycle {int(c0) + 2}, but allow_replacement is false there")
+        for i, l, c0, h in np.argwhere((later == 1) & (m[:, :, None, H1:] == 1)):
+            out.append(f"cell (i={int(i)}, l={int(l)}) has a repair and a replacement "
+                       f"on day k={H1 + int(h)} of cycle {int(c0) + 2}")
+        for i, l, c0, h in np.argwhere(later > 0):
+            k = H1 + int(h)
+            with_mission = bool(x[i, 1:, k].any())
+            without_depot = x[i, 0, k] == 0
+            if with_mission or without_depot:
+                reasons = " and ".join(
+                    (["with a mission"] if with_mission else [])
+                    + (["without a depot day"] if without_depot else []))
+                out.append(f"cell (i={int(i)}, l={int(l)}) has an intervention on day "
+                           f"k={k} of cycle {int(c0) + 2} {reasons}")
     return out
 
 
 def _record(i: int, l: int, k: int, event: str, field: str, expected: float,
-            saved: float, error: float) -> dict[str, Any]:
-    """One record of ``violations`` (spec, "Replay validator", step 5)."""
-    return {"i": int(i), "l": int(l), "k": int(k), "event": event, "field": field,
-            "expected": float(expected), "saved": float(saved), "error": float(error)}
+            saved: float, error: float, cycle: Any = _UNSET) -> dict[str, Any]:
+    """One record of ``violations`` (spec, "Replay validator", step 5).
+
+    At a cell with ``C > 1`` the record also has the key ``cycle`` (1-based; ``None`` on a day
+    of the transitory phase); at a cell with ``C = 1`` it does not.
+    """
+    record = {"i": int(i), "l": int(l), "k": int(k), "event": event, "field": field,
+              "expected": float(expected), "saved": float(saved), "error": float(error)}
+    if cycle is not _UNSET:
+        record["cycle"] = None if cycle is None else int(cycle)
+    return record
 
 
 def _check_report_path(report_path) -> Path | None:
@@ -230,6 +384,12 @@ def validate_gamma_replay_schedule(
     ``cap`` and ``repeatability``. ``valid`` is true if there is no global violation and
     no violation. ``raise_on_failure`` raises ``AssertionError`` if it is false.
 
+    A cell with ``C > 1`` cycles is replayed after the transitory phase cycle by cycle, chained;
+    on an operating day of cycle ``c`` the event reads ``r_cycles``, and the saved states are
+    those of ``mu_cycles``, ``g_mu_cycles`` and ``z_cycles``. A record of such a cell has the
+    key ``cycle`` (1-based; ``None`` on a day of the transitory phase). ``repeatability`` reads
+    day ``T`` of the last cycle.
+
     The tolerance of a field is ``tolerance`` if it is a number, else the key ``tolerance`` of
     the input block ``validation``, else ``FeasibilityTol + IntFeasTol * range_mu`` at the
     cell (``IntFeasTol`` for the binaries; ``validation/tolerance.py``). The report keys
@@ -263,20 +423,23 @@ def validate_gamma_replay_schedule(
             raise ValueError(f"result '{y_key}' has shape {y_array.shape}; expected {(F, L)}.")
         start_mu[y_key] = y_array
     mu_inc, _ = _increments(cfg)
+    mu_off, _ = _off_increments(cfg)
     caps = gamma_cell_caps(cfg, cells)
-    global_violations = _schedule_violations(cfg, result, x, m, r)
+    data = gamma_cycle_data(cfg, result, cells, tol_binary, ("mu", "z") + (("g_mu",) if any(
+        (i, l) for i, l in ard1 if cfg.cycles[i, l] > 1) else ()))
+    global_violations = _schedule_violations(cfg, result, x, m, r, data)
 
     maxima = dict.fromkeys(
         ("tracked_mean", "mean_anchor", "removed_mean", "cap", "repeatability"), 0.0)
     maxima_tolerance = dict.fromkeys(maxima, float(tol_cell[cells[0]]))
     violations: list[dict[str, Any]] = []
-    repairs = replacements = 0
+    repairs = replacements = transitions = 0
 
-    def check(i, l, k, event, field, expected, saved, error):
+    def check(i, l, k, event, field, expected, saved, error, cycle=_UNSET):
         if error > maxima[field]:
             maxima[field], maxima_tolerance[field] = error, float(tol_cell[i, l])
         if error > tol_cell[i, l]:
-            violations.append(_record(i, l, k, event, field, expected, saved, error))
+            violations.append(_record(i, l, k, event, field, expected, saved, error, cycle))
 
     for i, l in cells:
         anchored = str(cfg.repair_model[i, l]) == "ard1"
@@ -285,8 +448,11 @@ def validate_gamma_replay_schedule(
         ref_g = float(cfg.anchor_mu_0[i, l]) if anchored else 0.0
         prev_mu, prev_g = ref_mu, ref_g               # saved values of day k-1; day 0: the inputs
         events = []
-        for k in range(T):
-            event = _event(x, m, r, i, l, k)
+        days = cell_days(cfg, i, l, data)
+        transitions += len(days)
+        for k, c in days:
+            tag = cycle_tag(data, i, l, c)
+            event = cell_event(x, m, r, data, i, l, k, c)
             events.append(event)
             if event == "replacement":
                 replacements += 1
@@ -294,32 +460,40 @@ def validate_gamma_replay_schedule(
             elif event == "repair":
                 repairs += 1
                 ref_mu = (1.0 - rho) * ref_mu + rho * ref_g      # ref_g = 0 under ardinf
-            else:
+            elif event == "mission":
                 ref_mu += float(np.dot(x[i, 1:, k], mu_inc[i, l, :, k]))
+            else:                                                # idle: the off-mission term
+                ref_mu += float(mu_off[i, l, k])
             if anchored and event in ("replacement", "repair"):
                 ref_g = ref_mu
-            saved = float(mu[i, l, k])
-            check(i, l, k, event, "tracked_mean", ref_mu, saved, max(0.0, ref_mu - saved))
+            saved = saved_value(mu, data, "mu", i, l, k, c)
+            check(i, l, k, event, "tracked_mean", ref_mu, saved, max(0.0, ref_mu - saved), tag)
+            saved_g = saved_value(g_mu, data, "g_mu", i, l, k, c) if anchored else 0.0
             if anchored:
-                saved_g = float(g_mu[i, l, k])
-                check(i, l, k, event, "mean_anchor", ref_g, saved_g, max(0.0, ref_g - saved_g))
-            if not math.isnan(z[i, l, k]):
+                check(i, l, k, event, "mean_anchor", ref_g, saved_g, max(0.0, ref_g - saved_g), tag)
+            saved_z = saved_value(z, data, "z", i, l, k, c)
+            if not math.isnan(saved_z):
                 removed = float(m[i, l, k]) * rho * (prev_mu - prev_g)     # Eq. a_z
-                check(i, l, k, event, "removed_mean", removed, float(z[i, l, k]),
-                      max(0.0, removed - float(z[i, l, k])))
-            check(i, l, k, event, "cap", caps[i, l], saved, max(0.0, saved - caps[i, l]))
-            prev_mu, prev_g = saved, (float(g_mu[i, l, k]) if anchored else 0.0)
+                check(i, l, k, event, "removed_mean", removed, saved_z,
+                      max(0.0, removed - saved_z), tag)
+            check(i, l, k, event, "cap", caps[i, l], saved, max(0.0, saved - caps[i, l]), tag)
+            prev_mu, prev_g = saved, saved_g
         # repeatability, on the saved states: against the start y of the repetitions if saved,
-        # else against the value on day H1 (a result written before y existed)
-        for array, y_key in [(mu, "y_mu")] + ([(g_mu, "y_g_mu")] if anchored else []):
-            first, last = float(array[i, l, cfg.H1 - 1]), float(array[i, l, T - 1])
+        # else against the value on day H1 (a result written before y existed); on day T of
+        # the last cycle at a cell with C > 1
+        last_k, last_c = days[-1]
+        for array, key, y_key in [(mu, "mu", "y_mu")] + (
+                [(g_mu, "g_mu", "y_g_mu")] if anchored else []):
+            first = float(array[i, l, cfg.H1 - 1])
+            last = saved_value(array, data, key, i, l, last_k, last_c)
             y = start_mu[y_key]
             if y is not None and math.isfinite(float(y[i, l])):
                 limit = float(y[i, l])
                 error = max(0.0, last - limit, first - limit)
             else:
                 limit, error = first, max(0.0, last - first)
-            check(i, l, T - 1, events[-1], "repeatability", limit, last, error)
+            check(i, l, T - 1, events[-1], "repeatability", limit, last, error,
+                  cycle_tag(data, i, l, last_c))
 
     report = {
         "validator": "Gamma replay validator",
@@ -328,7 +502,7 @@ def validate_gamma_replay_schedule(
         "dimensions": {"F": F, "M": M, "L": L, "H1": cfg.H1, "H2": cfg.H2, "T": T},
         "gamma_cells": len(cells),
         "gamma_ard1_cells": len(ard1),
-        "transitions_checked": len(cells) * T,
+        "transitions_checked": transitions,
         "repairs": repairs,
         "replacements": replacements,
         "tolerance": report_tolerance(cfg, single),

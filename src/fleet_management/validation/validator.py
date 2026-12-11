@@ -26,6 +26,69 @@ from fleet_management.validation.tolerance import (
 REPORT_EXTENSIONS = (".yaml", ".yml", ".json")
 LOOP_KEYS = ("mu", "v", "R", "K", "g_mu", "g_v", "g_R", "g_K")
 SIZE_KEYS = ("F", "M", "L", "H1", "H2")
+CYCLE_STATE_KEYS = ("mu", "v", "R", "K", "g_mu", "g_v", "g_R", "g_K", "z", "idle")
+
+
+def has_cycles(cfg: FleetConfig) -> bool:
+    """Whether some cell has ``C > 1`` cycles (spec, section "Cycles of a Cell")."""
+    return bool(np.any(cfg.cycles > 1))
+
+
+def cycle_mask(cfg: FleetConfig) -> np.ndarray:
+    """Boolean ``F x L x C_max`` array: entry ``(i, l, c)`` is true for ``c < C_il`` (0-based)."""
+    c_max = int(np.max(cfg.cycles))
+    return np.arange(c_max)[None, None, :] < cfg.cycles[:, :, None]
+
+
+def check_cycle_keys(cfg: FleetConfig, result: dict) -> None:
+    """Raise a ValueError if a result of an input with ``C > 1`` lacks a key of the cycles.
+
+    Spec, section "Structural Validator" (bullet "Cycles"). The keys ``r_cycles`` and
+    ``z_cycles`` are required, ``idle_cycles`` if the result has ``idle``, and ``q_cycles``
+    for every tracked quantity ``q`` whose key holds a number at a cell with ``C > 1``.
+    The shape of a key is ``F x L x C_max x H2``.
+    """
+    if not has_cycles(cfg):
+        return
+    c_max = int(np.max(cfg.cycles))
+    shape = (cfg.F, cfg.L, c_max, cfg.H2)
+    multi = cfg.cycles > 1
+    needed = ["r", "z"]
+    if result.get("idle") is not None:
+        needed.append("idle")
+    for key in LOOP_KEYS:
+        value = result.get(key)
+        if value is not None and np.isfinite(np.asarray(value, dtype=float)[multi]).any():
+            needed.append(key)
+    for key in needed:
+        value = result.get(f"{key}_cycles")
+        if value is None:
+            raise ValueError(
+                f"the input has cells with cycles > 1 but the result has no '{key}_cycles' "
+                f"(shape {shape}); the checks of those cells need the values of every cycle."
+            )
+        if np.shape(value) != shape:
+            raise ValueError(
+                f"result array '{key}_cycles' has shape {np.shape(value)}; the input gives {shape}."
+            )
+
+
+def last_cycle_values(cfg: FleetConfig, result: dict, key: str):
+    """Value of ``key`` on day ``T`` of the last cycle of each cell, an ``F x L`` array, or None.
+
+    At a cell with ``C = 1`` it is the entry of day ``T`` of ``key``; at a cell with
+    ``C > 1`` the entry ``(C - 1, H2 - 1)`` of ``key_cycles``. None if the result has no
+    such key.
+    """
+    value = result.get(key)
+    if value is None:
+        return None
+    last = np.array(np.asarray(value, dtype=float)[:, :, cfg.T - 1])
+    if has_cycles(cfg):
+        cycles = np.asarray(result[f"{key}_cycles"], dtype=float)
+        for i, l in zip(*np.nonzero(cfg.cycles > 1)):
+            last[i, l] = cycles[i, l, cfg.cycles[i, l] - 1, cfg.H2 - 1]
+    return last
 
 
 def check_sizes(cfg: FleetConfig, result: dict) -> None:
@@ -60,6 +123,7 @@ def check_sizes(cfg: FleetConfig, result: dict) -> None:
     for key in ("m", "r", "mu", "z", "u", "objective"):
         if result.get(key) is None:
             raise ValueError(f"the result has 'x' but no '{key}'.")
+    check_cycle_keys(cfg, result)
 
     for key in ("x", "m", "r", "idle"):
         value = result.get(key)
@@ -71,10 +135,19 @@ def recomputed_objective(cfg: FleetConfig, result: dict) -> float:
     """Recompute the objective of the saved schedule (spec, Eqs. a_daycost to a_objective)."""
     x, r = (np.asarray(result[key], dtype=float) for key in ("x", "r"))
     z = np.nan_to_num(np.asarray(result["z"], dtype=float), nan=0.0)
+    if has_cycles(cfg):
+        # Eq. cy_cost: at a cell with C > 1 the repair and replacement terms of an operating
+        # day are the mean over the cycles of the cost of one repetition.
+        mask = cycle_mask(cfg)[..., None]
+        z, r = np.array(z), np.array(r)
+        for key, base in (("z_cycles", z), ("r_cycles", r)):
+            cycles = np.nan_to_num(np.asarray(result[key], dtype=float), nan=0.0)
+            mean = np.where(mask, cycles, 0.0).sum(axis=2) / cfg.cycles[:, :, None]
+            multi = cfg.cycles > 1
+            base[..., cfg.H1:][multi] = mean[multi]
 
     day = cfg.C_M * x[:, 0, :].sum(axis=0) + np.einsum("il,ilk->k", cfg.C_R, z)
-    if cfg.allow_replacement:
-        day = day + np.einsum("il,ilk->k", cfg.C_rep, r)
+    day = day + np.einsum("il,ilk->k", np.where(cfg.allow_replacement, cfg.C_rep, 0.0), r)
     J_init, J_op = float(day[:cfg.H1].sum()), float(day[cfg.H1:].sum())
 
     penalty = cfg.C_D * float(result["u"]) if cfg.C_D > 0 else 0.0
@@ -100,20 +173,22 @@ def start_values(result: dict, key: str):
     return y if np.isfinite(y).any() else None
 
 
-def _loop_cell_violations(value, H1: int, T: int, y=None) -> np.ndarray | None:
+def _loop_cell_violations(value, H1: int, T: int, y=None, last=None) -> np.ndarray | None:
     """Violation of the loop row of one quantity at every cell, an ``F x L`` array.
 
     NaN and null are skipped (spec, check loop_q): such a cell has violation 0, and a null
     quantity gives ``None``. With the start ``y``: ``max{0, q_T - y, q_H1 - y}``. Without it:
-    ``max{0, q_T - q_H1}``.
+    ``max{0, q_T - q_H1}``. ``last`` is the ``F x L`` value on day ``T`` of the last cycle
+    (``last_cycle_values``); without it, the entry of day ``T`` is read.
     """
     if value is None:
         return None
     q = np.asarray(value, dtype=float)
+    q_T = q[:, :, T - 1] if last is None else last
     if y is None:
-        excess = q[:, :, T - 1] - q[:, :, H1 - 1]
+        excess = q_T - q[:, :, H1 - 1]
     else:
-        excess = np.fmax(q[:, :, T - 1] - y, q[:, :, H1 - 1] - y)
+        excess = np.fmax(q_T - y, q[:, :, H1 - 1] - y)
     return np.fmax(excess, 0.0)             # fmax skips NaN
 
 
@@ -136,6 +211,13 @@ def check_result(cfg: FleetConfig, result: dict, tol: float | None = None) -> di
     single = resolve_tolerance(cfg, tol)
     x, m, r = (np.asarray(result[key], dtype=float) for key in ("x", "m", "r"))
     x0 = x[:, 0, :][:, None, :]
+    cycles = has_cycles(cfg)
+    if cycles:
+        # the entries of cycles c > C_il are NaN: only the cycles of the cell count
+        valid = cycle_mask(cfg)[..., None]
+        r_cycles = np.where(valid, np.asarray(result["r_cycles"], dtype=float), 0.0)
+        x0_cycles = x[:, 0, cfg.H1:][:, None, None, :]
+        m_cycles = m[..., cfg.H1:][:, :, None, :]
 
     checks = []
 
@@ -154,22 +236,38 @@ def check_result(cfg: FleetConfig, result: dict, tol: float | None = None) -> di
         )
 
     tol_binary = binary_tolerance(cfg, single)
-    add("binary", max(float(np.max(np.minimum(np.abs(a), np.abs(a - 1.0)))) for a in (x, m, r)),
+    binary_arrays = [x, m, r] + ([r_cycles] if cycles else [])
+    add("binary", max(float(np.max(np.minimum(np.abs(a), np.abs(a - 1.0)))) for a in binary_arrays),
         tol_binary)
     add("one_activity", max(0.0, float(np.max(x.sum(axis=1) - 1.0))), tol_binary)
     add("mission_coverage", float(np.max(np.abs(x[:, 1:, :].sum(axis=0) - cfg.d))), tol_binary)
 
+    add("eligibility", max(0.0, float(np.max(x[:, 1:, :], initial=0.0,
+                                             where=~cfg.eligible[:, :, None]))), tol_binary)
+
     depot_gating = max(0.0, float(np.max(m + r - x0)))
-    if not cfg.allow_replacement:
-        depot_gating = max(depot_gating, float(np.max(r)))
+    depot_gating = max(depot_gating, float(np.max(r, initial=0.0, where=~cfg.allow_replacement[:, :, None])),
+                       float(np.max(m, initial=0.0, where=~cfg.allow_repair[:, :, None])))
+    if cycles:
+        depot_gating = max(depot_gating, float(np.max(m_cycles + r_cycles - x0_cycles)),
+                           float(np.max(r_cycles, initial=0.0,
+                                        where=~cfg.allow_replacement[:, :, None, None]
+                                        & np.ones_like(r_cycles, dtype=bool))))
     add("depot_gating", depot_gating, tol_binary)
 
     if result.get("idle") is not None:
         idle = np.asarray(result["idle"], dtype=float)
-        add("idle", float(np.max(np.abs(idle - (x0 - m - r)))), tol_binary)
+        violation = float(np.max(np.abs(idle - (x0 - m - r))))
+        if cycles:
+            idle_cycles = np.asarray(result["idle_cycles"], dtype=float)
+            violation = max(violation, float(np.max(
+                np.abs(idle_cycles - (x0_cycles - m_cycles - r_cycles)), initial=0.0,
+                where=valid & np.ones_like(idle_cycles, dtype=bool))))
+        add("idle", violation, tol_binary)
 
     for key in LOOP_KEYS:
-        cells = _loop_cell_violations(result.get(key), cfg.H1, cfg.T, start_values(result, key))
+        cells = _loop_cell_violations(result.get(key), cfg.H1, cfg.T, start_values(result, key),
+                                      last_cycle_values(cfg, result, key))
         if cells is None:                             # a null quantity: no violation
             cells = np.zeros((cfg.F, cfg.L))
         add(f"loop_{key}", cells, state_tolerance(cfg, key, single))

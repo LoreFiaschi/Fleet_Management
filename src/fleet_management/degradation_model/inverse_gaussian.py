@@ -96,7 +96,7 @@ class InverseGaussianCellBuilder:
 
     def add_cell(self, ctx: base.FleetModel, i: int, l: int) -> None:
         """Dynamics, replacement, anchor and loop rows; the cap row; repair cost."""
-        T = ctx.T
+        T = ctx.Tv(i, l)
         base.add_selector_rows(ctx, i, l)
         # Eqs. ig_mu_carry ... ig_anchor_keep
         base.add_quantity_rows(ctx, i, l, "mu",

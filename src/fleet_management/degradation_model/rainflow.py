@@ -126,7 +126,7 @@ class RainflowCellBuilder:
 
     def add_cell(self, ctx: base.FleetModel, i: int, l: int) -> None:
         """Rows of one rainflow cell, in the call order of ``base``."""
-        T = ctx.T
+        T = ctx.Tv(i, l)
         bound = str(ctx.bound_of[i, l])
         rows = ctx.extras[self.name]["rows"][i, l]
 

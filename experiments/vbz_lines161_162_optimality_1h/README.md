@@ -30,3 +30,12 @@ sbatch experiments/vbz_lines161_162_optimality_1h/vbz_tangent_optimality_1h_32c.
 
 The run folder and compressed archive are written below
 `experiments/vbz_lines161_162_optimality_1h/runs/`.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `vbz_tangent_optimality_1h_32c.sbatch` | The Slurm job (65 minutes, 32 CPUs). |
+| `input/vbz_lines161_162_F4_L2_tangent_boundfocus_1h_32c.yaml` | The input: four vehicles, two missions, two components. |
+| `run_case.py` | Runs and summarises the one-hour case. |
+| `runs/` | Run folder and archive written by the job (ignored by git). |

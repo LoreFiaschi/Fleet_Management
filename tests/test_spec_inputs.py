@@ -199,7 +199,7 @@ def test_default_flags_and_penalty():
     """replacement_as_new false, allow_replacement true, penalty_type inf_norm (spec 426-427, 479)."""
     cfg = _cfg(_base("minimal"))
     assert cfg.replacement_as_new is False
-    assert cfg.allow_replacement is True
+    assert cfg.allow_replacement.shape == (cfg.F, cfg.L) and cfg.allow_replacement.all()
     assert cfg.penalty_type == "inf_norm"
 
 

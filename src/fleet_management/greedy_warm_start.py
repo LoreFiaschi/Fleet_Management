@@ -19,9 +19,11 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import maximum_bipartite_matching
 from scipy.special import ndtri
 
-from fleet_management.config import _lookup
+from fleet_management.config import _lookup, off_profile
 
 EXCESS_TOLERANCE = 1e-10          # an excess above it is a violation (spec, loop pass)
 COMPLETION_TIME_LIMIT = 60.0      # completion_time_limit of the source, in seconds
@@ -58,24 +60,59 @@ class GreedyWarmStartReport:
 # Construction pass
 # ===========================================================================
 def _profiles(cfg) -> dict:
-    """Increment profiles after the phase lookup, ``(F, L, M, T)``; ``None`` if absent."""
+    """Increment profiles after the phase lookup, ``(F, L, M, T)``; ``None`` if absent.
+
+    The off-mission profiles ``mu_off``, ``v_off``, ``support_off`` and ``cgf_off`` are
+    ``(F, L, T)`` (zero where the input gives none).
+    """
     profiles = {}
     for key in ("mu", "v", "support", "cgf", "gamma_beta"):
         operating = getattr(cfg, key)
         profiles[key] = None if operating is None else _lookup(
             operating, getattr(cfg, key + "_trans"), cfg.H1, cfg.H2)
+    for key in ("mu_off", "v_off", "support_off", "cgf_off"):
+        profiles[key] = off_profile(cfg, key)
     return profiles
 
 
-def _construction_pass(cfg, mu_inc, repair_trigger: float):
+def _matching_assignment(cfg, missions: list[int], k: int):
+    """Missions of day ``k`` for every place, by a maximum bipartite matching.
+
+    Spec, "Greedy Heuristic", the fall-back step. The places are the ``d_jk`` places of
+    each mission ``j`` of ``missions``; an edge joins a place of mission ``j`` to a train
+    ``i`` where ``eligible[i, j]``. Returns a list of ``(j, i)``, one per place, in the
+    order of ``missions``. Raises ``ValueError`` if some place stays uncovered (the
+    eligibility check of ``load_config`` rules this out).
+    """
+    places = [j for j in missions for _ in range(int(cfg.d[j, k]))]
+    rows, columns = [], []
+    for place, j in enumerate(places):
+        for i in np.nonzero(cfg.eligible[:, j])[0]:
+            rows.append(place)
+            columns.append(int(i))
+    graph = csr_matrix((np.ones(len(rows)), (rows, columns)), shape=(len(places), cfg.F))
+    matched = maximum_bipartite_matching(graph, perm_type="column")
+    if (matched < 0).any():
+        raise ValueError(f"day k={k + 1}: the eligible trains cannot cover the missions")
+    return [(j, int(i)) for j, i in zip(places, matched)]
+
+
+def _construction_pass(cfg, mu_inc, mu_off, repair_trigger: float):
     """Missions and repairs of every day with a proxy state.
 
     Spec, "Steps of the construction pass". Mission ``j`` gets ``cfg.d[j, k]`` trains on
-    day ``k``, one at a time (``F > max_k sum_j d_jk`` guarantees enough trains).
+    day ``k``, one at a time, among the trains with ``cfg.eligible[i, j]``. If a mission
+    finds no eligible train without a mission, the day is assigned again by a maximum
+    bipartite matching (``_matching_assignment``) and its proxy states are recomputed.
+    A train without a mission adds the off-mission increment to its proxy state, except
+    at a cell that it repairs on that day. A repair is scheduled only at cells with
+    ``cfg.allow_repair``; the test of the trigger reads the proxy state before the
+    off-mission increment of the day.
 
-    ``mu_inc`` is the mean profile ``(F, L, M, T)``. Returns ``x`` ``(F, M + 1, T)``,
-    ``m`` and ``r`` ``(F, L, T)`` (``r`` stays zero), the order of the missions of
-    each day (1-based) and the largest ``s_hat / tau``.
+    ``mu_inc`` is the mean profile ``(F, L, M, T)`` and ``mu_off`` the off-mission mean
+    ``(F, L, T)``. Returns ``x`` ``(F, M + 1, T)``, ``m`` and ``r`` ``(F, L, T)`` (``r``
+    stays zero), the order of the missions of each day (1-based) and the largest
+    ``s_hat / tau``.
     """
     F, M, L, T = cfg.F, cfg.M, cfg.L, cfg.T
     tau = np.asarray(cfg.tau, dtype=float)
@@ -91,22 +128,41 @@ def _construction_pass(cfg, mu_inc, repair_trigger: float):
         difficulty = [(float(np.max(mu_inc[:, :, j, k] / tau)), j) for j in range(M)]
         missions = [j for _, j in sorted(difficulty, reverse=True)]
         assignment_order.append([j + 1 for j in missions])
-        # Step 2: each mission gets its d_jk trains, one at a time, each time the free train
-        # with the smallest (max, sum) of the ratios; a mission with d_jk = 0 gets none.
+        # Step 2: each mission gets its d_jk trains, one at a time, each time the free eligible
+        # train with the smallest (max, sum) of the ratios; a mission with d_jk = 0 gets none.
+        start = s_hat.copy()
         free = list(range(F))
+        complete = True
         for j in missions:
             for _ in range(int(cfg.d[j, k])):
+                candidates = [i for i in free if cfg.eligible[i, j]]
+                if not candidates:
+                    complete = False
+                    break
                 keys = {}
-                for i in free:
+                for i in candidates:
                     ratio = (s_hat[i] + mu_inc[i, :, j, k]) / tau[i]
                     keys[i] = (float(np.max(ratio)), float(np.sum(ratio)), i)
-                i = min(free, key=keys.get)
+                i = min(candidates, key=keys.get)
                 free.remove(i)
                 x[i, j + 1, k] = 1.0
                 s_hat[i] += mu_inc[i, :, j, k]
-        # Step 3: a train without a mission is idle, unless some component is due.
+            if not complete:
+                break
+        # Step 3: no eligible train for a mission: assign the day by a maximum matching.
+        if not complete:
+            x[:, :, k] = 0.0
+            s_hat = start
+            free = list(range(F))
+            for j, i in _matching_assignment(cfg, missions, k):
+                free.remove(i)
+                x[i, j + 1, k] = 1.0
+                s_hat[i] += mu_inc[i, :, j, k]
+        # Step 4: a train without a mission adds its off-mission increment and is idle,
+        # unless some component that may be repaired is due.
         for i in free:
-            due = s_hat[i] > repair_trigger * tau[i]
+            due = (s_hat[i] > repair_trigger * tau[i]) & cfg.allow_repair[i]
+            s_hat[i, ~due] += mu_off[i, ~due, k]
             if due.any():
                 x[i, 0, k] = 1.0
                 m[i, due, k] = 1.0
@@ -123,8 +179,9 @@ def _cell_quantities(cfg, i: int, l: int, profiles: dict) -> list[dict]:
 
     One dictionary per quantity ``q`` with the keys ``q``, ``start``, ``new`` (value
     after a replacement), ``anchored``, ``anchor`` (starting anchor), ``factor``
-    (of a repair), ``increment`` (array ``(M, T)``, per mission and day) and
-    ``range`` (the natural range of ``q``). Gaussian and Cantelli or Bernstein
+    (of a repair), ``increment`` (array ``(M, T)``, per mission and day), ``off`` (array
+    ``(T,)``, the off-mission increment of a day without a mission; zero where the model
+    has none) and ``range`` (the natural range of ``q``). Gaussian and Cantelli or Bernstein
     rainflow cells track the variance ``v``. A Wiener cell tracks ``v``, which
     grows by ``sigma^2`` per mission and is not changed by a repair. A Hoeffding
     rainflow cell tracks ``R`` and a Chernoff cell tracks ``K``.
@@ -134,30 +191,34 @@ def _cell_quantities(cfg, i: int, l: int, profiles: dict) -> list[dict]:
     ard1 = str(cfg.repair_model[i, l]) == "ard1"
     rho = float(cfg.rho[i, l])
 
-    def item(q, start, new, anchored, anchor, factor, increment, range_q):
+    def item(q, start, new, anchored, anchor, factor, increment, off, range_q):
         return {
             "q": q, "start": float(start[i, l]), "new": float(new[i, l]),
             "anchored": bool(anchored),
             "anchor": math.nan if anchor is None else float(anchor[i, l]),
             "factor": float(factor), "increment": np.asarray(increment, dtype=float),
-            "range": float(range_q[i, l]),
+            "off": np.asarray(off, dtype=float), "range": float(range_q[i, l]),
         }
 
+    no_off = np.zeros(cfg.T)
     quantities = [item("mu", cfg.mu_0, cfg.replacement_mu, ard1, cfg.anchor_mu_0, 1.0 - rho,
-                       profiles["mu"][i, l], cfg.range_mu)]
+                       profiles["mu"][i, l], profiles["mu_off"][i, l], cfg.range_mu)]
     if model == "gaussian" or (model == "rainflow" and bound in ("cantelli", "bernstein")):
         quantities.append(item("v", cfg.v_0, cfg.replacement_v, ard1, cfg.anchor_v_0,
-                               (1.0 - rho) ** 2, profiles["v"][i, l], cfg.range_v))
+                               (1.0 - rho) ** 2, profiles["v"][i, l], profiles["v_off"][i, l],
+                               cfg.range_v))
     elif model == "wiener":
         sigma_square = np.full((cfg.M, cfg.T), float(cfg.sigma[i, l]) ** 2)
         quantities.append(item("v", cfg.v_0, cfg.replacement_v, False, None, 1.0,
-                               sigma_square, cfg.range_v))
+                               sigma_square, no_off, cfg.range_v))
     elif model == "rainflow" and bound == "hoeffding":
         quantities.append(item("R", cfg.R_0, cfg.R_new, ard1, cfg.anchor_R_0,
-                               (1.0 - rho) ** 2, profiles["support"][i, l] ** 2, cfg.range_R))
+                               (1.0 - rho) ** 2, profiles["support"][i, l] ** 2,
+                               profiles["support_off"][i, l] ** 2, cfg.range_R))
     elif model == "rainflow" and bound == "chernoff":
         quantities.append(item("K", cfg.cgf_0, cfg.cgf_new, ard1, cfg.anchor_K_0,
-                               1.0 - rho, profiles["cgf"][i, l], cfg.range_K))
+                               1.0 - rho, profiles["cgf"][i, l], profiles["cgf_off"][i, l],
+                               cfg.range_K))
     return quantities
 
 
@@ -184,13 +245,8 @@ def _cell_rows(cfg, i: int, l: int, profiles: dict) -> dict:
         from fleet_management.degradation_model.inverse_gaussian import ig_mean_cap
         row = {"kind": "cap", "q": "mu", "cap": ig_mean_cap(float(cfg.eta[i, l]), tau, eps)}
     elif model == "gamma":
-        from fleet_management.degradation_model.gamma import mean_cap, smallest_rate
-        beta_star = smallest_rate(
-            profiles["mu"][i, l], profiles["gamma_beta"][i, l],
-            float(cfg.mu_0[i, l]), float(cfg.gamma_beta_0[i, l]),
-            float(cfg.replacement_mu[i, l]), float(cfg.gamma_beta_new[i, l]),
-            bool(cfg.allow_replacement),
-        )
+        from fleet_management.degradation_model.gamma import mean_cap
+        beta_star = smallest_rate_of_cell(cfg, i, l, profiles)
         row = {"kind": "cap", "q": "mu", "cap": mean_cap(beta_star, tau, eps)}
     else:
         from fleet_management.degradation_model.rainflow import row_constants
@@ -207,6 +263,26 @@ def _cell_rows(cfg, i: int, l: int, profiles: dict) -> dict:
     row["tangent_ref"] = float(cfg.tangent_ref[i, l])
     row["v_max_user"] = float(cfg.v_max_user[i, l]) if variance else math.nan
     return row
+
+
+def smallest_rate_of_cell(cfg, i: int, l: int, profiles: dict):
+    """``beta*`` of Gamma cell ``(i, l)`` (Eq. gm_betastar); ``None`` if no term has a rate.
+
+    The rates of the terms with a positive mean: the missions and days, the off-mission
+    term (``gamma_beta_off``, where some ``mu_off`` is positive), the start, and the
+    replacement if it is allowed at the cell. ``profiles`` holds ``mu`` and ``gamma_beta``
+    ``(F, L, M, T)`` and ``mu_off`` ``(F, L, T)``; the dashboards call this function too.
+    """
+    mu_inc = profiles["mu"][i, l]
+    rates = list(np.asarray(profiles["gamma_beta"][i, l], dtype=float)[mu_inc > 0.0])
+    if profiles["mu_off"][i, l].max() > 0.0:
+        rates.append(float(cfg.gamma_beta_off[i, l]))
+    beta_0, beta_new = float(cfg.gamma_beta_0[i, l]), float(cfg.gamma_beta_new[i, l])
+    if cfg.mu_0[i, l] > 0.0 and not math.isnan(beta_0):
+        rates.append(beta_0)
+    if cfg.allow_replacement[i, l] and cfg.replacement_mu[i, l] > 0.0 and not math.isnan(beta_new):
+        rates.append(beta_new)
+    return min(rates) if rates else None
 
 
 def _row_cap(mu, tau: float, c2: float, c1: float, form: str, tangent_ref: float,
@@ -245,7 +321,12 @@ def _row_cap(mu, tau: float, c2: float, c1: float, form: str, tangent_ref: float
 # ===========================================================================
 # Loop pass
 # ===========================================================================
-def _reference_trajectory(cfg, x, m, r, i: int, l: int, quantities: list[dict]):
+def _cell_cycles(cfg, i: int, l: int, rc) -> int:
+    """Number of cycles ``C`` of cell ``(i, l)`` that the schedule carries (``1`` without ``rc``)."""
+    return 1 if rc is None else int(cfg.cycles[i, l])
+
+
+def _reference_trajectory(cfg, x, m, r, i: int, l: int, quantities: list[dict], rc=None):
     """Reference trajectory of cell ``(i, l)`` under the schedule ``(x, m, r)``.
 
     The rows of the model with every inequality replaced by an equality, from the
@@ -255,18 +336,33 @@ def _reference_trajectory(cfg, x, m, r, i: int, l: int, quantities: list[dict]):
     ``new`` and the anchor to the state. On a day with a repair an anchored state
     becomes ``factor * s + (1 - factor) * g`` and the anchor the state; the other
     states are multiplied by ``factor``. Otherwise the state grows by the increment of
-    the mission flown that day, if any.
+    the mission flown that day; a day without a mission and without an intervention at
+    the cell adds the off-mission increment of the day (``item["off"]``).
+
+    At a cell with ``C > 1`` cycles (``rc`` given, ``(F, L, C_max, H2)``, the replacements
+    of every cycle; spec, "Cycles of a Cell") the trajectory runs through the transitory
+    phase and then through the cycles ``c = 1, ..., C``, chained: the arrays have
+    ``H1 + C H2`` entries, the days of cycle ``c`` follow those of cycle ``c - 1``, and a
+    cycle reads its own replacements ``rc[i, l, c - 1]``; ``x`` and ``m`` are shared.
     """
-    T = cfg.T
+    H1, H2 = cfg.H1, cfg.H2
+    C = _cell_cycles(cfg, i, l, rc)
+    days = [(k, r[i, l, k]) for k in range(H1)]
+    if C == 1:
+        days = [(k, r[i, l, k]) for k in range(cfg.T)]
+    else:
+        for c in range(C):
+            days += [(H1 + h, rc[i, l, c, h]) for h in range(H2)]
     flights = x[i, 1:, :]
     flown = np.where(flights.sum(axis=0) > 0.5, flights.argmax(axis=0), -1)
+    n = len(days)
     states, anchors = {}, {}
     for item in quantities:
         factor, increment = item["factor"], item["increment"]
         s, g = item["start"], item["anchor"]
-        state, anchor = np.zeros(T), np.zeros(T)
-        for k in range(T):
-            if r[i, l, k] > 0.5:
+        state, anchor = np.zeros(n), np.zeros(n)
+        for d, (k, replaced) in enumerate(days):
+            if replaced > 0.5:
                 s = item["new"]
                 g = s
             elif m[i, l, k] > 0.5:
@@ -277,14 +373,16 @@ def _reference_trajectory(cfg, x, m, r, i: int, l: int, quantities: list[dict]):
                     s = factor * s
             elif flown[k] >= 0:
                 s += float(increment[flown[k], k])
-            state[k], anchor[k] = s, g
+            else:
+                s += float(item["off"][k])
+            state[d], anchor[d] = s, g
         states[item["q"]] = state
         if item["anchored"]:
             anchors[item["q"]] = anchor
     return states, anchors
 
 
-def _cell_excess(cfg, x, m, r, i: int, l: int, quantities: list[dict], rows: dict):
+def _cell_excess(cfg, x, m, r, i: int, l: int, quantities: list[dict], rows: dict, rc=None):
     """Excess of cell ``(i, l)`` under the schedule ``(x, m, r)`` (spec, step 2 of the loop pass).
 
     Returns ``(e, raw, mean_ratio)``: ``e`` is the largest violation divided by the
@@ -293,14 +391,16 @@ def _cell_excess(cfg, x, m, r, i: int, l: int, quantities: list[dict], rows: dic
     ``max{0, s_T - s_H1}`` of a state or an anchor; the reliability row on a day, in
     the form built at the cell, and its side row ``mu <= side``; and, if given,
     ``v <= v_max_user`` (counted so that a start that breaks it is not called feasible).
+    At a cell with ``C > 1`` cycles the trajectory has ``H1 + C H2`` days and the loop
+    excess compares its last day (day ``T`` of the last cycle) with day ``H1``.
     """
-    H1, T = cfg.H1, cfg.T
-    states, anchors = _reference_trajectory(cfg, x, m, r, i, l, quantities)
+    H1 = cfg.H1
+    states, anchors = _reference_trajectory(cfg, x, m, r, i, l, quantities, rc)
     ranges = {item["q"]: item["range"] for item in quantities}
     mu = states["mu"]
     terms = []                                          # (value, natural range)
     for q, trace in list(states.items()) + list(anchors.items()):
-        terms.append((max(0.0, float(trace[T - 1] - trace[H1 - 1])), ranges[q]))
+        terms.append((max(0.0, float(trace[-1] - trace[H1 - 1])), ranges[q]))
     q = rows["q"]
     if rows["kind"] == "cap":
         terms.append((max(0.0, float(np.max(states[q] - rows["cap"]))), ranges[q]))
@@ -316,31 +416,68 @@ def _cell_excess(cfg, x, m, r, i: int, l: int, quantities: list[dict], rows: dic
     return e, raw, float(np.max(mu)) / float(cfg.tau[i, l])
 
 
-def _best_trial(cfg, x, m, r, i: int, l: int, quantities: list[dict], rows: dict, targets: tuple):
+def _put(cfg, m, r, rc, i: int, l: int, kind: str, c: int, k: int, value: float) -> None:
+    """Set an intervention of cell ``(i, l)`` on day ``k``: ``kind`` ``"m"`` (a repair, shared by
+    every cycle) or ``"r"`` (a replacement in cycle ``c``, 0-based).
+
+    At a cell with ``C > 1`` the replacement goes to ``rc``; cycle 1 is also ``r`` (the key
+    without the suffix holds the transitory phase and cycle 1).
+    """
+    if kind == "m":
+        m[i, l, k] = value
+    elif rc is not None and cfg.cycles[i, l] > 1:
+        rc[i, l, c, k - cfg.H1] = value
+        if c == 0:
+            r[i, l, k] = value
+    else:
+        r[i, l, k] = value
+
+
+def _is_free(cfg, x, m, r, rc, i: int, l: int, kind: str, c: int, k: int) -> bool:
+    """Whether day ``k`` is free for ``kind`` in cycle ``c`` at cell ``(i, l)``.
+
+    The train has no mission and the cell no repair. A repair also needs no replacement
+    in any cycle; a replacement needs none in its own cycle.
+    """
+    if x[i, 1:, k].sum() > 0.5 or m[i, l, k] > 0.5:
+        return False
+    if rc is not None and cfg.cycles[i, l] > 1:
+        h = k - cfg.H1
+        if kind == "m":
+            return float(rc[i, l, :cfg.cycles[i, l], h].sum()) < 0.5
+        return rc[i, l, c, h] < 0.5
+    return r[i, l, k] < 0.5
+
+
+def _best_trial(cfg, x, m, r, i: int, l: int, quantities: list[dict], rows: dict,
+                kinds: tuple, rc=None):
     """The intervention that lowers the excess of cell ``(i, l)`` most.
 
     Over every free day ``k`` of the operating phase (the train has no mission, the
-    cell no intervention) and every array of ``targets`` (``m`` for a repair, ``r``
-    for a replacement): put the intervention on day ``k`` (the train goes to the
-    depot), compute the excess and undo it. The smallest excess wins; a tie goes to
-    the array that comes first in ``targets``, then to the later day. Returns
-    ``(e, k, target)``, or ``None`` if no day is free.
+    cell no intervention) and every kind of ``kinds`` (``"m"`` for a repair, ``"r"``
+    for a replacement; a replacement at a cell with ``C > 1`` cycles is tried in every
+    cycle): put the intervention on day ``k`` (the train goes to the depot), compute
+    the excess and undo it. The smallest excess wins; a tie goes to the kind that
+    comes first in ``kinds``, then to the later day, then to the earlier cycle. Returns
+    ``(e, k, kind, c)`` (``c`` 0-based), or ``None`` if no day is free.
     """
     best = None
+    C = int(cfg.cycles[i, l]) if rc is not None else 1
     for k in range(cfg.H1, cfg.T):
-        if x[i, 1:, k].sum() > 0.5 or m[i, l, k] > 0.5 or r[i, l, k] > 0.5:
-            continue
-        for position, target in enumerate(targets):
-            depot = x[i, 0, k]
-            target[i, l, k] = 1.0
-            x[i, 0, k] = 1.0
-            e = _cell_excess(cfg, x, m, r, i, l, quantities, rows)[0]
-            target[i, l, k] = 0.0
-            x[i, 0, k] = depot
-            key = (e, position, -k)
-            if best is None or key < best[0]:
-                best = (key, k, target)
-    return None if best is None else (best[0][0], best[1], best[2])
+        for position, kind in enumerate(kinds):
+            for c in range(C if kind == "r" else 1):
+                if not _is_free(cfg, x, m, r, rc, i, l, kind, c, k):
+                    continue
+                depot = x[i, 0, k]
+                _put(cfg, m, r, rc, i, l, kind, c, k, 1.0)
+                x[i, 0, k] = 1.0
+                e = _cell_excess(cfg, x, m, r, i, l, quantities, rows, rc)[0]
+                _put(cfg, m, r, rc, i, l, kind, c, k, 0.0)
+                x[i, 0, k] = depot
+                key = (e, position, -k, c)
+                if best is None or key < best[0]:
+                    best = (key, k, kind, c)
+    return None if best is None else (best[0][0], best[1], best[2], best[3])
 
 
 def _gains(trial, e: float) -> bool:
@@ -348,7 +485,7 @@ def _gains(trial, e: float) -> bool:
     return trial is not None and trial[0] < e - EXCESS_TOLERANCE
 
 
-def _loop_pass(cfg, x, m, r, profiles: dict):
+def _loop_pass(cfg, x, m, r, profiles: dict, rc=None):
     """Repairs and replacements in the operating phase, cell by cell.
 
     Spec, "Steps of the loop pass".
@@ -357,7 +494,11 @@ def _loop_pass(cfg, x, m, r, profiles: dict):
     added. A cell with no gaining trial counts one failure. At a cell of the model
     ``wiener``, the repairs and the replacements are tried together (its variance
     falls only at a replacement). At every other cell the repairs are tried first,
-    and the replacements only if no repair gains and replacement is allowed.
+    and the replacements only if no repair gains, or repair is not allowed, and
+    replacement is allowed. Both flags are read per cell (``allow_repair``,
+    ``allow_replacement``).
+    ``rc`` ``(F, L, C_max, H2)`` holds the replacements of the cycles of the cells with
+    ``C > 1`` (spec, "Cycles of a Cell"); it is filled in place.
     Returns ``(failures, maximum raw excess, maximum reference mean over tau)``.
     """
     failures, maximum_excess, maximum_ratio = 0, 0.0, 0.0
@@ -365,22 +506,26 @@ def _loop_pass(cfg, x, m, r, profiles: dict):
         for l in range(cfg.L):
             quantities = _cell_quantities(cfg, i, l, profiles)
             rows = _cell_rows(cfg, i, l, profiles)
-            e = _cell_excess(cfg, x, m, r, i, l, quantities, rows)[0]
+            e = _cell_excess(cfg, x, m, r, i, l, quantities, rows, rc)[0]
             while e > EXCESS_TOLERANCE:
+                can_repair = bool(cfg.allow_repair[i, l])
+                can_replace = bool(cfg.allow_replacement[i, l])
                 if str(cfg.model[i, l]) == "wiener":
-                    targets = (m, r) if cfg.allow_replacement else (m,)
-                    trial = _best_trial(cfg, x, m, r, i, l, quantities, rows, targets)
+                    kinds = ("m",) * can_repair + ("r",) * can_replace
+                    trial = _best_trial(cfg, x, m, r, i, l, quantities, rows, kinds, rc)
                 else:
-                    trial = _best_trial(cfg, x, m, r, i, l, quantities, rows, (m,))
-                    if not _gains(trial, e) and cfg.allow_replacement:
-                        trial = _best_trial(cfg, x, m, r, i, l, quantities, rows, (r,))
+                    trial = None
+                    if can_repair:
+                        trial = _best_trial(cfg, x, m, r, i, l, quantities, rows, ("m",), rc)
+                    if not _gains(trial, e) and can_replace:
+                        trial = _best_trial(cfg, x, m, r, i, l, quantities, rows, ("r",), rc)
                 if not _gains(trial, e):
                     failures += 1
                     break
-                e, k, target = trial
-                target[i, l, k] = 1.0
+                e, k, kind, c = trial
+                _put(cfg, m, r, rc, i, l, kind, c, k, 1.0)
                 x[i, 0, k] = 1.0
-            _, raw, mean_ratio = _cell_excess(cfg, x, m, r, i, l, quantities, rows)
+            _, raw, mean_ratio = _cell_excess(cfg, x, m, r, i, l, quantities, rows, rc)
             maximum_excess = max(maximum_excess, raw)
             maximum_ratio = max(maximum_ratio, mean_ratio)
     return failures, maximum_excess, maximum_ratio
@@ -395,7 +540,8 @@ def build_greedy_warm_start(
     """Build a warm-start source and its report from the input (spec, "Greedy Heuristic").
 
     ``cfg`` is the normalised configuration (``load_config``). The source holds ``H1``,
-    ``H2``, ``x``, ``m``, ``r`` and the request ``complete_binary_start``, so that the
+    ``H2``, ``x``, ``m``, ``r`` (and ``r_cycles``, ``(F, L, C_max, H2)``, if some cell has
+    ``C > 1`` cycles) and the request ``complete_binary_start``, so that the
     solver completes the start with the continuous variables. A start with failures is
     returned; the report counts them. Raises ``ValueError`` if ``repair_trigger`` does
     not lie in ``[0, 1]``.
@@ -404,8 +550,13 @@ def build_greedy_warm_start(
         raise ValueError("repair_trigger must lie in [0, 1]")
     profiles = _profiles(cfg)
     x, m, r, assignment_order, construction_ratio = _construction_pass(
-        cfg, profiles["mu"], repair_trigger)
-    failures, maximum_excess, loop_ratio = _loop_pass(cfg, x, m, r, profiles)
+        cfg, profiles["mu"], profiles["mu_off"], repair_trigger)
+    c_max = int(np.max(cfg.cycles))
+    rc = np.zeros((cfg.F, cfg.L, c_max, cfg.H2)) if c_max > 1 else None
+    failures, maximum_excess, loop_ratio = _loop_pass(cfg, x, m, r, profiles, rc)
+    if rc is not None:
+        single = np.asarray(cfg.cycles) == 1
+        rc[single, 0, :] = r[..., cfg.H1:][single]       # cycle 1 is r of the operating days
     source = {
         "H1": cfg.H1,
         "H2": cfg.H2,
@@ -415,6 +566,8 @@ def build_greedy_warm_start(
         "complete_binary_start": True,
         "completion_time_limit": COMPLETION_TIME_LIMIT,
     }
+    if rc is not None:
+        source["r_cycles"] = rc
     report = GreedyWarmStartReport(
         repairs=int(m.sum()),
         replacements=int(r.sum()),

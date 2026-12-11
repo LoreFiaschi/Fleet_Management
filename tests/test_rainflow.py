@@ -124,7 +124,13 @@ def _cfg(bound, repair_model="ard1", *, reliability_impl="tangent", encoding="bi
         s_chernoff=cell(s), sigma=cell(_NAN), eta=cell(_NAN), v_max_user=cell(_NAN),
         gamma_beta_0=cell(_NAN), gamma_beta_new=cell(_NAN), C_R=cell(2.0), C_rep=cell(3.0),
         C_M=1.0, C_D=0.0, penalty_type="inf_norm", pwl_points=8,
-        allow_replacement=True, replacement_as_new=False,
+        replacement_as_new=False,
+        eligible=np.ones((F, M), dtype=bool),
+        allow_repair=np.ones((F, L), dtype=bool), allow_replacement=np.ones((F, L), dtype=bool),
+        mu_off=np.zeros((F, L, H2)), v_off=np.zeros((F, L, H2)),
+        support_off=np.zeros((F, L, H2)), cgf_off=np.zeros((F, L, H2)),
+        mu_off_trans=None, v_off_trans=None, support_off_trans=None, cgf_off_trans=None,
+        gamma_beta_off=cell(_NAN),
         mu=np.zeros((F, L, M, H2)), v=profile("v"), support=profile("support"),
         cgf=profile("cgf"), gamma_beta=None, mu_trans=None, v_trans=None, support_trans=None,
         cgf_trans=None, gamma_beta_trans=None,
@@ -138,6 +144,8 @@ def _cfg(bound, repair_model="ard1", *, reliability_impl="tangent", encoding="bi
     )
     cfg["mu"][0] = 0.3
     cfg.update(changes)
+    for name in ("allow_repair", "allow_replacement"):      # a flag in ``changes`` is broadcast
+        cfg[name] = np.broadcast_to(np.asarray(cfg[name], dtype=bool), (F, L)).copy()
     return SimpleNamespace(**cfg)
 
 
@@ -156,7 +164,7 @@ def _build_schedule(L: int = 1) -> dict:
 
 _SCHEDULE = _build_schedule()
 # the fields without a component axis: _stack keeps those of the first case
-_NO_COMPONENT_AXIS = {"vehicles_per_mission", "vehicles_per_mission_trans", "d"}
+_NO_COMPONENT_AXIS = {"vehicles_per_mission", "vehicles_per_mission_trans", "d", "eligible"}
 _INFEASIBLE = ("infeasible", "inf_or_unbounded")
 # train 0 on days 1..4 under each law: (states, anchors); train 1 keeps its start
 _EXPECTED = {

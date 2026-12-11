@@ -10,14 +10,16 @@ import pandas as pd
 from matplotlib.figure import Figure
 from scipy.special import ndtri
 
-from fleet_management.config import _lookup, load_config, read_input
-from fleet_management.degradation_model.gamma import mean_cap, smallest_rate
+from fleet_management.config import _lookup, load_config, off_profile, read_input
+from fleet_management.degradation_model.gamma import mean_cap
 from fleet_management.degradation_model.inverse_gaussian import ig_mean_cap
+from fleet_management.greedy_warm_start import smallest_rate_of_cell
 from fleet_management.solver import read_result
 from fleet_management.validation.validator import (
     LOOP_KEYS,
     check_result,
     check_sizes,
+    last_cycle_values,
     start_values,
 )
 
@@ -56,15 +58,12 @@ def reliability_caps(cfg) -> np.ndarray:
     if len(gamma):
         mu_inc = _lookup(cfg.mu, cfg.mu_trans, cfg.H1, cfg.H2)
         beta_inc = _lookup(cfg.gamma_beta, cfg.gamma_beta_trans, cfg.H1, cfg.H2)
+        profiles = {"mu": mu_inc, "gamma_beta": beta_inc, "mu_off": off_profile(cfg, "mu_off")}
     for i, l in np.argwhere(cfg.model == "inverse_gaussian"):
         caps[i, l] = ig_mean_cap(float(cfg.eta[i, l]), float(cfg.tau[i, l]),
                                  float(cfg.epsilon[i, l]))
     for i, l in gamma:
-        beta_star = smallest_rate(
-            mu_inc[i, l], beta_inc[i, l], float(cfg.mu_0[i, l]), float(cfg.gamma_beta_0[i, l]),
-            float(cfg.replacement_mu[i, l]), float(cfg.gamma_beta_new[i, l]),
-            cfg.allow_replacement,
-        )
+        beta_star = smallest_rate_of_cell(cfg, i, l, profiles)
         caps[i, l] = mean_cap(beta_star, float(cfg.tau[i, l]), float(cfg.epsilon[i, l]))
     return caps
 
@@ -159,7 +158,8 @@ def loop_table(cfg, result, tol) -> pd.DataFrame:
     With the saved start ``y_q`` of the repetitions: ``margin_T = y - q_T``, ``margin_H1 =
     y - q_H1`` and ``margin`` their minimum. Without it (a result written before ``y``
     existed): ``margin_T = q_H1 - q_T``, ``margin_H1`` and ``y`` are NaN, ``margin = margin_T``.
-    A row holds if ``margin >= -tol``.
+    A row holds if ``margin >= -tol``. At a cell with ``C > 1`` cycles ``q_T`` is the value on
+    day ``T`` of the last cycle (key ``q_cycles``).
     """
     columns = ["train", "component", "quantity", "value_at_H1", "y", "value_at_T",
                "margin_T", "margin_H1", "margin", "holds"]
@@ -170,9 +170,10 @@ def loop_table(cfg, result, tol) -> pd.DataFrame:
             continue
         a = np.asarray(result[key], dtype=float)
         y = start_values(result, key)
+        last_values = last_cycle_values(cfg, result, key)     # day T of the last cycle
         for i in range(cfg.F):
             for l in range(cfg.L):
-                first, last = float(a[i, l, cfg.H1 - 1]), float(a[i, l, cfg.T - 1])
+                first, last = float(a[i, l, cfg.H1 - 1]), float(last_values[i, l])
                 if not (np.isfinite(first) and np.isfinite(last)):
                     continue
                 if y is None:

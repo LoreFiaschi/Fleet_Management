@@ -17,3 +17,11 @@ MIP gap are secondary outcomes within the remaining overnight budget.
 The original build-only Garage Hardau input used `F=180`, `M=26`, `L=2`, old
 thresholds and exact quadratic reliability. This reduced experiment must not be
 described as operationally calibrated data.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `garage_hardau_strict_greedy.sbatch` | The Slurm job (16 hours, 32 CPUs). |
+| `input.yaml` | The reduced synthetic input: `F = 65`, `M = 13`, four components, `H = [4, 48]`. |
+| `run_case.py` | Runs the screening, the greedy schedule and the exact completion, and writes the result. |

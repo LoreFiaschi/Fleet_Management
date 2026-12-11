@@ -117,6 +117,51 @@ def day_profile(cfg, key):
     return out
 
 
+def cell_flag(cfg, key, i, l):
+    """The per-cell flag ``key`` (``allow_repair`` or ``allow_replacement``) of cell ``(i, l)`` as a bool.
+
+    A flag of the config is an ``(F, L)`` array (spec, "Repair and replacement flags"); the oracle
+    also reads a scalar, so that an old stand-in of a config keeps working.
+    """
+    value = np.asarray(getattr(cfg, key, True))
+    return bool(value) if value.ndim == 0 else bool(value[i, l])
+
+
+def eligibility(cfg):
+    """The eligibility ``e_ij`` as an ``(F, M)`` bool array (spec, input ``eligible``); all true if absent."""
+    value = getattr(cfg, "eligible", None)
+    if value is None:
+        return np.ones((cfg.F, cfg.M), dtype=bool)
+    return np.broadcast_to(np.asarray(value, dtype=bool), (cfg.F, cfg.M)).copy()
+
+
+_OFF_KEYS = ("mu_off", "v_off", "support_off", "cgf_off")
+
+
+def off_day_profile(cfg, key):
+    """The off-mission profile ``key`` after the phase lookup, array ``(F, L, T)`` (spec, "Off-mission increments").
+
+    Eq. c_phase without the mission axis: day ``k`` (1-based) reads the transitory profile at ``k`` if
+    ``k <= H1`` and it is given, the operating profile at ``((k-1) mod H2) + 1`` if ``k <= H1`` and it is
+    not, and the operating profile at ``((k-H1-1) mod H2) + 1`` if ``k > H1``. A key that the config
+    does not give is zero (the default).
+    """
+    F, L, H1, H2, T = cfg.F, cfg.L, cfg.H1, cfg.H2, cfg.T
+    op = getattr(cfg, key, None)
+    op = np.zeros((F, L, H2)) if op is None else np.broadcast_to(np.asarray(op, dtype=float), (F, L, H2))
+    tr = getattr(cfg, key + "_trans", None)
+    tr = None if tr is None else np.broadcast_to(np.asarray(tr, dtype=float), (F, L, H1))
+    out = np.empty((F, L, T))
+    for k in range(1, T + 1):
+        if k <= H1 and tr is not None:
+            out[..., k - 1] = tr[..., k - 1]
+        elif k <= H1:
+            out[..., k - 1] = op[..., (k - 1) % H2]
+        else:
+            out[..., k - 1] = op[..., (k - H1 - 1) % H2]
+    return out
+
+
 def mission_demand(cfg):
     """The number ``d_jk`` of trains of every mission and day, array ``(M, T)`` of int (spec "Sizes and Horizon").
 
@@ -239,26 +284,33 @@ def gamma_cap(t, eps):
 
 
 def _bernstein_b(cfg, i, l, prof_support):
-    """Bernstein support constant ``b`` (spec Eq. rf_bsupport, 1508-1513)."""
+    """Bernstein support constant ``b`` (spec Eq. rf_bsupport, 1508-1513), the off-mission widths included."""
     b = _nan_to(cfg.support_0[i, l], 0.0)
-    if cfg.allow_replacement and not cfg.replacement_as_new:
+    if cell_flag(cfg, "allow_replacement", i, l) and not cfg.replacement_as_new:
         b = max(b, _nan_to(cfg.support_new[i, l], 0.0))
     if prof_support is not None:
         b = max(b, float(np.max(prof_support[i, l])))
+    b = max(b, float(np.max(off_day_profile(cfg, "support_off")[i, l])))
     return b
 
 
 def _beta_star(cfg, i, l, prof_mu, prof_beta, mu_new):
-    """The smallest Gamma rate ``beta*`` (spec Eq. gm_betastar) or ``None`` if no term has a rate."""
+    """The smallest Gamma rate ``beta*`` (spec Eq. gm_betastar) or ``None`` if no term has a rate.
+
+    The terms with a rate: the missions and days with a positive mean, the off-mission term
+    (``gamma_beta_off``) if some ``mu_off`` is positive, the start, and the replacement if allowed at the cell.
+    """
     rates = []
     if prof_beta is not None:
         mask = prof_mu[i, l] > 0
         rates.extend(prof_beta[i, l][mask].tolist())
+    if float(np.max(off_day_profile(cfg, "mu_off")[i, l])) > 0:
+        rates.append(float(cfg.gamma_beta_off[i, l]))
     b0 = float(cfg.gamma_beta_0[i, l])
     if not math.isnan(b0) and float(cfg.mu_0[i, l]) > 0:
         rates.append(b0)
     bn = float(cfg.gamma_beta_new[i, l])
-    if cfg.allow_replacement and not math.isnan(bn) and mu_new > 0:
+    if cell_flag(cfg, "allow_replacement", i, l) and not math.isnan(bn) and mu_new > 0:
         rates.append(bn)
     return min(rates) if rates else None
 
@@ -334,18 +386,25 @@ def constants(cfg):
 # ---------------------------------------------------------------------------
 # Reference trajectory (spec 829, day maps, anchors)
 # ---------------------------------------------------------------------------
-def _day_increment(x_i, prof_il):
-    """``sum_j x_ijk * profile_jk`` for one train and one cell: ``x_i`` is ``(M+1, T)``, ``prof_il`` ``(M, T)``."""
-    return np.einsum("jk,jk->k", x_i[1:, :], prof_il)
+def _day_increment(x_i, prof_il, off_l=None):
+    """``sum_j x_ijk * profile_jk + o_ik * off_k`` for one train and one cell.
+
+    ``x_i`` is ``(M+1, T)``, ``prof_il`` ``(M, T)`` and ``off_l`` (the off-mission profile of the cell)
+    ``(T,)`` or ``None``; ``o_ik = 1 - sum_j x_ijk`` is 1 on a day without a mission (spec, day increment).
+    """
+    out = np.einsum("jk,jk->k", x_i[1:, :], prof_il)
+    if off_l is not None:
+        out = out + (1.0 - x_i[1:, :].sum(axis=0)) * off_l
+    return out
 
 
 def _quantities_gaussian(cfg, i, l, ctx):
     """G: ``mu`` (factor ``1-rho``) and ``v`` (factor ``(1-rho)^2``) with anchors (spec Eqs. g_map_mu, g_map_v)."""
     rho = float(cfg.rho[i, l])
     return [
-        {"name": "mu", "delta": _day_increment(ctx["x"][i], ctx["prof"]["mu"][i, l]),
+        {"name": "mu", "delta": _day_increment(ctx["x"][i], ctx["prof"]["mu"][i, l], ctx["prof"]["mu_off"][i, l]),
          "a": 1.0 - rho, "anchored": True},
-        {"name": "v", "delta": _day_increment(ctx["x"][i], ctx["prof"]["v"][i, l]),
+        {"name": "v", "delta": _day_increment(ctx["x"][i], ctx["prof"]["v"][i, l], ctx["prof"]["v_off"][i, l]),
          "a": (1.0 - rho) ** 2, "anchored": True},
     ]
 
@@ -353,18 +412,18 @@ def _quantities_gaussian(cfg, i, l, ctx):
 def _quantities_inverse_gaussian(cfg, i, l, ctx):
     """IG: ``mu`` only (spec Eq. ig_map)."""
     rho = float(cfg.rho[i, l])
-    return [{"name": "mu", "delta": _day_increment(ctx["x"][i], ctx["prof"]["mu"][i, l]),
+    return [{"name": "mu", "delta": _day_increment(ctx["x"][i], ctx["prof"]["mu"][i, l], ctx["prof"]["mu_off"][i, l]),
              "a": 1.0 - rho, "anchored": True}]
 
 
 def _quantities_wiener(cfg, i, l, ctx):
     """W: ``mu`` as G; ``v`` grows by ``sigma^2`` per mission, a repair keeps it (factor 1, no anchor;
-    spec Eq. w_map_v)."""
+    spec Eq. w_map_v); a day without a mission adds nothing to ``v`` (a Wiener cell reads ``mu_off`` only)."""
     rho = float(cfg.rho[i, l])
     sigma2 = float(cfg.sigma[i, l]) ** 2
     missions = ctx["x"][i][1:, :].sum(axis=0)
     return [
-        {"name": "mu", "delta": _day_increment(ctx["x"][i], ctx["prof"]["mu"][i, l]),
+        {"name": "mu", "delta": _day_increment(ctx["x"][i], ctx["prof"]["mu"][i, l], ctx["prof"]["mu_off"][i, l]),
          "a": 1.0 - rho, "anchored": True},
         {"name": "v", "delta": sigma2 * missions, "a": 1.0, "anchored": False},
     ]
@@ -373,7 +432,7 @@ def _quantities_wiener(cfg, i, l, ctx):
 def _quantities_mean_only(cfg, i, l, ctx):
     """Ga and RF Markov: ``mu`` only (spec Eqs. gm_map, rf_mu_*; Markov table row 1359)."""
     rho = float(cfg.rho[i, l])
-    return [{"name": "mu", "delta": _day_increment(ctx["x"][i], ctx["prof"]["mu"][i, l]),
+    return [{"name": "mu", "delta": _day_increment(ctx["x"][i], ctx["prof"]["mu"][i, l], ctx["prof"]["mu_off"][i, l]),
              "a": 1.0 - rho, "anchored": True}]
 
 
@@ -381,7 +440,7 @@ def _quantities_rainflow_variance(cfg, i, l, ctx):
     """RF Cantelli and Bernstein: ``mu`` and ``v``, factor ``(1-rho)^2`` for ``v`` (spec 1381-1387)."""
     rho = float(cfg.rho[i, l])
     return _quantities_mean_only(cfg, i, l, ctx) + [
-        {"name": "v", "delta": _day_increment(ctx["x"][i], ctx["prof"]["v"][i, l]),
+        {"name": "v", "delta": _day_increment(ctx["x"][i], ctx["prof"]["v"][i, l], ctx["prof"]["v_off"][i, l]),
          "a": (1.0 - rho) ** 2, "anchored": True}]
 
 
@@ -389,7 +448,8 @@ def _quantities_rainflow_hoeffding(cfg, i, l, ctx):
     """RF Hoeffding: ``mu`` and ``R``; ``delta R = sum_j x_ijk (b_jk)^2`` (spec 1377), factor ``(1-rho)^2``."""
     rho = float(cfg.rho[i, l])
     return _quantities_mean_only(cfg, i, l, ctx) + [
-        {"name": "R", "delta": _day_increment(ctx["x"][i], ctx["prof"]["support"][i, l] ** 2),
+        {"name": "R", "delta": _day_increment(ctx["x"][i], ctx["prof"]["support"][i, l] ** 2,
+                                   ctx["prof"]["support_off"][i, l] ** 2),
          "a": (1.0 - rho) ** 2, "anchored": True}]
 
 
@@ -397,7 +457,7 @@ def _quantities_rainflow_chernoff(cfg, i, l, ctx):
     """RF Chernoff: ``mu`` and ``K``; ``delta K = sum_j x_ijk K_jk`` (spec 1378), factor ``1-rho``."""
     rho = float(cfg.rho[i, l])
     return _quantities_mean_only(cfg, i, l, ctx) + [
-        {"name": "K", "delta": _day_increment(ctx["x"][i], ctx["prof"]["cgf"][i, l]),
+        {"name": "K", "delta": _day_increment(ctx["x"][i], ctx["prof"]["cgf"][i, l], ctx["prof"]["cgf_off"][i, l]),
          "a": 1.0 - rho, "anchored": True}]
 
 
@@ -412,10 +472,12 @@ _PROFILE_KEYS = ("mu", "v", "support", "cgf", "gamma_beta")
 
 
 def _profiles(cfg):
-    """The day profiles of the config (``day_profile`` for every key), kept on the config object."""
+    """The day profiles of the config (``day_profile`` for every key, ``off_day_profile`` for the
+    off-mission keys), kept on the config object."""
     cache = cfg.__dict__.get("_oracle_profiles")
     if cache is None:
         cache = {key: day_profile(cfg, key) for key in _PROFILE_KEYS}
+        cache.update({key: off_day_profile(cfg, key) for key in _OFF_KEYS})
         cfg.__dict__["_oracle_profiles"] = cache
     return cache
 
@@ -629,7 +691,7 @@ def u_value(cfg, mu):
     return float(per_train_day.max())
 
 
-def costs(cfg, x, r, z, u):
+def costs(cfg, x, r, z, u, r_cycles=None, z_cycles=None):
     """The cost report of the spec on a schedule: returns a dict.
 
     ``step_costs`` (``c_k``, Eq. a_daycost), ``J_initialization``, ``J_op`` (Eq. a_phases),
@@ -638,13 +700,34 @@ def costs(cfg, x, r, z, u):
     ``projected_evaluation_cost`` (``P_E`` of Eq. d_projected) and ``evaluation_objective``
     (``P_E + C_D u``; ``None`` if no evaluation horizon is given), ``objective`` (the value
     of the mode of ``cfg``, Eq. a_objective). ``z`` is ``(F, L, T)`` with ``z = 0`` where it is NaN;
-    ``r`` may be ``None``. The term ``C_D u`` is present only if ``C_D > 0``.
+    ``r`` may be ``None``; ``r`` counts only at the cells with ``allow_replacement`` (the cost of a replacement is not
+    built elsewhere). The term ``C_D u`` is present only if ``C_D > 0``.
+
+    Cycles (spec, "Cycles of a Cell", Eq. cy_cost): ``r_cycles`` and ``z_cycles`` are ``(F, L, C_max,
+    H2)``; at a cell with ``C > 1`` the replacement and repair terms of an operating day are the mean
+    over its ``C`` cycles of ``C_rep r^c`` and ``C_R z^c`` (the depot term is paid once per day).
     """
     x = np.asarray(x, dtype=float)
     z = np.nan_to_num(np.asarray(z, dtype=float), nan=0.0)
-    r = np.zeros((cfg.F, cfg.L, cfg.T)) if (r is None or not cfg.allow_replacement) \
-        else np.asarray(r, dtype=float)
+    r = np.zeros((cfg.F, cfg.L, cfg.T)) if r is None else np.asarray(r, dtype=float)
+    r = r * np.array([[cell_flag(cfg, "allow_replacement", i, l) for l in range(cfg.L)]
+                      for i in range(cfg.F)], dtype=float)[:, :, None]
     H1, H2, T = cfg.H1, cfg.H2, cfg.T
+    if r_cycles is not None or z_cycles is not None:
+        r, z = r.copy(), z.copy()
+        allow = np.array([[cell_flag(cfg, "allow_replacement", i, l) for l in range(cfg.L)]
+                          for i in range(cfg.F)], dtype=float)
+        for i in range(cfg.F):
+            for l in range(cfg.L):
+                C = int(cfg.cycles[i, l])
+                if C == 1:
+                    continue
+                if r_cycles is not None:
+                    r[i, l, H1:] = np.nan_to_num(np.asarray(r_cycles, float)[i, l, :C], nan=0.0
+                                                 ).mean(axis=0) * allow[i, l]
+                if z_cycles is not None:
+                    z[i, l, H1:] = np.nan_to_num(np.asarray(z_cycles, float)[i, l, :C], nan=0.0
+                                                 ).mean(axis=0)
     depot = x[:, 0, :].sum(axis=0)                                  # per day
     repair = (np.asarray(cfg.C_R, dtype=float)[:, :, None] * z).sum(axis=(0, 1))
     replace = (np.asarray(cfg.C_rep, dtype=float)[:, :, None] * r).sum(axis=(0, 1))
@@ -677,14 +760,16 @@ def costs(cfg, x, r, z, u):
 # ---------------------------------------------------------------------------
 # Enumeration of schedules (spec 704-732)
 # ---------------------------------------------------------------------------
-def _flyer_sets(F, demand):
+def _flyer_sets(F, demand, eligible=None):
     """Every way to give mission ``j`` exactly ``demand[j-1]`` trains, the trains of different missions
-    disjoint: a list of tuples of tuples, ``result[n][j-1]`` the (sorted) trains of mission ``j``."""
+    disjoint and eligible for their mission (``eligible[i, j-1]``; all trains if ``None``): a list of tuples
+    of tuples, ``result[n][j-1]`` the (sorted) trains of mission ``j``."""
     def rec(j, free):
         if j == len(demand):
             yield ()
             return
-        for chosen in itertools.combinations(free, int(demand[j])):
+        pool = free if eligible is None else [i for i in free if eligible[i, j]]
+        for chosen in itertools.combinations(pool, int(demand[j])):
             rest = [i for i in free if i not in chosen]
             for tail in rec(j + 1, rest):
                 yield (chosen,) + tail
@@ -695,21 +780,24 @@ def _day_options(cfg, demand=None):
     """Every assignment of one day: list of ``(x_day (F, M+1), m_day (F, L), r_day (F, L))``.
 
     Mission ``j`` is flown by exactly ``demand[j-1]`` trains (``d_jk``; default one train each), a
-    train flies at most one mission (Eqs. a_coverage, a_one_activity). A train that does not fly is
-    idle, or in the depot; on a depot day each component gets no intervention, a repair or (if
-    ``allow_replacement``) a replacement (Eq. a_depot). An idle day and a depot day without
-    intervention are both listed.
+    train flies at most one mission (Eqs. a_coverage, a_one_activity) and only a mission for which it is
+    eligible (Eq. a_eligible). A train that does not fly is idle, or in the depot; on a depot day each
+    component gets no intervention, a repair if ``allow_repair`` at the cell, or a replacement if
+    ``allow_replacement`` at the cell (Eq. a_depot). An idle day and a depot day without intervention are
+    both listed.
     """
     F, M, L = cfg.F, cfg.M, cfg.L
     demand = [1] * M if demand is None else [int(v) for v in demand]
-    per_comp = ("none", "repair", "replace") if cfg.allow_replacement else ("none", "repair")
     options = []
-    for flyers in _flyer_sets(F, demand):                    # flyers[j-1]: the trains of mission j
+    for flyers in _flyer_sets(F, demand, eligibility(cfg)):  # flyers[j-1]: the trains of mission j
         busy = {i for trains in flyers for i in trains}
         others = [i for i in range(F) if i not in busy]
         # one state per non-flying train: 'idle' or a tuple of per-component choices
-        states = ["idle"] + list(itertools.product(per_comp, repeat=L))
-        for combo in itertools.product(states, repeat=len(others)):
+        states = [["idle"] + list(itertools.product(*[
+            ("none",) + ("repair",) * cell_flag(cfg, "allow_repair", i, l)
+            + ("replace",) * cell_flag(cfg, "allow_replacement", i, l) for l in range(L)]))
+            for i in others]
+        for combo in itertools.product(*states):
             xd = np.zeros((F, M + 1), dtype=np.int8)
             md = np.zeros((F, L), dtype=np.int8)
             rd = np.zeros((F, L), dtype=np.int8)
@@ -731,8 +819,9 @@ def _day_options(cfg, demand=None):
 
 def enumerate_schedules(cfg):
     """Generate every binary schedule ``(x, m, r)`` of the horizon that satisfies the assignment rows
-    (one activity, coverage of ``d_jk`` trains per mission and day, depot-day compatibility); arrays ``(F, M+1, T)``, ``(F, L, T)``,
-    ``(F, L, T)``. ``r`` is all zero if ``allow_replacement`` is false."""
+    (one activity, coverage of ``d_jk`` trains per mission and day, eligibility, depot-day compatibility); arrays
+    ``(F, M+1, T)``, ``(F, L, T)``, ``(F, L, T)``. ``m`` is zero at a cell with ``allow_repair`` false and ``r`` is
+    zero at a cell with ``allow_replacement`` false."""
     d = mission_demand(cfg)
     cache = {}
     day_options = []
@@ -785,7 +874,8 @@ def row_violations(cfg, sol, tol=1e-6, bigm_tol=2e-5, quad_rel=1e-5):
     ``violation`` the amount by which the row fails (a NaN counts as a failure).
 
     Rows, with their spec location: ``one_activity`` (Eq. a_one_activity), ``coverage_j<j>``
-    (a_coverage), ``depot`` (a_depot); per tracked quantity ``<q>``: ``<q>_carry``, ``<q>_repair``
+    (a_coverage), ``eligible`` (a_eligible), ``depot`` (a_depot), ``repair_forbidden`` and ``replacement_forbidden``
+    (a repair or a replacement at a cell whose flag is false); per tracked quantity ``<q>``: ``<q>_carry``, ``<q>_repair``
     (the one-sided rows of the day maps, Eq. a_psi and the model sections), ``<q>_replace``
     (equality, a_bigm_repl); under ard1 ``g_<q>_set`` and ``g_<q>_keep`` (a_anchor); ``reliability``
     (the row of the cell in the form built at the cell, its side row and ``v <= v_max_user``, via
@@ -812,14 +902,23 @@ def row_violations(cfg, sol, tol=1e-6, bigm_tol=2e-5, quad_rel=1e-5):
 
     # --- fleet rows
     demand = mission_demand(cfg)
+    elig = eligibility(cfg)
     for k in range(1, T + 1):
         for i in range(F):
             add("one_activity", i, None, k, x[i, :, k - 1].sum() - 1.0, tol)
         for j in range(1, M + 1):
             add(f"coverage_j{j}", None, None, k, abs(x[:, j, k - 1].sum() - demand[j - 1, k - 1]), tol)
         for i in range(F):
+            for j in range(1, M + 1):
+                if not elig[i, j - 1]:
+                    add("eligible", i, None, k, x[i, j, k - 1], tol)
+        for i in range(F):
             for l in range(L):
                 add("depot", i, l, k, m[i, l, k - 1] + r[i, l, k - 1] - x[i, 0, k - 1], tol)
+                if not cell_flag(cfg, "allow_repair", i, l):
+                    add("repair_forbidden", i, l, k, m[i, l, k - 1], tol)
+                if not cell_flag(cfg, "allow_replacement", i, l):
+                    add("replacement_forbidden", i, l, k, r[i, l, k - 1], tol)
 
     # --- rows of the cells
     const = _constants_cached(cfg)
@@ -943,6 +1042,144 @@ def repeated_safety(cfg, x, m, r, cycles):
                 state = {name: float(traj[name][i, l, k]) for name in tracked}
                 best = min(best, reliability_slack(cfg, i, l, state))
     return best
+
+
+# ---------------------------------------------------------------------------
+# Cycles of a cell (spec, "Cycles of a Cell")
+# ---------------------------------------------------------------------------
+def _cycle_extension(cfg, x, m, r, r_cycles):
+    """The schedule on the chain of days ``1..H1`` and ``C_max`` copies of the operating days.
+
+    ``x`` and ``m`` are shared by every cycle; the replacements of the operating days of cycle
+    ``c`` are ``r_cycles[:, :, c - 1]`` (``(F, L, C_max, H2)``, NaN read as 0). Without
+    ``r_cycles`` the replacements of ``r`` are those of cycle 1 and there is none in the other
+    cycles. Returns ``x``, ``m``, ``r`` of the chain and the profiles extended the same way.
+    """
+    H1 = cfg.H1
+    c_max = int(np.max(cfg.cycles))
+    x, m = np.asarray(x), np.asarray(m)
+    r = np.zeros_like(m) if r is None else np.asarray(r)
+    if r_cycles is None:
+        rc = np.zeros((cfg.F, cfg.L, c_max, cfg.H2))
+        rc[:, :, 0, :] = r[..., H1:]
+    else:
+        rc = np.nan_to_num(np.asarray(r_cycles, dtype=float), nan=0.0)
+
+    def extend(a):
+        a = np.asarray(a)
+        return np.concatenate([a[..., :H1]] + [a[..., H1:]] * c_max, axis=-1)
+
+    r_chain = np.concatenate([r[..., :H1]] + [rc[:, :, c, :] for c in range(c_max)], axis=-1)
+    profiles = {key: (None if val is None else extend(val)) for key, val in _profiles(cfg).items()}
+    return extend(x), extend(m), r_chain, profiles
+
+
+def cycle_trajectory(cfg, x, m, r=None, r_cycles=None):
+    """The reference trajectory with cycles: every cell runs through its ``C`` cycles, chained.
+
+    Cycle ``c + 1`` starts at the state at the end of cycle ``c``; cycle 1 starts at the state of day
+    ``H1``. Returns ``(out, chain)``. ``chain`` is the trajectory of ``reference_trajectory`` over
+    the ``H1 + C_max H2`` days of the chain (index ``H1 + (c - 1) H2 + h`` is the day ``H1 + h`` of
+    cycle ``c``, ``h = 1..H2``). ``out`` holds, for each quantity ``q`` of ``reference_trajectory``,
+    ``out[q]`` ``(F, L, T + 1)`` (transitory phase and cycle 1, as a result writes it) and
+    ``out[q + "_cycles"]`` ``(F, L, C_max, H2)`` (NaN for ``c > C_il`` and where the quantity is NaN).
+    """
+    x_c, m_c, r_c, profiles = _cycle_extension(cfg, x, m, r, r_cycles)
+    chain = reference_trajectory(cfg, x_c, m_c, r_c, profiles=profiles)
+    H1, H2, T = cfg.H1, cfg.H2, cfg.T
+    c_max = int(np.max(cfg.cycles))
+    out = {}
+    for name, a in chain.items():
+        out[name] = a[..., :T + 1].copy()
+        cycles = np.full((cfg.F, cfg.L, c_max, H2), np.nan)
+        for i in range(cfg.F):
+            for l in range(cfg.L):
+                for c in range(int(cfg.cycles[i, l])):
+                    cycles[i, l, c, :] = a[i, l, H1 + c * H2 + 1:H1 + (c + 1) * H2 + 1]
+        out[name + "_cycles"] = cycles
+    return out, chain
+
+
+def minimal_z_cycles(cfg, chain, m):
+    """The smallest ``z^c`` of Eq. a_z in every cycle, ``(F, L, C_max, H2)``.
+
+    On a repair day of the operating phase: ``rho (mu - g)`` of the day before in the chain; 0
+    elsewhere; NaN at a cell with ``C_R = 0`` and for ``c > C_il``.
+    """
+    H1, H2 = cfg.H1, cfg.H2
+    c_max = int(np.max(cfg.cycles))
+    z = np.full((cfg.F, cfg.L, c_max, H2), np.nan)
+    m = np.asarray(m)
+    for i in range(cfg.F):
+        for l in range(cfg.L):
+            if float(cfg.C_R[i, l]) == 0.0:
+                continue
+            law = str(cfg.repair_model[i, l])
+            for c in range(int(cfg.cycles[i, l])):
+                for h in range(H2):
+                    previous = H1 + c * H2 + h                # chain index of the day before
+                    value = 0.0
+                    if m[i, l, H1 + h]:
+                        g = chain["g_mu"][i, l, previous] if law == "ard1" else 0.0
+                        value = max(0.0, float(cfg.rho[i, l]) * (chain["mu"][i, l, previous] - g))
+                    z[i, l, c, h] = value
+    return z
+
+
+def u_value_cycles(cfg, chain):
+    """The damage penalty value ``u`` with cycles (spec, "Cycles of a Cell", damage penalty).
+
+    On a day of the transitory phase: ``sum_l mu`` (or its squares). On an operating day ``h``, train
+    ``i`` has one value per ``c = 1..C_i``, ``C_i = max_l C_il``, that reads the copy
+    ``((c - 1) mod C_il) + 1`` of each cell. ``u`` is the maximum over trains, days and ``c``.
+    """
+    H1, H2 = cfg.H1, cfg.H2
+    mu = np.asarray(chain["mu"], dtype=float)
+    power = 2 if str(cfg.penalty_type) == "quadratic" else 1
+    best = -math.inf
+    for i in range(cfg.F):
+        for k in range(1, H1 + 1):
+            best = max(best, float(sum(mu[i, l, k] ** power for l in range(cfg.L))))
+        C_i = int(max(cfg.cycles[i, l] for l in range(cfg.L)))
+        for c in range(1, C_i + 1):
+            for h in range(1, H2 + 1):
+                total = 0.0
+                for l in range(cfg.L):
+                    copy = (c - 1) % int(cfg.cycles[i, l])            # 0-based
+                    total += float(mu[i, l, H1 + copy * H2 + h]) ** power
+                best = max(best, total)
+    return best
+
+
+def cycle_safety(cfg, chain):
+    """The smallest reliability slack over every day of every cycle of every cell."""
+    H1, H2 = cfg.H1, cfg.H2
+    best = math.inf
+    for i in range(cfg.F):
+        for l in range(cfg.L):
+            tracked = cell_kind(cfg, i, l)["tracked"]
+            for k in range(1, H1 + int(cfg.cycles[i, l]) * H2 + 1):
+                state = {name: float(chain[name][i, l, k]) for name in tracked}
+                best = min(best, reliability_slack(cfg, i, l, state))
+    return best
+
+
+def cycle_loop_excess(cfg, chain):
+    """The largest ``max{0, q_end - q_H1}`` over the cells, the tracked quantities and the anchors.
+
+    ``q_end`` is the value on day ``T`` of the last cycle of the cell (spec, "Cycles of a Cell",
+    loop rows with ``y = q_H1``).
+    """
+    H1, H2 = cfg.H1, cfg.H2
+    worst = 0.0
+    for i in range(cfg.F):
+        for l in range(cfg.L):
+            end = H1 + int(cfg.cycles[i, l]) * H2
+            for name in ("mu", "v", "R", "K", "g_mu", "g_v", "g_R", "g_K"):
+                a = chain[name][i, l]
+                if not np.isnan(a[end]):
+                    worst = max(worst, float(a[end] - a[H1]))
+    return worst
 
 
 def best_reference(cfg, tol=1e-9):

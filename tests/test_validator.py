@@ -22,7 +22,7 @@ INPUT = FIXTURES / "input.yaml"
 RESULT = FIXTURES / "result.yaml"
 
 CHECK_NAMES = [
-    "binary", "one_activity", "mission_coverage", "depot_gating", "idle",
+    "binary", "one_activity", "mission_coverage", "eligibility", "depot_gating", "idle",
     "loop_mu", "loop_v", "loop_R", "loop_K", "loop_g_mu", "loop_g_v", "loop_g_R", "loop_g_K",
     "objective",
 ]

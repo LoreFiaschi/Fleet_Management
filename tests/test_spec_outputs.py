@@ -32,6 +32,9 @@ RESULT_KEYS = (
     "x", "m", "r", "idle", "mu", "v", "z", "R", "K",
     "g_mu", "g_v", "g_R", "g_K",
     "y_mu", "y_v", "y_R", "y_K", "y_g_mu", "y_g_v", "y_g_R", "y_g_K", "u",
+    "cycles", "mu_cycles", "v_cycles", "R_cycles", "K_cycles",
+    "g_mu_cycles", "g_v_cycles", "g_R_cycles", "g_K_cycles",
+    "r_cycles", "z_cycles", "idle_cycles",
     "step_costs", "J_initialization", "J_op", "J_op_average",
     "peak_damage", "damage_penalty", "operating_objective", "J_total",
     "projected_evaluation_cost", "evaluation_objective", "component_costs",
@@ -56,6 +59,9 @@ PROGRESS_KEYS = {"runtime_seconds", "incumbent", "best_bound", "relative_gap", "
 HDF5_DATASETS = (
     "x", "mu", "v", "R", "K", "g_mu", "g_v", "g_R", "g_K", "z", "m", "r", "idle", "step_costs", "tau", "mu_0", "v_0",
     "y_mu", "y_v", "y_R", "y_K", "y_g_mu", "y_g_v", "y_g_R", "y_g_K",
+    "cycles", "mu_cycles", "v_cycles", "R_cycles", "K_cycles",
+    "g_mu_cycles", "g_v_cycles", "g_R_cycles", "g_K_cycles",
+    "r_cycles", "z_cycles", "idle_cycles",
 )  # 2741
 HDF5_ATTRIBUTES = (
     "status", "objective", "mip_gap", "F", "M", "L", "H", "H1", "H2", "T", "objective_mode", "u",

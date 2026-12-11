@@ -1,0 +1,940 @@
+"""Input generator of the case study (VBZ garage Hardau) for the package fleet_management.
+
+Builds the input mapping of `case_study/instance_design.md` (sections 1-6; with --period week, section 8.1),
+writes it as YAML, JSON or HDF5 (by the extension of --out), writes a report beside it (same name, suffix
+`_report.md`) and runs the checks of section 7 of the design (none needs Gurobi).
+
+Usage:
+    python build_instance.py --H1 7 --H2 28 --out instance.yaml [--allow-battery-replacement | --no-allow-battery-replacement]
+        [--C_M 600] [--tire-price 700] [--battery-price-nmc 230] [--battery-price-lfp 140]
+        [--inverter-price-si 6600] [--inverter-price-sic 11800] [--epsilon 1e-3] [--spare-buses 0] [--no-check]
+    python build_instance.py --period week --H1 13 --out instance.h5 [--cycles-long 10]    (spec version 1.2)
+
+Component order (L = 5): 0 battery (Gamma), 1 inverter (rainflow, Hoeffding), 2 tires steer, 3 tires drive 1,
+4 tires drive 2 (inverse Gaussian). Mission order (M = 8): lines 31, 89, 70, 67, 83, 99, 76, 42.
+Day period: day k has the day type (k - 1) mod 7: 0-4 weekday, 5 Saturday, 6 Sunday; day 1 is a Monday.
+Week period: H2 = 52; operating week h is week h of the year; transitory week t is week 52 - H1 + t of the year before.
+
+The formulas of the grade factor and of the power-cycling life are copied from
+`scripts/inverter/sic_params.py` (nf, grade) and the grade of a line from `scripts/depot_choice/assess.py`
+(both are scripts that run on import, so they cannot be imported). Neither file is changed.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+import sys
+import warnings
+from pathlib import Path
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+CASE = HERE.parents[1]                  # .../case_study
+REPO = CASE.parent
+FEATURES_CSV = CASE / "zurich_city_line_features.csv"
+
+# ---------------------------------------------------------------------------
+# Constants of the design (every "our estimate" is a constant here or an argument)
+# ---------------------------------------------------------------------------
+LINES = ["31", "89", "70", "67", "83", "99", "76", "42"]          # missions, in this order (design s. 1)
+DAY_TYPES = ["weekday", "Saturday", "Sunday"]
+COMPONENTS = ["Battery", "Inverter", "Tires steer", "Tires drive 1", "Tires drive 2"]
+BAT, INV, STEER, DRIVE1, DRIVE2 = range(5)
+
+# Mean peak load per planned trip on a weekday, all hours (persons): line_loads.md, section 6, "Summary".
+LINE_MEAN_PEAK_WD = {"31": 41.6, "89": 23.7, "70": 18.7, "67": 15.6, "83": 36.8, "99": 7.1, "76": 9.0, "42": 9.8}
+
+# Bus types (design s. 2; bus_types_vbz.md s. 4). Axle shares of the empty mass: design s. 5.
+MAN12_MASS = 14900.0
+TYPES = [
+    dict(name="HESS lighTram 10 Plug", short="HESS", n=15, mass=12450.0, e_nom=333.0, packs=4, chem="LFP",
+         inv="SiC", drive_tire="N", axles=1, shares=(1 / 3, 2 / 3, 0.0)),
+    dict(name="MAN Lion's City 12 E", short="MAN 12 E", n=22, mass=14900.0, e_nom=480.0, packs=6, chem="NMC",
+         inv="Si", drive_tire="N", axles=1, shares=(1 / 3, 2 / 3, 0.0)),
+    dict(name="MAN Lion's City 18 E", short="MAN 18 E", n=28, mass=22600.0, e_nom=640.0, packs=8, chem="NMC",
+         inv="Si", drive_tire="R", axles=2, shares=(0.30, 0.35, 0.35)),
+]
+USABLE_SHARE = 0.65
+SPARE_TYPE = 2                                  # the extra buses of --spare-buses are MAN 18 E
+RESTRICTED_LINES = ("31", "83")                 # only the MAN 18 E may serve them (design s. 1)
+
+# Battery (design s. 3; scoping Table cs_parameters; types_battery.md s. 4)
+E0, K_THETA, P_HVAC, PAX_MASS, LOAD_SHARE = 0.66, 0.065, 4.8, 68.0, 0.5
+C_CAL = {"NMC": 2.3e-5, "LFP": 1.0e-5}
+K_EFC_LFP = 4.0e-5
+K_EFC_NMC_POINTS = ([0.4, 0.6, 0.8], [2.5e-5, 3.6e-5, 5.1e-5])
+BAT_TAU, GAMMA_BETA, FADE_AT_REPAIR = 0.20, 60.0, 0.15
+YEARS_IN_SERVICE = 3.75
+BAT_MU0_MAX = 0.15
+
+# Inverter (design s. 4; types_inverter.md s. 3)
+DELTA_STOP = {"Si": 3.58e-7, "SiC": 1.05e-8}
+DT_REF = {"Si": 40.0, "SiC": 22.6}
+K_THICKNESS = {"Si": 1.0, "SiC": 0.33}
+INV_TAU = {"Si": 0.573, "SiC": 0.395}
+INV_SUPPORT = {"Si": 1.725, "SiC": 1.74}
+G_ACC, A_STOP = 9.81, 1.0                       # x_j = g * theta_up / a (assess.py)
+INV_MU0_MAX_SHARE = 0.5
+
+# Tires (design s. 5; types_tires.md s. 5)
+F_BEB = 1.35
+TIRE_R = {"steer": 0.15e-3, "driveN": 0.16e-3, "driveR": 0.19e-3}                  # mm/km
+TIRE_TAU = {"steer": 17.5, "driveN": 18.4, "driveR": 17.0}                         # mm
+TIRE_RHO = {"steer": 0.2, "driveN": 0.2, "driveR": 0.15}
+TIRE_CREP_P = {"steer": 2.0, "driveN": 4.0, "driveR": 2.0}                         # multiples of P
+TIRE_CR_P = {"steer": 0.08, "driveN": 0.16, "driveR": 0.19}                        # per mm, multiples of P
+TIRE_ETA = 0.09
+TIRE_MU0_STEP = 0.1
+
+# Weekly design (design s. 8.1)
+WEATHER_CSV = CASE / "data" / "zurich_weekly_temperature.csv"
+T_ANN = 10.70                                   # annual mean air temperature, Zurich-Fluntern 2016-2025 (weather.md s. 3)
+WEEKS = 52
+P_HVAC_WINTER_SLOPE = 0.48                      # kW per K below 10 C: 4.8 + 0.48 (10 - T), 14.4 kW at -10 C
+T_HVAC = 10.0
+T_OFF_MIN = 10.0                                # a parked bus in the garage does not fall below 10 C
+TJMIN_REF = 60.0                                # reference minimum junction temperature (C), nf default
+# Calendar temperature factor f_cal(T): linear between the points (types_battery.md s. 2, T1a-T1e)
+F_CAL_T = [10.0, 20.0, 25.0, 30.0, 35.0]
+F_CAL = {"LFP": [0.37, 0.72, 1.0, 1.37, 1.85], "NMC": [0.375, 0.72, 1.0, 1.41, 2.03]}
+CYCLES_LONG = 10                                # cycles of the battery and the inverter (user, 11 Dec 2026)
+SAMPLE_WEEKS = (3, 15, 33, 45)                  # winter, spring, summer, autumn (report)
+REPORT_LINE = "70"
+
+# Estimates that are command-line arguments
+DEFAULTS = dict(C_M=600.0, tire_price=700.0, battery_price_nmc=230.0, battery_price_lfp=140.0,
+                inverter_price_si=6600.0, inverter_price_sic=11800.0, epsilon=1e-3)
+
+
+# ---------------------------------------------------------------------------
+# Models (copies, see the header)
+# ---------------------------------------------------------------------------
+KB, K0 = 1.38e-23, 273.15
+A0, A1, T0, LAM, ALPHA = 2.05e11, 60.0, 38.0, 17.0, -4.3
+EA, C_NF, GAMMA_NF = 2.54e-20, 1.44, -1.21
+TJMIN_C, TON = 60.0, 10.0
+
+
+def nf(dT, kth=1.0, tjmin_c=TJMIN_C, ton=TON):
+    """Cycles to failure of a sintered power module (copied from scripts/inverter/sic_params.py)."""
+    beta = math.exp(-(dT - T0) / LAM)
+    tjm = tjmin_c + dT / 2.0 + K0
+    return (A0 * A1 ** beta * dT ** (-beta) * dT ** ALPHA * math.exp(EA / (KB * tjm))
+            * (C_NF + ton ** GAMMA_NF) / (C_NF + 2.0 ** GAMMA_NF) * kth)
+
+
+def grade(dT, x, kth=1.0):
+    """Grade factor G_j (copied from scripts/inverter/sic_params.py)."""
+    n0 = nf(dT, kth)
+    return 0.5 * (n0 / nf((1 + x) * dT, kth) + n0 / nf((1 - x) * dT, kth))
+
+
+def k_efc(chem, dod):
+    if chem == "LFP":
+        return K_EFC_LFP
+    return float(np.interp(dod, *K_EFC_NMC_POINTS))      # constant outside [0.4, 0.8]
+
+
+def fnum(x):
+    return float(x) if x not in ("", None, "-") else 0.0
+
+
+def read_lines():
+    """The eight lines with their features (columns of zurich_city_line_features.csv)."""
+    rows = {r["line"]: r for r in csv.DictReader(open(FEATURES_CSV, encoding="utf-8"))}
+    out = {}
+    for ln in LINES:
+        r = rows[ln]
+        length = fnum(r["length_km_d0"]) + fnum(r["length_km_d1"])
+        a = fnum(r["ascent_m_d0"]) + fnum(r["ascent_m_d1"])
+        d = fnum(r["descent_m_d0"]) + fnum(r["descent_m_d1"])
+        theta = (a + d) / (length * 1000.0) * 100.0                      # mean absolute grade, % (assess.py)
+        theta_up = a / (length * 1000.0 / 2.0)                           # as in assess.py
+        out[ln] = dict(
+            theta=theta, theta_up=theta_up, v=fnum(r["mean_speed_kmh"]), s=fnum(r["stops_per_km"]),
+            L=[fnum(r["km_per_vehicle_wd"]), fnum(r["km_per_vehicle_sa"]), fnum(r["km_per_vehicle_su"])],
+            n=[int(fnum(r["n_j_wd"])), int(fnum(r["n_j_sa"])), int(fnum(r["n_j_su"]))],
+            peak=LINE_MEAN_PEAK_WD[ln])
+        n_wd = max(1, out[ln]["n"][0])
+        # km per bus-week K_j (design s. 8.1): the weekday buses serve the line all week
+        out[ln]["K"] = (5.0 * fnum(r["veh_km_wd"]) + fnum(r["veh_km_sa"]) + fnum(r["veh_km_su"])) / n_wd
+        x = G_ACC * theta_up / A_STOP
+        out[ln]["x"] = x
+        out[ln]["G"] = {"Si": grade(DT_REF["Si"], x, K_THICKNESS["Si"]),
+                        "SiC": grade(DT_REF["SiC"], x, K_THICKNESS["SiC"])}
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Increments per bus type, component, line and day type class (0 weekday, 1 Saturday, 2 Sunday)
+# ---------------------------------------------------------------------------
+def energy_per_km(t, line):
+    ratio = t["mass"] / MAN12_MASS
+    w = PAX_MASS * (LOAD_SHARE * line["peak"]) / t["mass"]
+    return ratio * (E0 + K_THETA * line["theta"]) * (1.0 + w) + P_HVAC / line["v"]
+
+
+def battery_increment(t, line, dt):
+    e = energy_per_km(t, line)
+    km = line["L"][dt]
+    dod = min(1.0, km * e / (USABLE_SHARE * t["e_nom"]))
+    return C_CAL[t["chem"]] + k_efc(t["chem"], dod) * km * e / t["e_nom"], e, dod
+
+
+def inverter_increment(t, line, dt):
+    return DELTA_STOP[t["inv"]] * line["G"][t["inv"]] * line["s"] * line["L"][dt]
+
+
+def axle_q(t):
+    """Axle-load factor q_b,a of (steer, drive 1, drive 2): mass of the axle over that of the MAN 12 E axle."""
+    ref = (MAN12_MASS / 3.0, MAN12_MASS * 2.0 / 3.0)
+    s, d1, d2 = t["shares"]
+    if t["axles"] == 1:
+        return (t["mass"] * s / ref[0], t["mass"] * d1 / ref[1], 0.0)
+    return (t["mass"] * s / ref[0], t["mass"] * d1 / ref[1], t["mass"] * d2 / ref[1])
+
+
+def tire_kind(t, axle):
+    return "steer" if axle == STEER else ("driveR" if t["drive_tire"] == "R" else "driveN")
+
+
+def tire_increment(t, line, dt, axle):
+    q = axle_q(t)[axle - STEER]
+    return TIRE_R[tire_kind(t, axle)] * F_BEB * line["L"][dt] * q
+
+
+def read_weekly_temperature():
+    """Weekly mean air temperature T_w (C), w = 1..52, Zurich-Fluntern (`data/zurich_weekly_temperature.csv`)."""
+    rows = list(csv.DictReader(open(WEATHER_CSV, encoding="utf-8")))
+    assert [int(r["week"]) for r in rows] == list(range(1, WEEKS + 1))
+    return np.array([float(r["mean_c"]) for r in rows])
+
+
+def p_hvac(temp):
+    """Heating and cooling power (kW): 4.8 at T >= 10 C, 4.8 + 0.48 (10 - T) below (design s. 8.1)."""
+    return P_HVAC + P_HVAC_WINTER_SLOPE * max(0.0, T_HVAC - temp)
+
+
+def f_cal(chem, temp):
+    """Calendar temperature factor: linear between the points, constant beyond the ends."""
+    return float(np.interp(temp, F_CAL_T, F_CAL[chem]))
+
+
+def energy_per_km_week(t, line, temp):
+    ratio = t["mass"] / MAN12_MASS
+    w = PAX_MASS * (LOAD_SHARE * line["peak"]) / t["mass"]
+    return ratio * (E0 + K_THETA * line["theta"]) * (1.0 + w) + p_hvac(temp) / line["v"]
+
+
+def battery_increment_week(t, line, temp):
+    """Mission week: 7 c_cal + k_EFC(DOD) K e(T) / E_nom, DOD = (K / 7) e(T) / usable energy."""
+    e = energy_per_km_week(t, line, temp)
+    dod = min(1.0, (line["K"] / 7.0) * e / (USABLE_SHARE * t["e_nom"]))
+    return 7.0 * C_CAL[t["chem"]] + k_efc(t["chem"], dod) * line["K"] * e / t["e_nom"], e, dod
+
+
+def battery_off_week(t, temp):
+    """Off-mission week (depot or idle): 7 c_cal f_cal(max(T, 10 C))."""
+    return 7.0 * C_CAL[t["chem"]] * f_cal(t["chem"], max(temp, T_OFF_MIN))
+
+
+def inverter_factor(t, temp):
+    """F(T) = N_f(dT_ref, T_jmin,ref) / N_f(dT_ref, T_jmin,ref + T - T_ann) (the factor k_thickness cancels)."""
+    dt = DT_REF[t["inv"]]
+    return nf(dt, 1.0, TJMIN_REF) / nf(dt, 1.0, TJMIN_REF + temp - T_ANN)
+
+
+def inverter_increment_week(t, line, temp):
+    return DELTA_STOP[t["inv"]] * line["G"][t["inv"]] * line["s"] * line["K"] * inverter_factor(t, temp)
+
+
+def tire_increment_week(t, line, axle):
+    return TIRE_R[tire_kind(t, axle)] * F_BEB * line["K"] * axle_q(t)[axle - STEER]
+
+
+def eligibility(types, spare):
+    """(F, M) bool and the type index of every bus."""
+    type_of = [k for k, t in enumerate(types) for _ in range(t["n"])] + [SPARE_TYPE] * spare
+    elig = np.ones((len(type_of), len(LINES)), dtype=bool)
+    for i, k in enumerate(type_of):
+        if types[k]["axles"] == 1:                    # HESS and MAN 12 E (design s. 1)
+            for ln in RESTRICTED_LINES:
+                elig[i, LINES.index(ln)] = False
+    return elig, type_of
+
+
+# ---------------------------------------------------------------------------
+# The input mapping
+# ---------------------------------------------------------------------------
+def day_type_class(k0):
+    """Day type class (0 weekday, 1 Saturday, 2 Sunday) of day index k0 (0-based; day 1 is a Monday)."""
+    r = k0 % 7
+    return 0 if r < 5 else (1 if r == 5 else 2)
+
+
+def build(args):
+    lines = read_lines()
+    H1, H2, spare = args.H1, args.H2, args.spare_buses
+    elig, type_of = eligibility(TYPES, spare)
+    F, M, L = len(type_of), len(LINES), len(COMPONENTS)
+    eps = args.epsilon
+    P = args.tire_price
+    week = args.period == "week"
+    need_trans = True if week else H1 % 7 != 0
+    if week:
+        temps = read_weekly_temperature()                             # T_w, w = 1..52
+        op_cols = list(range(WEEKS))                                  # operating week h is week h of the year
+        tr_cols = list(range(WEEKS - H1, WEEKS))                      # transitory week t: week 52 - H1 + t
+        P_ = WEEKS
+    else:
+        temps = None
+        op_cols = [day_type_class(H1 + h) for h in range(H2)]         # day type of operating entry h
+        tr_cols = [day_type_class(k) for k in range(H1)]              # day type of transitory entry k
+        P_ = 3
+
+    # tables[(type, comp)] -> (M, P_) increments: P_ = 3 day types (day) or the 52 weeks of the year (week)
+    tab, extra = {}, {}
+    off_tab = {}                                                      # type -> (52,) off-mission battery increment
+    for k, t in enumerate(TYPES):
+        for c in range(L):
+            tab[(k, c)] = np.zeros((M, P_))
+        if week:
+            off_tab[k] = np.array([battery_off_week(t, T) for T in temps])
+        for j, ln in enumerate(LINES):
+            for p in range(P_):
+                if week:
+                    T = temps[p]
+                    mu, e, dod = battery_increment_week(t, lines[ln], T)
+                    tab[(k, BAT)][j, p] = mu
+                    extra[(k, j, p)] = (e, dod)
+                    tab[(k, INV)][j, p] = inverter_increment_week(t, lines[ln], T)
+                    tab[(k, STEER)][j, p] = tire_increment_week(t, lines[ln], STEER)
+                    tab[(k, DRIVE1)][j, p] = tire_increment_week(t, lines[ln], DRIVE1)
+                    if t["axles"] == 2:
+                        tab[(k, DRIVE2)][j, p] = tire_increment_week(t, lines[ln], DRIVE2)
+                    continue
+                mu, e, dod = battery_increment(t, lines[ln], p)
+                tab[(k, BAT)][j, p] = mu
+                extra[(k, j, p)] = (e, dod)
+                tab[(k, INV)][j, p] = inverter_increment(t, lines[ln], p)
+                tab[(k, STEER)][j, p] = tire_increment(t, lines[ln], p, STEER)
+                tab[(k, DRIVE1)][j, p] = tire_increment(t, lines[ln], p, DRIVE1)
+                if t["axles"] == 2:
+                    tab[(k, DRIVE2)][j, p] = tire_increment(t, lines[ln], p, DRIVE2)
+
+    def weekday_mean_over_eligible(k, c):
+        """Day: mean over the eligible lines of the weekday increment. Week: mean over the eligible lines and
+        the 52 weeks of the year (design s. 8.1: the mean weekly increment)."""
+        ok = [j for j in range(M) if elig[type_of.index(k), j]]
+        if week:
+            return float(np.mean([tab[(k, c)][j, :].mean() for j in ok]))
+        return float(np.mean([tab[(k, c)][j, 0] for j in ok]))
+    years_weeks = YEARS_IN_SERVICE * (WEEKS if week else 365.0)       # periods of the 3.75 years
+
+    # ---- cell arrays (F, L) as object arrays so that None stays None
+    def cell(fill=None):
+        a = np.empty((F, L), dtype=object)
+        a[:] = fill
+        return a
+
+    model, bound, rho, tau, mu0 = cell(), cell(), cell(), cell(), cell()
+    c_rep, c_r, eta, gbeta, allow_rep, allow_repl, mu_off = cell(), cell(), cell(), cell(None), cell(), cell(), cell(0.0)
+    gbeta_off = cell()
+    support_scale = cell()                                                # inverter support factor
+    inert = np.zeros((F, L), dtype=bool)
+    for i, k in enumerate(type_of):
+        t = TYPES[k]
+        # battery
+        model[i, BAT] = "gamma"
+        tau[i, BAT] = BAT_TAU
+        rho[i, BAT] = 1.0 / t["packs"]
+        price = args.battery_price_nmc if t["chem"] == "NMC" else args.battery_price_lfp
+        c_rep[i, BAT] = price * t["e_nom"]
+        c_r[i, BAT] = price * t["e_nom"] / FADE_AT_REPAIR
+        gbeta[i, BAT] = GAMMA_BETA
+        gbeta_off[i, BAT] = GAMMA_BETA
+        mu_off[i, BAT] = C_CAL[t["chem"]]
+        mu0[i, BAT] = min(BAT_MU0_MAX, years_weeks * weekday_mean_over_eligible(k, BAT))
+        allow_rep[i, BAT] = True
+        allow_repl[i, BAT] = bool(args.allow_battery_replacement)
+        # inverter
+        model[i, INV] = "rainflow"
+        bound[i, INV] = "hoeffding"
+        tau[i, INV] = INV_TAU[t["inv"]]
+        rho[i, INV] = 1.0
+        c_rep[i, INV] = args.inverter_price_si if t["inv"] == "Si" else args.inverter_price_sic
+        c_r[i, INV] = 0.0
+        support_scale[i, INV] = INV_SUPPORT[t["inv"]]
+        mu0[i, INV] = min(INV_MU0_MAX_SHARE * INV_TAU[t["inv"]],
+                          years_weeks * weekday_mean_over_eligible(k, INV))
+        allow_rep[i, INV] = False
+        allow_repl[i, INV] = True
+        # tires
+        for c in (STEER, DRIVE1, DRIVE2):
+            model[i, c] = "inverse_gaussian"
+            eta[i, c] = TIRE_ETA
+            if c == DRIVE2 and t["axles"] == 1:
+                inert[i, c] = True
+                tau[i, c], rho[i, c], mu0[i, c] = 1.0, 1.0, 0.0
+                c_rep[i, c], c_r[i, c] = 0.0, 0.0
+                allow_rep[i, c], allow_repl[i, c] = False, False
+                continue
+            kind = tire_kind(t, c)
+            tau[i, c] = TIRE_TAU[kind]
+            rho[i, c] = TIRE_RHO[kind]
+            c_rep[i, c] = TIRE_CREP_P[kind] * P
+            c_r[i, c] = TIRE_CR_P[kind] * P
+            mu0[i, c] = ((i % 5) * TIRE_MU0_STEP) * TIRE_TAU[kind]      # (((i - 1) mod 5) / 10) tau, i from 1
+            allow_rep[i, c] = True
+            allow_repl[i, c] = True
+
+    # ---- profiles
+    def profile(cols):
+        mu = np.zeros((F, L, M, len(cols)))
+        sup = np.full((F, L, M, len(cols)), np.nan)
+        for i, k in enumerate(type_of):
+            for c in range(L):
+                mu[i, c] = tab[(k, c)][:, cols]
+            sup[i, INV] = mu[i, INV] * INV_SUPPORT[TYPES[k]["inv"]]
+        return mu, sup
+
+    def demand(cols):
+        """d_jk per entry: the day type of the day (day), n_j_wd every week (week)."""
+        if week:
+            return np.array([[lines[ln]["n"][0]] * len(cols) for ln in LINES], dtype=int)
+        return np.array([[lines[ln]["n"][dt] for dt in cols] for ln in LINES], dtype=int)
+
+    mu_op, sup_op = profile(op_cols)
+    d_op = demand(op_cols)
+    cycles = None
+    if week:
+        # cycles: battery and inverter args.cycles_long, tires 1 (user, 11 Dec 2026)
+        cycles = np.ones((F, L), dtype=int)
+        cycles[:, BAT] = args.cycles_long
+        cycles[:, INV] = args.cycles_long
+        # off-mission battery profile: (F, L, 52), positive at the battery cells only
+        off_op = np.zeros((F, L, WEEKS))
+        for i, k in enumerate(type_of):
+            off_op[i, BAT] = off_tab[k]
+
+    def clean(x):
+        """numpy -> plain Python (nan -> None, floats at 9 significant digits), recursively."""
+        if isinstance(x, np.ndarray):
+            return [clean(y) for y in x] if x.ndim else clean(x.item())
+        if isinstance(x, (list, tuple)):
+            return [clean(y) for y in x]
+        if isinstance(x, (np.bool_, bool)):
+            return bool(x)
+        if isinstance(x, (np.integer, int)):
+            return int(x)
+        if isinstance(x, (np.floating, float)):
+            return None if math.isnan(x) else float(f"{float(x):.9g}")
+        return x
+
+    data = {
+        "F": F, "M": M, "L": L, "H": [H1, H2],
+        "component_names": COMPONENTS,
+        "vehicles_per_mission": d_op,
+        "eligible": elig,
+        "model": model, "repair_model": "ardinf", "bound_method": bound,
+        "reliability_impl": "exact", "encoding": "bigm",
+        "tau": tau, "epsilon": eps, "rho": rho,
+        "mu_0": mu0, "replacement_mu": 0.0, "replacement_as_new": False,
+        "allow_repair": allow_rep, "allow_replacement": allow_repl,
+        "mu": mu_op,
+        "support": sup_op,
+        "mu_off": mu_off,
+        "gamma_beta": gbeta, "gamma_beta_off": gbeta_off,
+        "eta": eta,
+        "C_M": args.C_M, "C_R": c_r, "C_rep": c_rep, "C_D": 0.0,
+        "objective_mode": "operating_average",
+    }
+    if week:
+        data["mu_off"] = off_op
+        data["cycles"] = cycles
+        data["mu_off_trans"] = off_op[:, :, tr_cols]
+    if need_trans:
+        mu_tr, sup_tr = profile(tr_cols)
+        data["vehicles_per_mission_trans"] = demand(tr_cols)
+        data["mu_trans"] = mu_tr
+        data["support_trans"] = sup_tr
+    # Hoeffding R_0 etc. keep their defaults (0)
+    data = {k: clean(v) for k, v in data.items()}
+    # Inert and non-applicable entries of (F, L) arrays are already None; mu_off has 0 off the battery.
+    ctx = dict(lines=lines, tab=tab, extra=extra, type_of=type_of, elig=elig, inert=inert, mu0=mu0, tau=tau,
+               c_rep=c_rep, c_r=c_r, rho=rho, d_by_type=None, need_trans=need_trans, week=week, temps=temps,
+               off_tab=off_tab)
+    return data, ctx
+
+
+# ---------------------------------------------------------------------------
+# Writers
+# ---------------------------------------------------------------------------
+def write_yaml(data, path):
+    import yaml
+    dumper = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        yaml.dump(data, f, Dumper=dumper, sort_keys=False, default_flow_style=None, width=200)
+
+
+def write_json(data, path):
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(data, f)
+
+
+def _flat(x):
+    if isinstance(x, list):
+        for y in x:
+            yield from _flat(y)
+    else:
+        yield x
+
+
+def write_h5(data, path):
+    """Flat HDF5 layout of the spec (Input File Schema): scalars as attributes, numeric arrays as float64
+    datasets (None as NaN), string arrays as string datasets (None as the empty string), flags as bool."""
+    import h5py
+    with h5py.File(path, "w") as f:
+        for key, v in data.items():
+            if isinstance(v, dict):
+                f.attrs[key] = json.dumps(v)
+            elif isinstance(v, (str, bool, int, float)):
+                f.attrs[key] = v
+            elif isinstance(v, list):
+                leaves = list(_flat(v))
+                if all(isinstance(y, bool) for y in leaves):
+                    f.create_dataset(key, data=np.array(v, dtype=bool))
+                elif all(isinstance(y, str) or y is None for y in leaves):
+                    arr = np.array([("" if y is None else y) for y in leaves], dtype=object).reshape(
+                        np.array(v, dtype=object).shape)
+                    f.create_dataset(key, data=arr, dtype=h5py.string_dtype("utf-8"))
+                elif key == "H":
+                    f.attrs[key] = np.array(v, dtype=np.int64)
+                else:
+                    arr = np.array([(np.nan if y is None else y) for y in leaves], dtype=np.float64)
+                    f.create_dataset(key, data=arr.reshape(np.array(v, dtype=object).shape))
+            else:
+                raise TypeError(f"cannot write {key}: {type(v)}")
+
+
+def write_input(data, path):
+    ext = Path(path).suffix.lower()
+    if ext in (".yaml", ".yml"):
+        write_yaml(data, path)
+    elif ext == ".json":
+        write_json(data, path)
+    elif ext in (".h5", ".hdf5"):
+        write_h5(data, path)
+    else:
+        raise ValueError(f"unsupported extension '{ext}' (use .yaml, .json or .h5)")
+
+
+# ---------------------------------------------------------------------------
+# Report
+# ---------------------------------------------------------------------------
+def fmt(x, digits=3):
+    return f"{x:.{digits}g}"
+
+
+def report_text(args, data, ctx):
+    lines, tab, extra, elig, type_of = ctx["lines"], ctx["tab"], ctx["extra"], ctx["elig"], ctx["type_of"]
+    F = data["F"]
+    out = []
+    w = out.append
+    w("# Case-study instance: report of the generator\n")
+    w(f"Generated by `case_study/scripts/instance/build_instance.py` from `case_study/instance_design.md`. "
+      f"H1 = {args.H1}, H2 = {args.H2}, F = {F}, M = {len(LINES)}, L = {len(COMPONENTS)}; "
+      f"output `{Path(args.out).name}`.\n")
+    w("## 1. Parameters used\n")
+    w("Basis: source = read in a dossier; our estimate = our own value or derivation (design, dossiers).\n")
+    w("| Parameter | Value | Basis |\n|---|---|---|")
+    rows = [
+        ("Missions (lines, in order)", ", ".join(LINES), "source (`zurich_depot_and_lines.md` s. 8)"),
+        ("Buses", "15 HESS, 22 MAN 12 E, 28 MAN 18 E" + (f", +{args.spare_buses} optional spare MAN 18 E"
+                                                         if args.spare_buses else ""),
+         "source (s. 9)"),
+        ("Day types", "day k has type (k - 1) mod 7; day 1 is a Monday; profile entry h of the operating phase is "
+                      "day H1 + h" + ("; transitory profiles given (H1 is not a multiple of 7)" if ctx["need_trans"] else ""),
+         "our design"),
+        ("Demand d_jk, km per bus-day L_jk", "columns `n_j_*` and `km_per_vehicle_*` of `zurich_city_line_features.csv`",
+         "source (our timetable estimate)"),
+        ("Eligibility", "MAN 18 E every line; HESS and MAN 12 E every line except 31 and 83", "source (s. 9)"),
+        ("Empty mass (kg)", "HESS 12,450; MAN 12 E 14,900; MAN 18 E 22,600", "source (`bus_types_vbz.md` s. 4)"),
+        ("Mass ratio to the MAN 12 E", ", ".join(fmt(t["mass"] / MAN12_MASS, 4) for t in TYPES), "our computation"),
+        ("E_nom (kWh)", "333 / 480 / 640", "source; HESS our estimate"),
+        ("Usable energy", f"{USABLE_SHARE} E_nom = " + ", ".join(fmt(USABLE_SHARE * t["e_nom"], 4) for t in TYPES) + " kWh",
+         "MAN 12 E source; others our estimate"),
+        ("Packs n / rho (battery repair, one pack)", "4 / 6 / 8; rho = 1/n", "our estimate (HESS), source (MAN 12 E), our estimate"),
+        ("Chemistry", "HESS LFP; MAN NMC", "MAN source; HESS our assumption (user decision, s. 9)"),
+        ("Inverter", "HESS SiC; MAN Si", "our assumption (user decision, s. 9)"),
+        ("e_0, k_theta, P_HVAC", f"{E0} kWh/km, {K_THETA} kWh/km per %, {P_HVAC} kW", "source (scoping Table cs_parameters)"),
+        ("Passenger mass share w_j", f"{PAX_MASS:.0f} kg x {LOAD_SHARE} x mean weekday peak load / m_b", "our estimate (`line_loads.md`)"),
+        ("Mean weekday peak load (persons)", ", ".join(f"{ln}: {LINE_MEAN_PEAK_WD[ln]}" for ln in LINES), "source (`line_loads.md`)"),
+        ("k_EFC", "NMC 2.5e-5 (DOD 0.4), 3.6e-5 (0.6), 5.1e-5 (0.8), linear between, constant outside; LFP 4.0e-5",
+         "our estimate (`types_battery.md`)"),
+        ("c_cal per day", "NMC 2.3e-5; LFP 1.0e-5", "our estimate (`types_battery.md`)"),
+        ("Battery tau, gamma_beta, gamma_beta_off", f"{BAT_TAU}, {GAMMA_BETA:.0f}, {GAMMA_BETA:.0f}", "source CB C5 for tau; beta our computation"),
+        ("Battery price (EUR/kWh)", f"NMC {args.battery_price_nmc:g}; LFP {args.battery_price_lfp:g}", "our estimate (argument)"),
+        ("Battery C_rep, C_R", "price x E_nom; C_R = C_rep / 0.15 per unit of fade", "our derivation"),
+        ("Battery replacement allowed", str(bool(args.allow_battery_replacement)).lower(), "argument (to discuss)"),
+        ("Battery mu_0", f"{YEARS_IN_SERVICE} years x 365 x mean over eligible lines of the weekday increment, at most {BAT_MU0_MAX}",
+         "our estimate"),
+        ("Inverter delta_stop", f"Si {DELTA_STOP['Si']:g}; SiC {DELTA_STOP['SiC']:g}", "our computation (`types_inverter.md`)"),
+        ("Inverter reference swing, k_thickness", "Si 40 K, 1; SiC 22.6 K, 0.33", "Si our estimate; SiC our estimate"),
+        ("Inverter tau", "Si 0.573; SiC 0.395", "our computation"),
+        ("Inverter support / mu", "Si 1.725; SiC 1.74; bound_method hoeffding", "our computation (scoping)"),
+        ("Inverter price (EUR)", f"Si {args.inverter_price_si:g}; SiC {args.inverter_price_sic:g}", "our estimate (argument)"),
+        ("Inverter mu_0", f"{YEARS_IN_SERVICE} years x 365 x mean weekday increment over eligible lines, at most 0.5 tau", "our estimate"),
+        ("Inverter flags", "allow_repair false (rho 1, C_R 0); allow_replacement true", "our estimate"),
+        ("Tire wear r (mm/km), f_BEB", f"steer 0.15e-3; drive N 0.16e-3; drive R 0.19e-3; f_BEB {F_BEB}", "source (r); our estimate (f_BEB)"),
+        ("Axle-load factors q (steer, drive 1, drive 2)", "; ".join(
+            f"{t['short']}: " + ", ".join(fmt(q, 3) for q in axle_q(t)) for t in TYPES), "our estimate"),
+        ("Tire tau (mm)", "steer 17.5; drive N 18.4; drive R 17.0", "our estimate"),
+        ("Tire eta, rho", "eta 0.09; rho 0.2 (N), 0.15 (R)", "our estimate"),
+        ("Tire price P (EUR)", f"{args.tire_price:g}", "our estimate (argument)"),
+        ("Tire C_rep per set", "steer 2P; drive N 4P; drive R 2P", "our estimate"),
+        ("Tire C_R per mm and set", "steer 0.08P; drive N 0.16P; drive R 0.19P", "our estimate (dossier: 0.192P for drive R)"),
+        ("Tire mu_0", "(((i - 1) mod 5) / 10) tau, i from 1", "our design"),
+        ("Inert cell (tires drive 2 of HESS and MAN 12 E)", "tau 1, mu 0, mu_0 0, both flags false, C_rep = C_R = 0, eta 0.09, rho 1",
+         "our design"),
+        ("epsilon", f"{args.epsilon:g} for every component", "user decision (s. 9)"),
+        ("C_M (EUR per depot day)", f"{args.C_M:g}", "our estimate (argument)"),
+        ("C_D, objective, encoding, reliability_impl", "0; operating_average; bigm; exact", "design s. 6"),
+    ]
+    if ctx["week"]:
+        return report_text_week(args, data, ctx, rows)
+    for r in rows:
+        w("| " + " | ".join(r) + " |")
+    w("")
+
+    w("## 2. Mean increment per bus-day on a weekday\n")
+    w("Rows: bus type; columns: lines. An asterisk marks a line that the type may not serve (the profile is still "
+      "written; the flag `eligible` keeps the bus off the line). Units: battery and inverter, damage per day; tires, mm.\n")
+    first_of = {k: type_of.index(k) for k in range(len(TYPES))}
+    for c in range(len(COMPONENTS)):
+        w(f"### {COMPONENTS[c]}\n")
+        w("| Type | " + " | ".join(LINES) + " |\n|---|" + "---|" * len(LINES))
+        for k, t in enumerate(TYPES):
+            if c == DRIVE2 and t["axles"] == 1:
+                w(f"| {t['short']} (inert cell) | " + " | ".join("0" for _ in LINES) + " |")
+                continue
+            cells = []
+            for j in range(len(LINES)):
+                s = fmt(tab[(k, c)][j, 0], 3)
+                if not elig[first_of[k], j]:
+                    s += "*"
+                cells.append(s)
+            w(f"| {t['short']} | " + " | ".join(cells) + " |")
+        w("")
+    w("Battery energy per km and DOD of a bus-day (weekday):\n")
+    w("| Type | " + " | ".join(f"{ln}: e (kWh/km), DOD" for ln in LINES) + " |\n|---|" + "---|" * len(LINES))
+    for k, t in enumerate(TYPES):
+        w(f"| {t['short']} | " + " | ".join(
+            f"{extra[(k, j, 0)][0]:.2f}, {extra[(k, j, 0)][1]:.2f}" for j in range(len(LINES))) + " |")
+    w("")
+    w("Grade factor G_j and stops per km of the lines:\n")
+    w("| Line | theta (%) | x_j | G_j Si | G_j SiC | stops/km | v (km/h) |\n|---|---|---|---|---|---|---|")
+    for ln in LINES:
+        L_ = lines[ln]
+        w(f"| {ln} | {L_['theta']:.2f} | {L_['x']:.3f} | {L_['G']['Si']:.2f} | {L_['G']['SiC']:.2f} | {L_['s']:.2f} | {L_['v']:.1f} |")
+    w("")
+    w("## 3. Eligible buses per line\n")
+    w("| Line | Eligible buses | HESS | MAN 12 E | MAN 18 E |\n|---|---|---|---|---|")
+    for j, ln in enumerate(LINES):
+        per = [int(sum(1 for i, k in enumerate(type_of) if k == kk and elig[i, j])) for kk in range(len(TYPES))]
+        w(f"| {ln} | {int(elig[:, j].sum())} | {per[0]} | {per[1]} | {per[2]} |")
+    w("")
+    w("## 4. Demand per day type (buses per line)\n")
+    w("| Line | Weekday | Saturday | Sunday | km per bus-day (wd / sa / su) |\n|---|---|---|---|---|")
+    for ln in LINES:
+        L_ = lines[ln]
+        w(f"| {ln} | {L_['n'][0]} | {L_['n'][1]} | {L_['n'][2]} | {L_['L'][0]:.1f} / {L_['L'][1]:.1f} / {L_['L'][2]:.1f} |")
+    tot = [sum(lines[ln]["n"][d] for ln in LINES) for d in range(3)]
+    w(f"| **Total** | {tot[0]} | {tot[1]} | {tot[2]} | |")
+    w("")
+    w("## 5. Readings of the design and differences with the dossiers (the generator follows the design)\n")
+    w(f"- **Fleet size.** F = {F}; the weekday demand is {tot[0]} buses, so F > max_k sum_j d_jk (spec, "
+      f"\"Consistency Checks\") holds. Spare buses (`--spare-buses`, MAN 18 E): {args.spare_buses}.")
+    w("- **mu_0 mean.** \"The mean over the eligible lines\" is read as the unweighted mean over those lines of the "
+      "weekday increment of the bus type.")
+    w("- **Inverter epsilon.** The design states epsilon 1e-3 in the battery and tire sections; section 9 of "
+      "`zurich_depot_and_lines.md` gives 1e-3 for every component, so the inverter uses it too.")
+    w("- **Usable energy of the HESS.** 0.65 x 333 = 216.45 kWh is used; the design's table rounds to 216.")
+    w("- **Axle-load factors and mass ratios** are computed from the masses and shares, not from the rounded values "
+      "of the design (0.84, 1.37, 0.80, 1.52).")
+    w("- **Tire C_R of the drive R set.** The design says 0.19 P (133 EUR at P = 700); `types_tires.md` says "
+      "4 x 0.048 P = 0.192 P (134 EUR).")
+    w("- **HESS chemistry and inverter.** `bus_types_vbz.md` s. 4.1 estimates NMC and silicon IGBT; the user decision "
+      "of s. 9 (LFP, SiC) is used.")
+    w("- **delta_stop.** The constants 3.58e-7 (Si) and 1.05e-8 (SiC) of the design are used; the model function gives "
+      f"{2 / nf(DT_REF['Si'], K_THICKNESS['Si']):.4g} and {2 / nf(DT_REF['SiC'], K_THICKNESS['SiC']):.4g}.")
+    w("- **G_j on lines 31 and 83.** Computed from the line grade as in `assess.py`: Si "
+      f"{lines['31']['G']['Si']:.2f} / {lines['83']['G']['Si']:.2f}, SiC {lines['31']['G']['SiC']:.2f} / "
+      f"{lines['83']['G']['SiC']:.2f}; `types_inverter.md` gives 1.76 / 1.30 and 3.50 / 1.93.")
+    w("")
+    return "\n".join(out)
+
+
+WEEK_DROPPED_ROWS = ("Day types", "Demand d_jk", "c_cal per day", "Battery mu_0", "Inverter mu_0", "C_M (EUR per depot day)",
+                     "Inverter support / mu")
+
+
+def report_text_week(args, data, ctx, rows):
+    """Report of the weekly mode: the parameters, the increments of one line in four weeks, the eligible buses."""
+    lines, tab, extra, elig, type_of, temps = (ctx[k] for k in ("lines", "tab", "extra", "elig", "type_of", "temps"))
+    off_tab = ctx["off_tab"]
+    F = data["F"]
+    out = []
+    w = out.append
+    ln_r = REPORT_LINE
+    j_r = LINES.index(ln_r)
+    w("# Case-study instance (weekly design): report of the generator\n")
+    w(f"Generated by `case_study/scripts/instance/build_instance.py --period week` from `case_study/instance_design.md` "
+      f"(s. 8.1). H1 = {args.H1}, H2 = {WEEKS}, F = {F}, M = {len(LINES)}, L = {len(COMPONENTS)}; "
+      f"cycles {args.cycles_long} (battery, inverter), 1 (tires); output `{Path(args.out).name}`.\n")
+    w("## 1. Parameters used\n")
+    w("Basis: source = read in a dossier; our estimate = our own value or derivation (design s. 8.1, dossiers). "
+      "The rows that the weekly design replaces come first; the other rows are those of the daily design.\n")
+    w("| Parameter | Value | Basis |\n|---|---|---|")
+    weekly = [
+        ("Period, H1, H2", f"one week; H1 = {args.H1}; H2 = 52. Operating week h is week h of the year; transitory week t "
+                           f"is week {WEEKS} - {args.H1} + t of the year before", "user, 11 Dec 2026; our design"),
+        ("Cycles C", f"battery {args.cycles_long}, inverter {args.cycles_long}, tires 1 (inert cell 1)", "user, 11 Dec 2026"),
+        ("Weekly air temperature T_w", f"column mean_c of `data/zurich_weekly_temperature.csv` (Zurich-Fluntern, 2016-2025); "
+                                       f"T_ann = {T_ANN} C; week 52 has 8 days", "source (`weather.md`)"),
+        ("km per bus-week K_j", "(5 veh_km_wd + veh_km_sa + veh_km_su) / n_j_wd of the line table", "our design"),
+        ("Demand d_jw", "n_j_wd for every week (61 of 65 buses on a mission)", "our design"),
+        ("P_HVAC(T)", f"{P_HVAC} kW at T >= {T_HVAC:g} C; {P_HVAC} + {P_HVAC_WINTER_SLOPE} (10 - T) kW below (14.4 kW at -10 C)",
+         "our estimate through two values of scoping"),
+        ("Battery, mission week", "mu = 7 c_cal + k_EFC(DOD) K_j e_bj(T_w) / E_nom; e_bj(T) = r_b (e_0 + k_theta theta_j)(1 + w_j) "
+                                  "+ P_HVAC(T) / v_j; DOD = (K_j / 7) e_bj(T_w) / usable energy; no calendar temperature factor",
+         "our estimate (design s. 8.1)"),
+        ("c_cal per day", "NMC 2.3e-5; LFP 1.0e-5 (a week: 7 c_cal)", "our estimate (`types_battery.md`)"),
+        ("Battery, off-mission week", "mu_off = 7 c_cal f_cal(max(T_w, 10 C)); gamma_beta_off 60", "our estimate"),
+        ("f_cal(T)", "linear between 10 / 20 / 25 / 30 / 35 C: LFP " + " / ".join(f"{v:g}" for v in F_CAL["LFP"]) +
+         "; NMC " + " / ".join(f"{v:g}" for v in F_CAL["NMC"]) + "; constant beyond the ends", "source (`types_battery.md` s. 2); NMC midpoints our estimate"),
+        ("Cycle fade by temperature", "no factor (f = 1)", "our estimate (`types_battery.md`)"),
+        ("Inverter, week", "mu = delta_stop G_j s_j K_j F(T_w); F(T) = N_f(dT_ref, 60) / N_f(dT_ref, 60 + T - T_ann)", "our estimate (no source links coolant to air)"),
+        ("Inverter support", "Si 1.725 mu; SiC 1.74 mu; bound_method hoeffding", "our computation (scoping); conservative for a week"),
+        ("Tires, week", "mu = r_a f_BEB K_j q_b,a; no season", "source r; our estimate (no seasonal source)"),
+        ("C_M (EUR per depot week)", f"{args.C_M:g}", "our estimate (argument)"),
+        ("Battery mu_0, inverter mu_0",
+         f"{YEARS_IN_SERVICE} years x 52 x the mean weekly increment over the eligible lines and the 52 weeks; battery at most "
+         f"{BAT_MU0_MAX}, inverter at most 0.5 tau", "our estimate (design s. 8.1)"),
+    ]
+    for r in weekly + [r for r in rows if not r[0].startswith(WEEK_DROPPED_ROWS)]:
+        w("| " + " | ".join(r) + " |")
+    w("")
+
+    w(f"## 2. Weekly increments of line {ln_r}\n")
+    w("Rows: bus type and component; columns: the four sample weeks of the year (winter, spring, summer, autumn). "
+      "Units: battery and inverter, damage per week; tires, mm per week.\n")
+    cols = [wk - 1 for wk in SAMPLE_WEEKS]
+    w("| Item | " + " | ".join(f"week {wk}" for wk in SAMPLE_WEEKS) + " |\n|---|" + "---|" * len(SAMPLE_WEEKS))
+    w("| Weekly mean air temperature (C) | " + " | ".join(f"{temps[wk - 1]:.2f}" for wk in SAMPLE_WEEKS) + " |")
+    w("")
+    w(f"| Type | Component | " + " | ".join(f"week {wk}" for wk in SAMPLE_WEEKS) + " |\n|---|---|" + "---|" * len(SAMPLE_WEEKS))
+    for k, t in enumerate(TYPES):
+        for c in range(len(COMPONENTS)):
+            if c == DRIVE2 and t["axles"] == 1:
+                continue
+            w(f"| {t['short']} | {COMPONENTS[c]} | " + " | ".join(fmt(tab[(k, c)][j_r, wk], 4) for wk in cols) + " |")
+            if c == BAT:
+                w(f"| {t['short']} | Battery, off-mission week | " + " | ".join(fmt(off_tab[k][wk], 4) for wk in cols) + " |")
+                w(f"| {t['short']} | Battery e (kWh/km), DOD | " + " | ".join(
+                    f"{extra[(k, j_r, wk)][0]:.2f}, {extra[(k, j_r, wk)][1]:.2f}" for wk in cols) + " |")
+    w("")
+    L_ = lines[ln_r]
+    w(f"Line {ln_r}: K = {L_['K']:.1f} km per bus-week, theta {L_['theta']:.2f} %, v {L_['v']:.1f} km/h, stops/km {L_['s']:.2f}; "
+      f"F(T) Si / SiC in the four weeks: " + "; ".join(
+          f"{inverter_factor(TYPES[1], temps[wk]):.3f} / {inverter_factor(TYPES[0], temps[wk]):.3f}" for wk in cols) + ".\n")
+    w("Km per bus-week and weekday demand of the lines:\n")
+    w("| Line | K_j (km) | n_j_wd |\n|---|---|---|")
+    for ln in LINES:
+        w(f"| {ln} | {lines[ln]['K']:.1f} | {lines[ln]['n'][0]} |")
+    w("")
+    w("## 3. Eligible buses per line\n")
+    w("| Line | Eligible buses | HESS | MAN 12 E | MAN 18 E |\n|---|---|---|---|---|")
+    for j, ln in enumerate(LINES):
+        per = [int(sum(1 for i, k in enumerate(type_of) if k == kk and elig[i, j])) for kk in range(len(TYPES))]
+        w(f"| {ln} | {int(elig[:, j].sum())} | {per[0]} | {per[1]} | {per[2]} |")
+    w("")
+    tot = sum(lines[ln]["n"][0] for ln in LINES)
+    w("## 4. Readings of the design\n")
+    w(f"- **Fleet size.** F = {F}; the weekly demand is {tot} buses, so F > max_k sum_j d_jk holds.")
+    w("- **Mean weekly increment of mu_0.** Read as the unweighted mean over the eligible lines and over the 52 weeks of the year.")
+    w("- **F(T).** The factor k_thickness of the SiC module multiplies N_f at both temperatures and cancels in F(T).")
+    w("- **Week 52** has 8 days in the weather table; its mean temperature is used for one week.")
+    w("- **Inert cell.** As in the daily design: tau 1, mu 0, flags false, one cycle.")
+    for d in ctx.get("deviations", []):
+        w(f"- **Deviation from the design.** {d}")
+    w("")
+    return "\n".join(out)
+
+
+# ---------------------------------------------------------------------------
+# Checks (no Gurobi)
+# ---------------------------------------------------------------------------
+def run_checks(path):
+    """load_config, greedy warm start, structural validator. Returns (lines of text, ok)."""
+    try:
+        import fleet_management  # noqa: F401
+    except ImportError:
+        sys.path.insert(0, str(REPO / "src"))
+    import numpy as np
+    from fleet_management.config import load_config, read_input
+    from fleet_management.greedy_warm_start import (_cell_quantities, _profiles, _reference_trajectory,
+                                                    build_greedy_warm_start)
+    from fleet_management.validation.validator import check_result, recomputed_objective
+
+    out, ok = [], True
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        cfg = load_config(read_input(path))
+    out.append(f"load_config: accepted (F={cfg.F}, M={cfg.M}, L={cfg.L}, H1={cfg.H1}, H2={cfg.H2}, T={cfg.T}); "
+               f"{len(caught)} warning(s)")
+    for wmsg in caught[:10]:
+        out.append(f"  warning: {str(wmsg.message)[:200]}")
+
+    source, rep = build_greedy_warm_start(cfg)
+    out.append("greedy warm start: runs; " + ", ".join(f"{k} = {v}" for k, v in rep.as_dict().items()
+                                                         if k != "assignment_order"))
+
+    # Minimal result for the structural validator, from the reference trajectory of the greedy schedule.
+    F, L, T, H1, H2 = cfg.F, cfg.L, cfg.T, cfg.H1, cfg.H2
+    x, m, r = (np.asarray(source[k], dtype=float) for k in ("x", "m", "r"))
+    rc = source.get("r_cycles")                       # replacements of the cycles, (F, L, C_max, H2), or None
+    profiles = _profiles(cfg)
+    c_max = int(np.max(cfg.cycles))
+    mu = np.zeros((F, L, T))
+    Rr = np.full((F, L, T), np.nan)
+    z = np.zeros((F, L, T))
+    if rc is not None:
+        mu_c = np.full((F, L, c_max, H2), np.nan)
+        R_c = np.full((F, L, c_max, H2), np.nan)
+        z_c = np.full((F, L, c_max, H2), np.nan)
+        r_c = np.array(rc, dtype=float)
+        for i in range(F):
+            for l in range(L):
+                r_c[i, l, cfg.cycles[i, l]:, :] = np.nan
+    for i in range(F):
+        for l in range(L):
+            quantities = _cell_quantities(cfg, i, l, profiles)
+            states, _ = _reference_trajectory(cfg, x, m, r, i, l, quantities, rc)
+            C = int(cfg.cycles[i, l]) if rc is not None else 1
+            start = quantities[0]["start"]
+            factor = quantities[0]["factor"]
+            # days of the chain: the transitory phase, then the days of cycle 1, ..., cycle C
+            ks = list(range(T)) if C == 1 else list(range(H1)) + [H1 + h for _ in range(C) for h in range(H2)]
+            prev = np.concatenate([[start], states["mu"][:-1]])
+            z_chain = np.where(m[i, l, ks] > 0.5, prev * (1.0 - factor), 0.0) * (cfg.C_R[i, l] > 0)
+            mu[i, l] = states["mu"][:T]
+            z[i, l] = z_chain[:T]
+            if "R" in states:
+                Rr[i, l] = states["R"][:T]
+            if rc is not None:
+                for c in range(C):
+                    sl = slice(H1 + c * H2, H1 + (c + 1) * H2)
+                    mu_c[i, l, c] = states["mu"][sl]
+                    z_c[i, l, c] = z_chain[sl]
+                    if "R" in states:
+                        R_c[i, l, c] = states["R"][sl]
+    result = {"status": "greedy reference trajectory (not an optimisation result)",
+              "F": cfg.F, "M": cfg.M, "L": cfg.L, "H1": cfg.H1, "H2": cfg.H2,
+              "x": x, "m": m, "r": r, "mu": mu, "R": Rr, "z": z, "u": 0.0, "objective": 0.0}
+    if rc is not None:
+        result.update({"mu_cycles": mu_c, "R_cycles": R_c, "z_cycles": z_c, "r_cycles": r_c})
+    result["objective"] = recomputed_objective(cfg, result)
+    report = check_result(cfg, result)
+    out.append(f"structural validator on the greedy schedule: passed = {report['passed']}, "
+               f"max violation {report['max_violation']:.3g}, objective (operating average) {report['recomputed_objective']:.6g}")
+    for c in report["checks"]:
+        out.append(f"  {c['name']}: {'ok' if c['passed'] else 'FAIL'} (violation {c['violation']:.3g}, tolerance {c['tolerance']:.3g})")
+    out.append(f"counts: repairs {int(m.sum())}, replacements {int(r.sum())}, depot days {int(x[:, 0, :].sum())}, "
+               f"mission-days {int(x[:, 1:, :].sum())}; "
+               "result built from the reference trajectory of the greedy schedule: x, m, r, mu, R, z, u, objective "
+               + ("mu_cycles, R_cycles, z_cycles, r_cycles (cycles of the greedy reference trajectory) " if rc is not None else "")
+               + "(no v, K, anchors or y; the loop check uses q_T <= q_H1, with q_T of the last cycle)")
+    ok = report["passed"]
+    return out, ok
+
+
+# ---------------------------------------------------------------------------
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--period", choices=("day", "week"), default="day",
+                   help="period of the model: day (design s. 1-7) or week (design s. 8.1; spec version 1.2)")
+    p.add_argument("--H1", type=int, default=None,
+                   help="periods of the transitory phase (>= 1); required with --period day; "
+                        "with --period week 1 to 52, default 13")
+    p.add_argument("--H2", type=int, default=None,
+                   help="days of the operating phase (multiple of 7); required with --period day; "
+                        "with --period week it is 52")
+    p.add_argument("--cycles-long", type=int, default=CYCLES_LONG,
+                   help="cycles of the battery and inverter cells with --period week (default 10)")
+    p.add_argument("--out", required=True, help="output path (.yaml, .json or .h5)")
+    p.add_argument("--allow-battery-replacement", action=argparse.BooleanOptionalAction, default=True)
+    p.add_argument("--C_M", type=float, default=DEFAULTS["C_M"], help="EUR per depot day of one bus")
+    p.add_argument("--tire-price", type=float, default=DEFAULTS["tire_price"], help="P, EUR per new tire")
+    p.add_argument("--battery-price-nmc", type=float, default=DEFAULTS["battery_price_nmc"], help="EUR per kWh")
+    p.add_argument("--battery-price-lfp", type=float, default=DEFAULTS["battery_price_lfp"], help="EUR per kWh")
+    p.add_argument("--inverter-price-si", type=float, default=DEFAULTS["inverter_price_si"], help="EUR")
+    p.add_argument("--inverter-price-sic", type=float, default=DEFAULTS["inverter_price_sic"], help="EUR")
+    p.add_argument("--epsilon", type=float, default=DEFAULTS["epsilon"], help="reliability level of every component")
+    p.add_argument("--spare-buses", type=int, default=0,
+                   help="optional extra MAN 18 E buses (for experiments; the fleet of 65 buses already exceeds the weekday demand)")
+    p.add_argument("--no-check", action="store_true", help="skip the checks after writing")
+    args = p.parse_args(argv)
+    if args.H1 is None:
+        if args.period == "day":
+            p.error("--H1 is required with --period day")
+        args.H1 = 13
+    if args.H1 < 1:
+        p.error("--H1 must be >= 1")
+    if args.period == "week":
+        if args.H1 > WEEKS:
+            p.error("--H1 must be at most 52 with --period week")
+        if args.H2 not in (None, WEEKS):
+            p.error("--H2 is 52 with --period week")
+        if args.cycles_long < 1:
+            p.error("--cycles-long must be >= 1")
+        args.H2 = WEEKS
+    else:
+        if args.H2 is None:
+            p.error("--H2 is required with --period day")
+        if args.H2 < 7 or args.H2 % 7 != 0:
+            p.error("--H2 must be a positive multiple of 7")
+    if Path(args.out).suffix.lower() not in (".yaml", ".yml", ".json", ".h5", ".hdf5"):
+        p.error("--out must end in .yaml, .yml, .json, .h5 or .hdf5")
+    return args
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    data, ctx = build(args)
+    out_path = Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    write_input(data, out_path)
+    report_path = out_path.with_name(out_path.stem + "_report.md")
+    text = report_text(args, data, ctx)
+    report_path.write_text(text, encoding="utf-8", newline="\n")
+    print(f"wrote {out_path} ({out_path.stat().st_size} bytes) and {report_path}")
+    ok = True
+    if not args.no_check:
+        try:
+            lines, ok = run_checks(out_path)
+        except Exception as e:                       # report the failure, do not hide it
+            lines, ok = [f"check failed: {type(e).__name__}: {e}"], False
+        for ln in lines:
+            print(ln)
+        with open(report_path, "a", encoding="utf-8", newline="\n") as f:
+            f.write(f"\n## {5 if args.period == 'week' else 6}. Checks after writing\n\n" + "\n".join("- " + ln.strip() if not ln.startswith("  ") else "  - " + ln.strip()
+                                                                   for ln in lines) + "\n")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

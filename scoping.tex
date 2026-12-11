@@ -142,19 +142,11 @@ When a question is answered, its answer goes into the section that treats the to
   \item \textbf{Sudden failures.}
     Some failures, for example of control and power boards, do not come from accumulated damage.
     Which model captures a mix of wear-out and sudden failures: a shock term added to the damage, or a formulation in the failure intensity (Section~\ref{sec:ev_focus})?
-  \item \textbf{Long-lived components and replacement within the horizon.}
-    The loop rows compare the end of the operating phase with its start, statistic by statistic.
-    So every component that gains damage in the operating phase needs, inside it, a repair that removes this damage or a replacement (Section~\ref{sec:loop_replacements}).
-    The battery and the inverter last several years, much longer than a typical operating phase.
-    \begin{itemize}
-      \item \textbf{Battery.} A partial renewal ($\text{ARD}_\infty$ with $\rho > 0$) can remove the damage of the operating phase.
-        Does a full replacement also belong in the horizon?
-        The answer depends on the period length: ten years are 120 periods of one month, and 3,650 periods of one day.
-      \item \textbf{Inverter.} It has no repair ($\rho = 0$).
-        In every repetition in which an inverter gains damage, the loop rows force a replacement, even when the operating phase is much shorter than the life of the inverter.
-        Should a flag per component forbid the full replacement of a long-lived component in the horizon, with an input check that every component that gains damage can be repaired down?
-        The flag cannot apply to the inverter.
-    \end{itemize}
+  \item \textbf{Cycles of long-lived components.}\phantomsection\label{sec:cs_open}
+    Long-lived components run over $C$ repetitions of the operating phase, with shared assignment and repairs and one copy of their states and replacements per repetition (Section~\ref{sec:cycles_reason}).
+    The case study uses periods of one week, an operating phase of 52 weeks and $C = 10$ for the battery and the inverter.
+    Is this construction, or an equivalent one, published under another name, for example as a nested or multi-level cyclic maintenance schedule?
+    How large is the model of the case study, and can Gurobi solve it?
   \item \textbf{Tire regrooving.}
     Regrooving restores a fixed depth of tread, at most once per tread life.
     The repair laws $\text{ARD}_\infty$ and $\text{ARD}_1$ remove a fraction~$\rho$ of the damage, at any damage and any number of times.
@@ -168,19 +160,6 @@ When a question is answered, its answer goes into the section that treats the to
     Rainflow counting yields \emph{estimates} of the per-mission mean, variance, support width and cumulant generating function, not exact values.
     A guaranteed reliability bound needs one-sided confidence margins on these inputs.
     How large must the confidence margin of the empirical cumulant generating function be (Section~\ref{sec:data})?
-  \item \textbf{Choice of depot.}\phantomsection\label{sec:cs_open}
-    Section~\ref{sec:cs_depots} compares three depots.
-    Bassersdorf has battery buses in service and mixes urban, suburban and rural lines.
-    Hardau has the most lines, and the most lines that climb 100~m or more, but no rural line.
-    Hagenholz is the compact alternative.
-    The choice also fixes the data: measured running times and blocks exist for VBZ and VBG lines \cite{VBZSollIst2023,IstDaten2026}, but open passenger loads exist for VBZ lines only \cite{VBZFahrgast2025}.
-    Which depot is the best case study?
-  \item \textbf{Risk level~$\varepsilon$.}
-    No source read gives a risk level for the battery, the tires or the inverter, so $\varepsilon$ is a modelling choice.
-    The sources give end-of-life definitions instead, such as lifetime curves of power modules drawn at a failure probability of 15\,\% (Section~\ref{sec:cs_components}).
-    The choice has a large effect.
-    For the tires, a plan that is not updated with measured depths uses only 42 to 73\,\% of the tread before replacement, for $\varepsilon$ from 0.01 to 0.05 and a spread of the wear rate between tires from 0.19 to 0.30 (our computation).
-    Which value of $\varepsilon$ is appropriate?
   \item \textbf{Inverter calibration.}
     No source read gives a measured swing of the junction temperature per stop of a bus inverter.
     The damage level of Section~\ref{sec:cs_components} rests on one calibration: a maker's design target of 60,000 operating hours \cite{Backhaus2019}, reached at 46 stops per hour (our choice of the stop rate).
@@ -206,7 +185,7 @@ When a question is answered, its answer goes into the section that treats the to
     \begin{itemize}
       \item \textbf{Vehicle parameters:} empty mass, drag area, rolling resistance, efficiency maps and HVAC power over temperature.
       \item \textbf{Speed inside a segment:} only the stop times are public.
-      \item \textbf{Passenger loads of the VBG lines, and their spread between single trips:} no open data exist at stop level, and the VBZ data give yearly means.
+      \item \textbf{Spread of the passenger load between single trips:} the VBZ data give yearly means.
       \item \textbf{Meaning of the block identifier:} the meaning of the field \texttt{UMLAUF\_ID} of the Ist-Daten is taken from its name.
         For lines 768 and 89 the number of identifiers on 1~Oct 2026 is about twice the vehicle estimate, so one identifier may cover only part of a day.
       \item \textbf{Charging plan and pack temperature:} both are assumed, as no open data give them.
@@ -283,11 +262,10 @@ The depot, its lines, their timetables, their road lengths and their height prof
   \item \textbf{Lines that wear a bus at different rates.}
     The lines of a depot differ in length, in stops per km, in speed and in climbs (Section~\ref{sec:cs_aim}).
     So they wear the battery, the tires and the inverter of a bus at different rates.
-    For example, a bus that has served line 759 (14\,km per direction) can move to line 774 (about 1\,km per direction) and so delay its next intervention.
+    For example, a bus that has served line 89 (about 12\,km per direction, 263\,km per weekday) can move to line 76 (about 2\,km per direction, 94\,km per weekday) and so delay its next intervention.
   \item \textbf{A depot with real numbers.}
-    Bassersdorf is the depot of the bus contractor EUROBUS welti-furrer AG, which runs 15 lines for VBG (Verkehrsbetriebe Glattal AG)\cite{VBG2026Partner}.
-    On 31 Dec 2025, VBG had 14 battery-electric buses among 121 buses, all on lines 759 and 768 of this depot\cite[p.~4]{VBG2026Report}\cite{VBG2026Fleet}.
-    On a weekday, this depot needs 48 buses (our estimate; Section~\ref{sec:cs_depots}).
+    Hardau is one of the two bus garages of VBZ (Verkehrsbetriebe Z\"urich) in the city of Zurich~\cite{VBZ2026Depots}.
+    The case study takes eight of its lines, which need 61 buses on a weekday (our estimate; Section~\ref{sec:cs_depots}).
     The schedule decides, for each of these buses and each day, which line it serves and when it goes to the depot for maintenance.
 \end{itemize}
 
@@ -2019,6 +1997,28 @@ With $\rho = 1$ a repair returns the state to the anchor, and no replacement is 
 
 When replacements are not allowed, the member of such a component cannot serve, in the operating phase, a mission with a positive mean increment for the component.
 If the fleet cannot cover the missions without such a mission, the problem is infeasible.
+
+\subsubsection{Cycles for long-lived components}
+\label{sec:cycles_reason}
+
+A component without repair, such as the inverter, gains damage in every repetition, so the loop constraint forces its replacement in every repetition of the operating phase.
+When the operating phase is much shorter than the life of the component, this overstates the rate of its replacements.
+A longer operating phase removes the effect but multiplies the variables of the whole fleet.
+
+The construction below is the user's proposal (11 Dec 2026).
+A component may run over $C$ repetitions of the operating phase, its \emph{cycles}, before it returns to its start (software specification, section ``Cycles of a Cell'').
+\begin{itemize}
+  \item \textbf{Shared variables.} The assignment and the repairs are the same in every cycle: a repair is a short-life action, for example the change of some cells of a battery.
+  \item \textbf{One copy per cycle.} The states and the replacements of the component have one copy per cycle, chained: cycle $c+1$ starts where cycle $c$ ends.
+  \item \textbf{Loop.} The loop constraint compares the end of the last cycle with the start of the first.
+\end{itemize}
+The assignment and the repairs then repeat with period $H_2$, and the states and the replacements of the component with period $C H_2$.
+So the reliability requirement holds on every day of every repetition, as with $C = 1$, and a replacement may fall in any one of the $C$ cycles.
+The depot day of such a replacement is paid in every repetition, a small overestimate.
+A search of 11 Dec 2026 found related constructions, not this one (file \nolinkurl{case_study/literature_cycles.md} of the project repository).
+In energy-system design, typical periods share their operation, while the storage level is chained over the year through inter-period states; the method needs linear dynamics~\cite{Kotzur2018}.
+In dataflow scheduling, a $K$-periodic schedule repeats a task as a block of $K$ copies~\cite{Bodin2016}.
+No work read chains per-cycle copies of a degradation state with per-cycle replacements, a one-sided loop row and a reliability row, under a shared assignment; four works remain to be read (Section~\ref{sec:open_questions}).
 
 \subsection{Cost function}
 \label{sec:cost_function}
@@ -4106,7 +4106,90 @@ Sum & & & & & & 48 / 31 / 22 \\
     A model run at Hardau can take a subset of its 24 lines.
   \item \textbf{Data.} The same national timetable covers all three depots.
 \end{itemize}
-The choice of the depot is open (Section~\ref{sec:cs_open}).
+
+\paragraph{Choice of the case study.}
+The case study uses eight lines of the Hardau garage: 31, 89, 70, 67, 83, 99, 76 and 42 (Table~\ref{tab:cs_lines_hardau}).
+On a weekday they need 61 buses (our estimate).
+The lines are chosen so that the mean increments of Section~\ref{sec:cs_components} differ between them (Table~\ref{tab:cs_increments_hardau}; our computation).
+\begin{itemize}
+  \item \textbf{Rates per km.} Hill lines (70, 99) and flat lines (67, 83, 76) differ in their stops per km and in their climbs.
+    The inverter damage per km differs by a factor of 3.0 between the eight lines, and the battery fade per km by a factor of 1.16.
+    The tire wear per km is the same on every line, because the route factor is $q_j = 1$.
+  \item \textbf{Long and short duties.} A bus runs from 64\,km (line 42) to 263\,km (line 89) on one weekday.
+    So the mean increments per bus and weekday differ by a factor of 4.1 for the tires, 1.8 for the battery and 5.1 for the inverter.
+  \item \textbf{A line without weekend service.} Line 42 runs on weekdays only, so it needs no bus on Saturdays and Sundays.
+  \item \textbf{Three bus types.} The fleet is the VBZ battery-bus fleet: 15 HESS lighTram 10 Plug (10.8\,m), 22 MAN Lion's City 12\,E and 28 MAN Lion's City 18\,E, 65 buses, so 4 buses are free for the depot on a weekday~\cite{VBZ2025Batteriebusse}.
+  \item \textbf{Eligibility.} A type may serve a line if its capacity at the load that VBZ calls comfortable (60, 67 and 103 places) covers the 95th percentile of the weekday peak load per trip (our rule, from the VBZ passenger counts of 2025~\cite{VBZFahrgast2025}).
+    So lines 31 and 83 take only the MAN 18\,E; they need 25 articulated buses on a weekday, and the fleet has 28.
+  \item \textbf{Component types.} The MAN buses have NMC batteries and silicon IGBT inverters; the HESS buses have LFP batteries and silicon-carbide inverters (our assumption: no source read gives the HESS chemistry or the inverter of any of the three types).
+    The steer axles have new tires; the drive axles of the MAN 18\,E have retreads.
+    The records are in the files \nolinkurl{case_study/bus_types_vbz.md}, \nolinkurl{types_battery.md}, \nolinkurl{types_inverter.md} and \nolinkurl{types_tires.md} of the project repository.
+\end{itemize}
+The other depots and lines are left out for the reasons below (our computation with the same models).
+\begin{itemize}
+  \item \textbf{Bassersdorf.} Its five lines on which a bus runs 150\,km or more on a weekday are almost alike: the battery fade per km differs by a factor of 1.05 between them, and the inverter damage per km by a factor of 1.46.
+  \item \textbf{Hagenholz.} It has one steep line only (80). On its lines with 150\,km or more per bus and weekday, the inverter damage per km differs by a factor of 2.3.
+  \item \textbf{Lines 165 and 184 of Hardau.} Their mean increments per bus and weekday are close to those of lines that the case study keeps.
+    Those of line 165 differ from those of line 67 by at most 10\,\%, and those of line 184 differ from those of lines 83 and 76 by at most 18\,\%.
+  \item \textbf{Lines 38 and 73 of Hardau.} Their inverter damage per km is 8.6 and 33 times that of line 759, because the grade factor $G_j$ grows fast on short, steep lines.
+    Line 73 is also measured on straight lines between stops.
+\end{itemize}
+
+\begin{table}[htbp]
+\centering
+\caption{Lines of the Hardau garage (VBZ) in the case study.
+d0 and d1 are the two directions; d0 starts at the first terminus named.
+A star marks a direction measured on straight lines between stops; its length is a lower bound.
+Climb: the larger ascent of the two directions.
+Buses: our estimate $\hat d_{jk}$ of~\eqref{eq:cs_buses} on Tuesday 16, Saturday 27 and Sunday 21 June 2026.
+km per bus: the vehicle-km of the line on the Tuesday over its buses.
+All values are our computation (Section~\ref{sec:cs_depots}).
+The 24 Hardau lines are listed in the file \nolinkurl{case_study/zurich_city_line_features.csv} of the project repository.}
+\label{tab:cs_lines_hardau}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\linewidth}{@{}r>{\hsize=1.000\hsize\raggedright\arraybackslash}Xcccccc@{}}
+\toprule
+\rowcolor{headgrey}
+\textbf{Line} & \textbf{Route} & \textbf{Length (km)} & \textbf{Stops} & \textbf{Speed} & \textbf{Climb} & \textbf{Buses} & \textbf{km per} \\
+ & & d0 / d1 & per km & (km/h) & (m) & Tue/Sat/Sun & bus, Tue \\
+\midrule
+31 & Z\"urich, Hermetschloo~--\newline Z\"urich, Kienastenwies & 13.02 / 11.86$^{*}$ & 2.81 & 16.2 & 242 & 15 / 14 / 12 & 243 \\
+89 & Unterengstringen, Sennenb\"uel N~--\newline Z\"urich, Sihlcity & 12.38 / 12.56 & 2.49 & 19.4 & 112 & 13 / 7 / 7 & 263 \\
+70 & Z\"urich Wollishofen, Bahnhof~--\newline Z\"urich, Mittelleimbach & 4.11 / 4.19 & 3.01 & 19.1 & 113 & 5 / 5 / 5 & 193 \\
+67 & Z\"urich, Dunkelh\"olzli~--\newline Z\"urich Wiedikon, Bahnhof & 5.43 / 5.54 & 2.73 & 19.9 & 50 & 8 / 4 / 4 & 184 \\
+83 & Z\"urich, Milchbuck~--\newline Z\"urich Altstetten, Bahnhof & 7.34 / 7.35 & 2.25 & 18.7 & 94 & 10 / 5 / 5 & 132 \\
+99 & Z\"urich, Balgrist~--\newline Zollikon, Bahnhof & 3.32 / 3.39 & 2.98 & 20.1 & 91 & 2 / 1 / 1 & 134 \\
+76 & Z\"urich Wiedikon, Bahnhof~--\newline Z\"urich, Binz Center & 2.25 / 2.00$^{*}$ & 3.30 & 18.2 & 20 & 5 / 2 / 2 & 94 \\
+42 & Z\"urich, Seebach~--\newline Z\"urich, ETH H\"onggerberg & 4.59 / 4.49 & 2.53 & 21.0 & 109 & 3 / 0 / 0 & 64 \\
+\midrule
+Sum & & & & & & 61 / 38 / 36 & \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Mean increments per bus and weekday on the case-study lines (our computation): battery fade from~\eqref{eq:cs_battery}, tire wear of the drive axle from~\eqref{eq:cs_tire}, and inverter damage from~\eqref{eq:cs_inverter}, with the values of Table~\ref{tab:cs_parameters} and the km per bus of Table~\ref{tab:cs_lines_hardau}.}
+\label{tab:cs_increments_hardau}
+\small
+\begin{tabular}{@{}rccc@{}}
+\toprule
+\rowcolor{headgrey}
+\textbf{Line} & \textbf{Battery fade} & \textbf{Tire wear} & \textbf{Inverter damage} \\
+ & ($10^{-5}$) & (mm) & ($10^{-4}$) \\
+\midrule
+31 & 6.8 & 0.052 & 4.32 \\
+89 & 6.8 & 0.057 & 3.39 \\
+70 & 6.1 & 0.042 & 6.09 \\
+67 & 5.5 & 0.040 & 2.30 \\
+83 & 4.7 & 0.028 & 1.39 \\
+99 & 5.0 & 0.029 & 4.19 \\
+76 & 4.1 & 0.020 & 1.34 \\
+42 & 3.7 & 0.014 & 1.19 \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 \subsection{Bus types}\label{sec:cs_buses}
 
@@ -4152,7 +4235,7 @@ We recommend the Mercedes-Benz eCitaro (12\,m) and the eCitaro G (18\,m, articul
     The Swiss vehicle register gives the empty mass of 211 eCitaro and 163 eCitaro G buses~\cite{ASTRA2026Stock}.
   \item \textbf{One family.} The eCitaro G shares the battery packs, the tire size and the drive with the eCitaro~\cite[pp.~4,~6,~10]{Daimler2026eCitaro}.
     So one parameter set covers both lengths.
-  \item \textbf{Case-study lines.} The eCitaro runs on line 759 and the eCitaro G on line 768 of the Bassersdorf depot~\cite{VBG2023Line759,VBG2025Line768}.
+  \item \textbf{In service near Zurich.} The eCitaro runs on line 759 and the eCitaro G on line 768 of the Bassersdorf depot~\cite{VBG2023Line759,VBG2025Line768}.
   \item \textbf{Gap.} The sources read give no measured energy use of either type.
 \end{itemize}
 The Solaris Urbino 12 electric is the alternative for 12\,m if a measured energy use and a named inverter maker (Medcom) matter more than the cell maker and the battery-life statements~\cite[p.~11]{Tschakert2020}.
@@ -4323,10 +4406,10 @@ The rest is assumed: one bus type serves every line of the depot, and the number
 
 \begin{itemize}
   \item \textbf{Aim.} The case study is a realistic instance of the general problem.
-    Its lines differ in length, in stops per km, in speed and in climbs (Tables~\ref{tab:cs_depots}--\ref{tab:cs_lines_bassersdorf}).
+    Its lines differ in length, in stops per km, in speed and in climbs (Table~\ref{tab:cs_lines_hardau}).
     So they wear the battery, the tires and the inverter of a bus at different rates (Section~\ref{sec:cs_components}).
     The schedule gains when it moves buses between lines that wear them differently.
-    For example, a bus that has served line 759 (14\,km per direction) can move to line 774 (about 1\,km per direction) and so delay its next intervention.
+    For example, a bus that has served line 89 (about 12\,km per direction, 263\,km per weekday) can move to line 76 (about 2\,km per direction, 94\,km per weekday) and so delay its next intervention.
   \item \textbf{Missions.} A mission~$j$ is a bus line.
     In period~$k$, line~$j$ needs $d_{jk}$ buses in service, and the coverage row~\eqref{eq:mission_coverage} assigns exactly that many.
     We estimate $d_{jk}$ from the timetable, for a weekday, a Saturday and a Sunday (Section~\ref{sec:cs_depots}).
@@ -4472,9 +4555,9 @@ DC-link capacitors
 
 This subsection gives one model per component: the damage and its threshold~$\tau$, the degradation family, the mean increment per period as a formula of the line features, the repair, the replacement, the initial state and the main gaps.
 Table~\ref{tab:cs_parameters} collects the values.
-The line features come from Tables~\ref{tab:cs_lines_hagenholz} and~\ref{tab:cs_lines_bassersdorf}.
+The line features come from Table~\ref{tab:cs_lines_hardau}, and those of the calibration on lines 759 and 768 from Table~\ref{tab:cs_lines_bassersdorf}.
 Three symbols are common to all components: $L_{jk}$, the km that one bus runs on line~$j$ in period~$k$; $t_k$, the number of days of period~$k$; and $s_j$, the stops per km of line~$j$.
-The worked values are for one weekday on lines 759 and 768.
+The worked values are for one weekday on line 31, a hilly main line, and on line 83, a flat line.
 A value derived by the project is marked ``our estimate'' or ``our computation''.
 
 \paragraph{Traction battery.}
@@ -4514,13 +4597,14 @@ A value derived by the project is marked ``our estimate'' or ``our computation''
       \item $P_{\mathrm{HVAC}} = 4.8$\,kW is an average auxiliary power of 8\,kW~\cite[Sec.~4.1]{Gohlich2018} less 40\%: with its heat pump, the eCitaro needs about 40\% less HVAC energy than the diesel Citaro~\cite{DaimlerTruck2023eCitaro}.
         The VBZ trial bus heated with diesel fuel, so $P_{\mathrm{HVAC}}$ comes on top of the fit.
     \end{itemize}
-    On line 759 the formula gives 0.95\,kWh/km, 0.87\,EFC and $6.2 \cdot 10^{-5}$ per weekday, that is 2.6\% per 100,000\,km (our computation).
+    On line 31 the formula gives 1.11\,kWh/km, 1.02\,EFC and $6.8 \cdot 10^{-5}$ per weekday, that is 2.8\% per 100,000\,km (our computation).
+    On line 83 it gives 1.01\,kWh/km, 0.50\,EFC and $4.7 \cdot 10^{-5}$ per weekday, that is 3.6\% per 100,000\,km, because the calendar fade is spread over fewer km.
     A fleet of 105 European buses lost 2.4\% or 7.1\% per 100,000\,km, by two methods of estimation; ``Either value is possible''~\cite[p.~5]{Simao2022}.
     So the central coefficients are a low-fade choice.
-    At this rate $\tau = 0.20$ comes after about 8.9 years: above the makers' expected 6--8 years~\cite[p.~28]{Kollegger2020mountain}, and inside the probable 8--12 years in Thuringia~\cite[p.~10]{ThEGA2025}.
+    At these rates $\tau = 0.20$ comes after about 8.1 years on line 31 and 11.6 years on line 83: at or above the makers' expected 6--8 years~\cite[p.~28]{Kollegger2020mountain}, and inside the probable 8--12 years in Thuringia~\cite[p.~10]{ThEGA2025}.
   \item \textbf{Limits of the increment.}
     The energy fit rests on two Zurich lines of one lighter 12\,m bus with a diesel heater~\cite[p.~35]{VBZ2019}, so $k_\theta$ is an order of magnitude (our reading).
-    The library adds damage only on mission periods, so the calendar fade of the depot periods is lost; it is small against the uncertainty of~$c_{\mathrm{cal}}$ (our reading).
+    On depot and idle periods the library adds the off-mission increment, here $t_k\,c_{\mathrm{cal}}$, the calendar fade of the period (software specification, paragraph ``Off-mission increments''); the cycle term is zero there.
     The eCitaro G of line 768 needs its own $e_0$, $k_\theta$ and $E_{\mathrm{nom}} = 550$\,kWh usable; no source read gives its energy use.
   \item \textbf{Repair.}
     A change of some packs or modules.
@@ -4540,7 +4624,7 @@ A value derived by the project is marked ``our estimate'' or ``our computation''
     No source read gives the downtime.
   \item \textbf{Initial state.}
     $\mu_0 = 0.10$ (range 0.05--0.20) for buses 2--4 years old: the mean SOH of the trolleybus fleet was 89.98\% at the start of its record~\cite[Table~10]{Malozyomov2026trolleybus}.
-    Formula~\eqref{eq:cs_battery} gives about 0.08 for a line-759 bus in service since February 2023 (our computation).
+    Formula~\eqref{eq:cs_battery} gives about 0.09 after 3.75 years on line 31 and 0.06 on line 83 (our computation).
     The initial Gamma term with the same~$c$ has rate $1/(c^2\mu_0) = 119$ at $\mu_0 = 0.10$.
   \item \textbf{Gaps.}
     The measured fade of the eCitaro in service; the gain and the cost of a partial repair; a pack price for buses; the energy use of both eCitaro types on Zurich lines; the effect of opportunity charging (line 759) against depot charging (line 768) on the fade.
@@ -4577,8 +4661,8 @@ Each bus has two tire cells: the steer axle with $n = 2$ tires and the drive axl
       \item $q_j = 1$ is the route factor.
         The speed factor of the European emission inventory method is flat below 40\,km/h~\cite[Fig.~B1]{Boulter2006}, and every case-study line is slower, so no cited relation separates the lines.
     \end{itemize}
-    On line 759 this gives 0.049\,mm (steer) and 0.052\,mm (drive) per weekday.
-    The threshold comes after about 85,000\,km, about one year on line 759 (our computation).
+    On line 31 this gives 0.049\,mm (steer) and 0.052\,mm (drive) per weekday, and on line 83 0.027\,mm and 0.028\,mm.
+    The threshold comes after about 85,000\,km, about one year on line 31 (our computation).
   \item \textbf{Repair.}
     Regrooving cuts new grooves into the rubber under the worn tread.
     In Switzerland only tires marked as regroovable may be regrooved~\cite[Art.~60 para.~3]{VTS2026}.
@@ -4648,11 +4732,11 @@ Each bus has two tire cells: the steer axle with $n = 2$ tires and the drive axl
         With the maker's 10\,km per operating hour~\cite{Backhaus2019}, the rate is 21.5 stops per hour; then $\Delta T_{\mathrm{ref}} = 45.5$\,K and the damage per km doubles.
       \item $G_j = \tfrac12\bigl[N_f(\Delta T_{\mathrm{ref}})/N_f((1+x_j)\Delta T_{\mathrm{ref}}) + N_f(\Delta T_{\mathrm{ref}})/N_f((1-x_j)\Delta T_{\mathrm{ref}})\bigr]$ is the grade factor (our estimate), with $x_j = g\,\theta^{\uparrow}_j/a$.
         Half of the stops are uphill and half downhill on the mean uphill grade $\theta^{\uparrow}_j$ (the ascent of both directions over half the round trip), with $g = 9.81$\,m/s$^2$ and an acceleration $a = 1.0$\,m/s$^2$ at stops (assumption).
-        So $G_j = 1.16$ on line 759 and $1.38$ on line 768.
+        So $G_j = 1.76$ on line 31 and $1.30$ on line 83.
       \item $F_k = \exp\bigl(E_a/k_B \cdot (1/T_{jm,\mathrm{ref}} - 1/T_{jm,k})\bigr)$ corrects for the coolant temperature of period~$k$: a factor 1.15 or 0.86 for 10\,K more or less (our computation).
         No source read links the coolant temperature to the ambient temperature.
     \end{itemize}
-    So the damage is $8.3 \cdot 10^{-7}$ per km on line 759 and $1.16 \cdot 10^{-6}$ on line 768, that is $2.0 \cdot 10^{-4}$ and $2.65 \cdot 10^{-4}$ per weekday (our computation).
+    So the damage is $1.78 \cdot 10^{-6}$ per km on line 31 and $1.05 \cdot 10^{-6}$ on line 83, that is $4.32 \cdot 10^{-4}$ and $1.39 \cdot 10^{-4}$ per weekday (our computation).
     A car study gives $4.6 \cdot 10^{-7}$ to $1.5 \cdot 10^{-6}$ per km on two test cycles (our computation from~\cite[Table~VII]{Lu2023}), the same order.
   \item \textbf{Uncertainty.}
     The ratio between lines rests on the damage per stop and on the slope of~\eqref{eq:cs_nf}; it is the more reliable part.
@@ -4666,10 +4750,52 @@ Each bus has two tire cells: the steer axle with $n = 2$ tires and the drive axl
     A new inverter, with $\mu_{\mathrm{new}} = 0$.
     No source read gives its cost or its downtime.
   \item \textbf{Initial state.}
-    Zero for a new inverter; else the days in service times the mean daily increment, for example 0.27 after 3.75 years on line 759 (our computation).
+    Zero for a new inverter; else the days in service times the mean daily increment, for example 0.19 after 3.75 years on line 83 (our computation).
+    On line 31 the damage reaches $\tau = 0.573$ after 3.6 years.
   \item \textbf{Gaps.}
     The swing per stop of a bus inverter; the stop rate behind the design target; the Weibull shape of traction modules at small swings; the variance of the increment; the cost and the downtime of a replacement; the inverter of the buses in service.
 \end{itemize}
+
+\paragraph{Risk level.}
+The case study uses $\varepsilon = 10^{-3}$ for every component (our choice).
+$\varepsilon$ is an input of each cell, so a run can change it.
+\begin{itemize}
+  \item \textbf{Meaning.} The damage of the three components does not decrease between two interventions.
+    So $\Pr(D_{i\ell k} > \tau) \le \varepsilon$ bounds the probability that a component passes its threshold before its next repair or replacement.
+    For example, the 65 buses have about 160 tire sets, each worn out in about one year, so about 0.16 set per year passes the threshold at $\varepsilon = 10^{-3}$ (our computation).
+  \item \textbf{No source gives a risk level.} No source read gives a risk level for the battery, the tires or the inverter, so $\varepsilon$ is a modelling choice.
+    The sources give end-of-life definitions instead, such as lifetime curves of power modules drawn at a failure probability of 15\,\% (Section~\ref{sec:cs_components}).
+  \item \textbf{Cost of a small $\varepsilon$.} The choice has a large effect (Table~\ref{tab:cs_eps_cost}).
+    For the tires, a plan that is not updated with measured depths uses only 42 to 73\,\% of the tread before replacement, for $\varepsilon$ from 0.01 to 0.05 and a spread of the wear rate between tires from 0.19 to 0.30 (our computation).
+    At $\varepsilon = 10^{-3}$ it uses 26 to 54\,\%, and the battery 28\,\% of its threshold.
+    The cost comes from the spread between buses, which the models treat as randomness of every increment (open question \emph{No process fitted to bus data}, Section~\ref{sec:open_questions}).
+    For the inverter, the Hoeffding row keeps a margin of only 5 to 10\,\% of~$\tau$.
+  \item \textbf{Inverter.} Its threshold already holds $\delta = 0.01$ for the scatter of module life~\eqref{eq:cs_inv_tau}, so its total failure probability is at most $\delta + \varepsilon = 0.011$.
+\end{itemize}
+
+\begin{table}[htbp]
+\centering
+\caption{Largest admissible mean damage as a share of the threshold~$\tau$ for three risk levels (our computation; script \nolinkurl{case_study/scripts/eps_cost.py} of the project repository).
+Tires: drive axle, $\tau = 18.4$\,mm, spread $c$ of the wear rate between tires; the inverse Gaussian cap of the library and the exact Gamma tail.
+Battery: $\tau = 0.20$, $c = 0.29$, exact Gamma tail.
+Inverter: the margin $(\tau - \mu_{\mathrm{sum}})/\tau$ that the Hoeffding row keeps at the last admissible weekday, lines 31 and 83.}
+\label{tab:cs_eps_cost}
+\small
+\begin{tabular}{@{}llccc@{}}
+\toprule
+\rowcolor{headgrey}
+\textbf{Component} & \textbf{Model} & $\varepsilon = 10^{-2}$ & $\varepsilon = 10^{-3}$ & $\varepsilon = 10^{-4}$ \\
+\midrule
+Tires, $c = 0.19$ & inverse Gaussian cap & 0.62 & 0.54 & 0.49 \\
+Tires, $c = 0.19$ & Gamma & 0.60 & 0.49 & 0.40 \\
+Tires, $c = 0.30$ & inverse Gaussian cap & 0.48 & 0.40 & 0.34 \\
+Tires, $c = 0.30$ & Gamma & 0.42 & 0.26 & 0.16 \\
+Battery, $c = 0.29$ & Gamma & 0.44 & 0.28 & 0.17 \\
+Inverter, line 31 & Hoeffding, margin & 7.0\,\% & 8.5\,\% & 9.7\,\% \\
+Inverter, line 83 & Hoeffding, margin & 4.0\,\% & 4.9\,\% & 5.6\,\% \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 \paragraph{Repairs, replacements and the loop constraint.}
 The loop constraint needs every component that gains damage in the operating phase to come back, in each repetition, by a repair or a replacement (Section~\ref{sec:loop_replacements}).
@@ -4678,18 +4804,19 @@ The loop constraint needs every component that gains damage in the operating pha
     Their $\text{ARD}_\infty$ repairs can close the loop.
     For the tires this rests on the approximation above: the model may regroove the same tire many times.
   \item \textbf{Inverter.}
-    It has no repair, so the loop constraint needs a replacement of the inverter in every repetition of the operating phase.
-    Replacements must then be allowed; in the package \texttt{fleet\_management} one flag, \texttt{allow\_replacement}, allows them for the whole fleet.
+    It has no repair, so the loop constraint needs a replacement of the inverter within each loop; with $C = 10$ cycles of one operating year, the loop spans ten years (Section~\ref{sec:cycles_reason}).
+    Replacements must then be allowed at the inverter; in the package \texttt{fleet\_management} the flags \texttt{allow\_replacement} and \texttt{allow\_repair} are set per bus and component, and an input check refuses a component that gains damage on every day of the operating phase and can neither be repaired down nor replaced.
   \item \textbf{Length of the repetition.}
-    The battery and the inverter last for years, the tires about one year on line 759.
-    When the operating phase is much shorter, a schedule that repeats it overstates the rate of their interventions (our reading; Section~\ref{sec:cs_open}).
+    The battery and the inverter last for years, the tires about one year on line 31.
+    When the operating phase is much shorter, a schedule that repeats it overstates the rate of their interventions (our reading).
+    So the case study uses periods of one week, an operating phase of 52 weeks for the tires, and $C = 10$ cycles of it for the battery and the inverter (Section~\ref{sec:cycles_reason}).
 \end{itemize}
 
 \begin{table}[htbp]
 \centering
 \caption{Parameters of the three component models.
 Values without a citation are our estimate or our computation (Section~\ref{sec:cs_components}).
-Weekday values are for one bus on line 759 / line 768; the battery and tire values use the 12\,m bus on both lines.
+Weekday values are for one 12\,m bus on line 31 / line 83.
 SOH: state of health; EOL: end of life; EFC: equivalent full cycle; HVAC: heating, ventilation and air conditioning; $c$: coefficient of variation; $k$: Weibull shape of module life.}
 \label{tab:cs_parameters}
 \small
@@ -4717,11 +4844,11 @@ Spread
 Increment
   & Eq.~\eqref{eq:cs_battery}: $c_{\mathrm{cal}} = 2.7 \cdot 10^{-5}$ per day, $k_{\mathrm{EFC}} = 4.0 \cdot 10^{-5}$ per EFC~\cite{BLASTLite,DaimlerTruck2022eCitaro}; $e_0 = 0.66$\,kWh/km, $k_\theta = 0.065$\,kWh/km per \%~\cite[p.~35]{VBZ2019}; $P_{\mathrm{HVAC}} = 4.8$\,kW~\cite[Sec.~4.1]{Gohlich2018},~\cite{DaimlerTruck2023eCitaro}
   & Eq.~\eqref{eq:cs_tire}: $r_l = 0.15$ / $0.16$\,mm per 1,000\,km~\cite[Table~6]{Giechaskiel2026bus}; $f_{\mathrm{BEB}} = 1.35$~\cite[p.~68]{WorldBank2021Shenzhen},~\cite[pp.~53,~78]{NREL2021Foothill}; $q_j = 1$
-  & Eq.~\eqref{eq:cs_inverter}: $\delta_{\mathrm{stop}} = 3.6 \cdot 10^{-7}$ at $\Delta T_{\mathrm{ref}} = 40$\,K, from 60,000\,h~\cite{Backhaus2019}; $N_f$ from~\cite[Table~3]{Wintrich2024}; $G_j = 1.16$ / $1.38$ \\[2pt]
+  & Eq.~\eqref{eq:cs_inverter}: $\delta_{\mathrm{stop}} = 3.6 \cdot 10^{-7}$ at $\Delta T_{\mathrm{ref}} = 40$\,K, from 60,000\,h~\cite{Backhaus2019}; $N_f$ from~\cite[Table~3]{Wintrich2024}; $G_j = 1.76$ / $1.30$ \\[2pt]
 Mean increment per weekday
-  & $6.2 \cdot 10^{-5}$ / $6.2 \cdot 10^{-5}$
-  & steer 0.049 / 0.046\,mm; drive 0.052 / 0.050\,mm
-  & $2.0 \cdot 10^{-4}$ / $2.65 \cdot 10^{-4}$ \\[2pt]
+  & $6.8 \cdot 10^{-5}$ / $4.7 \cdot 10^{-5}$
+  & steer 0.049 / 0.027\,mm; drive 0.052 / 0.028\,mm
+  & $4.32 \cdot 10^{-4}$ / $1.39 \cdot 10^{-4}$ \\[2pt]
 Repair
   & packs or modules; $\text{ARD}_\infty$, $\rho = 0.17$ (one of six packs)
   & regrooving; $\text{ARD}_\infty$, $\rho \approx 0.2$~\cite[pp.~44--45]{Goodyear2020},~\cite[slide~4]{Michelin2011regroove}
@@ -4762,13 +4889,14 @@ We compare the three that fit the inputs of the inverter.
     With the variance bounded through the same support, Bernstein keeps almost the same margin as Hoeffding.
     It is tighter only with a measured variance well below $\mu(b - \mu)$.
 \end{itemize}
-So the case study uses Hoeffding: it needs no variance, and it keeps only 5--7\% of~$\tau$ as a margin.
+So the case study uses Hoeffding: it needs no variance, and it keeps only 4--9\% of~$\tau$ as a margin.
 A measured variance would need a simulation of the life model~\eqref{eq:cs_nf} over load records of the lines (Section~\ref{sec:cs_simulation}).
 
 \begin{table}[htbp]
 \centering
 \caption{Share of the threshold $\tau = 0.57$ that the reliability row of each bound keeps as a margin at the last admissible period, for the inverter power modules (our computation).
-The damage grows by equal weekday increments without repair: mean $2.0 \cdot 10^{-4}$ on line 759 and $2.65 \cdot 10^{-4}$ on line 768, support $b$ equal to 1.725 times the mean, and a variance of at most $\mu(b-\mu)$ for Bernstein and Cantelli.}
+The damage grows by equal weekday increments without repair: mean $4.32 \cdot 10^{-4}$ on line 31 and $1.39 \cdot 10^{-4}$ on line 83, support $b$ equal to 1.725 times the mean, and a variance of at most $\mu(b-\mu)$ for Bernstein and Cantelli.
+The script \nolinkurl{case_study/scripts/inverter/bound_margins.py} of the project repository computes the table.}
 \label{tab:cs_inv_bounds}
 \small
 \begin{tabular}{@{}llcccc@{}}
@@ -4776,11 +4904,11 @@ The damage grows by equal weekday increments without repair: mean $2.0 \cdot 10^
 \rowcolor{headgrey}
  & & \multicolumn{2}{c}{$\varepsilon = 0.01$} & \multicolumn{2}{c}{$\varepsilon = 0.001$} \\
 \cmidrule(lr){3-4}\cmidrule(l){5-6}
-\textbf{Bound} & \textbf{Statistics needed} & 759 & 768 & 759 & 768 \\
+\textbf{Bound} & \textbf{Statistics needed} & 31 & 83 & 31 & 83 \\
 \midrule
-Hoeffding & mean, support & 4.8\% & 5.5\% & 5.9\% & 6.7\% \\
-Bernstein & mean, variance, support & 4.8\% & 5.6\% & 5.9\% & 6.8\% \\
-Cantelli & mean, variance & 14.7\% & 16.7\% & 39.3\% & 43.6\% \\
+Hoeffding & mean, support & 7.0\% & 4.0\% & 8.5\% & 4.9\% \\
+Bernstein & mean, variance, support & 7.1\% & 4.0\% & 8.7\% & 4.9\% \\
+Cantelli & mean, variance & 20.8\% & 12.4\% & 51.6\% & 34.1\% \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -4941,7 +5069,7 @@ Junction temperature: the temperature of the semiconductor chip.}
 \paragraph{Cost of the chain.}
 Steps 4 to 7 run at one time step per second.
 One bus-day of about 250~km at 20~km/h has about 45,000 time steps.
-A fleet of 48 buses over one year then needs about $8 \cdot 10^8$ time steps per Monte Carlo run (our estimate).
+The 65 buses of the case study over one year then need about $10^9$ time steps per Monte Carlo run (our estimate).
 A cache lowers this cost: a segment with the same drawn time, load and temperature gives the same energy.
 
 \paragraph{What the simulation can test.}
@@ -5490,7 +5618,7 @@ The fade rate of the battery may be $2.4\,\%$ to $7.1\,\%$ per $100{,}000$\,km, 
   & Study the schedule for a higher rate as well. \\
 A repetition that is much shorter than the life of the battery, the inverter or the tires overstates their interventions (Section~\ref{sec:cs_components}).
   & medium & medium
-  & Use a longer operating phase. The question is open (Section~\ref{sec:cs_open}). \\
+  & Run the long-lived components over $C$ cycles of the operating phase (Section~\ref{sec:cycles_reason}); the size of the model is open (Section~\ref{sec:cs_open}). \\
 Not every failure comes from accumulated damage: sudden failures of electronic boards are not captured by the damage dynamics (Section~\ref{sec:scope}).
   & high & medium
   & The limit is recorded in the scope. A faithful model needs a shock term or a formulation in the failure intensity (Section~\ref{sec:open_questions}). \\

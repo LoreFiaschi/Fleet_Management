@@ -28,11 +28,14 @@ from fleet_management.degradation_model.gamma_utils.gamma_replay_validator impor
     _binary,
     _check_report_path,
     _check_tolerance,
-    _event,
     _finish,
     _increments,
+    _off_increments,
     _read_pair,
+    cell_days,
+    cell_event,
     gamma_cells,
+    gamma_cycle_data,
     validate_gamma_replay_schedule,
 )
 from fleet_management.validation.tolerance import (
@@ -161,11 +164,14 @@ def validate_gamma_stochastic_schedule(
     m = _binary(result, "m", states, tol_binary)
     r = _binary(result, "r", states, tol_binary, optional=True)
     mu_inc, beta_inc = _increments(cfg)
+    mu_off, beta_off = _off_increments(cfg)
+    data = gamma_cycle_data(cfg, result, cells, tol_binary)
+    days = {cell: cell_days(cfg, *cell, data) for cell in cells}
 
     rng = np.random.default_rng(random_seed)
     schedule_failures = 0
     cell_failure_counts = {cell: 0 for cell in cells}
-    step_failure_counts = {cell: np.zeros(T, dtype=np.int64) for cell in cells}
+    step_failure_counts = {cell: np.zeros(len(days[cell]), dtype=np.int64) for cell in cells}
     maximum_damage = {cell: 0.0 for cell in cells}
     maximum_excess = {cell: 0.0 for cell in cells}
 
@@ -187,8 +193,8 @@ def validate_gamma_stochastic_schedule(
             remaining = max(0.0, 1.0 - float(cfg.rho[i, l]))
             threshold = float(cfg.tau[i, l])
 
-            for k in range(T):
-                event = _event(x, m, r, i, l, k)
+            for step, (k, c) in enumerate(days[i, l]):
+                event = cell_event(x, m, r, data, i, l, k, c)
                 if event == "replacement":
                     state = _draw(rng, float(cfg.replacement_mu[i, l]), beta_new, size)
                     if use_latch:
@@ -200,13 +206,15 @@ def validate_gamma_stochastic_schedule(
                     )
                     if use_latch:
                         latch = state.copy()
-                else:
+                elif event == "mission":
                     for j0 in np.flatnonzero(x[i, 1:, k]):
                         state += _draw(rng, float(mu_inc[i, l, j0, k]),
                                        float(beta_inc[i, l, j0, k]), size)
+                else:                                 # idle: the off-mission term
+                    state += _draw(rng, float(mu_off[i, l, k]), float(beta_off[i, l, k]), size)
 
                 failed = state > threshold
-                step_failure_counts[i, l][k] += int(np.count_nonzero(failed))
+                step_failure_counts[i, l][step] += int(np.count_nonzero(failed))
                 cell_failed |= failed
                 batch_failed |= failed
                 maximum_damage[i, l] = max(maximum_damage[i, l], float(np.max(state)))
@@ -229,6 +237,7 @@ def validate_gamma_stochastic_schedule(
         step_rates = step_failure_counts[i, l] / repetitions
         worst_step = int(np.argmax(step_rates))
         failures = cell_failure_counts[i, l]
+        worst_k, worst_c = days[i, l][worst_step]
         cell_results.append({
             "i": i,
             "l": l,
@@ -240,7 +249,7 @@ def validate_gamma_stochastic_schedule(
             "failure_rate": failures / repetitions,
             "failure_rate_upper_confidence_bound": _one_sided_binomial_upper(
                 failures, repetitions, confidence_level),
-            "worst_time_step": worst_step,
+            "worst_time_step": worst_k,
             "worst_step_failures": int(step_failure_counts[i, l][worst_step]),
             "worst_step_failure_rate": float(step_rates[worst_step]),
             "worst_step_upper_confidence_bound": _one_sided_binomial_upper(
@@ -248,6 +257,8 @@ def validate_gamma_stochastic_schedule(
             "maximum_sampled_damage": maximum_damage[i, l],
             "maximum_threshold_excess": maximum_excess[i, l],
         })
+        if data is not None and (i, l) in data["multi"]:
+            cell_results[-1]["worst_cycle"] = worst_c      # 1-based; None in the transitory phase
 
     report = {
         "validator": "Gamma Monte Carlo validator",

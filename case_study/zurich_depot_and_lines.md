@@ -1,6 +1,6 @@
 # A bus depot in the canton of Zurich with battery-electric buses on city and countryside lines
 
-Status: done (9 Nov 2026). Follow-up done (section 7): the two VBZ bus garages in the city compared; Hardau recommended over Bassersdorf; its 24 lines measured in `zurich_city_line_features.csv` (downloads 72-136). Earlier: tasks 1-5 complete: operators checked (section 1), three candidate depots compared and depot A, EUROBUS Bassersdorf (VBG), recommended (section 2), its 15 lines measured (section 3, `zurich_line_features.csv`), the script `extract_line_features.py` kept. Open points: section 6 (empty masses, depot fleet, official road geometry; the antivirus block of opentransportdata.swiss).
+Status: done. Decision (user, 10 Dec 2026): the case study uses eight Hardau lines, 31, 89, 70, 67, 83, 99, 76 and 42 (section 8; scoping.tex, section "Depots and lines", paragraph "Choice of the case study"). Earlier, 9 Nov 2026: follow-up done (section 7): the two VBZ bus garages in the city compared; Hardau recommended over Bassersdorf; its 24 lines measured in `zurich_city_line_features.csv` (downloads 72-136). Earlier: tasks 1-5 complete: operators checked (section 1), three candidate depots compared and depot A, EUROBUS Bassersdorf (VBG), recommended (section 2), its 15 lines measured (section 3, `zurich_line_features.csv`), the script `extract_line_features.py` kept. Open points: section 6 (empty masses, depot fleet, official road geometry; the antivirus block of opentransportdata.swiss).
 
 Terms used in this file:
 
@@ -347,3 +347,51 @@ Assumptions added for this section (besides those of section 5):
 - Every trip of a listed line runs from the listed garage. VBZ gives no share per garage.
 - The GTFS filter keeps VBZ trips only. A line that another company runs in part would be counted in part.
 - The suburban lines are classed by the stops of direction d0 only.
+
+## 8. Choice of the case study (user, 10 Dec 2026)
+
+**Decision:** eight lines of the Hardau garage: 31, 89, 70, 67, 83, 99, 76, 42. 61 buses on a weekday (38 on Saturday, 36 on Sunday; estimates of section 5).
+
+**Criterion (user, 10 Dec 2026):** the lines must give clearly different degradations. A line may differ because it is longer: a mix of long and short duties is wanted. A line similar to the others, which adds little, is left out.
+
+**Method (own computation):** the mean increment per bus and weekday of each component, from the models of scoping.tex, section "Component models" (battery Eq. cs_battery, tires Eq. cs_tire with q_j = 1, inverter Eq. cs_inverter with the grade factor G_j), for every line of the three depots. Script: `scripts/depot_choice/assess.py` (writes one row per line); the table rows of scoping.tex: `scripts/depot_choice/table_rows.py`. Check: the script gives the values that scoping.tex states for lines 759 and 768 (G_j = 1.16 and 1.38; inverter 2.0e-4 and 2.64e-4 per weekday; tires 0.052 mm per weekday on 759).
+
+**Spread between lines** (largest over smallest value; "full-day lines": 150 km or more per bus and weekday):
+
+| Depot | Full-day lines | Battery per km | Inverter per km | Tires per km | Inverter per bus-day |
+|---|---|---|---|---|---|
+| Bassersdorf | 5 of 15 | 1.05 | 1.46 | 1.00 | 1.36 |
+| Hardau | 15 of 24 | 1.19 | 2.52 | 1.00 | 2.65 |
+| Hagenholz | 6 of 8 | 1.22 | 2.33 | 1.00 | 2.29 |
+| **Chosen eight lines** | all 8 (64-263 km per bus-day) | 1.16 | 3.00 | 1.00 | 5.12 (tires 4.13, battery 1.82 per bus-day) |
+
+Findings:
+
+- The battery barely separates the lines: the calendar fade (2.7e-5 per day) is about half of the daily fade, and the energy per km varies by at most about 20 %.
+- The tire wear per km is the same on every line (q_j = 1); per day it differs by the km per bus only.
+- The inverter separates the lines most (stops per km and climbs). Battery and inverter rank the lines in nearly the same order (Spearman rank correlation 0.88 at Bassersdorf, 0.87 at Hardau, 1.00 at Hagenholz).
+
+**Selection of the lines:**
+
+- A first subset of nine (31, 89, 165, 70, 67, 83, 99, 184, 76) plus line 42 (weekdays only) was proposed; the user asked to drop the line most similar to the others.
+- Distance between two lines: the Euclidean distance of the logarithms of the three increments per bus-day. Closest pairs: 165-67 (0.120), 83-184 (0.197), 184-76 (0.205), 31-89 (0.256). Line 165 was dropped: its increments differ from those of 67 by at most 10 %, its direction d0 is measured on straight lines, and lines 89 and 184 also reach suburban municipalities.
+- Second check (user, 11 Dec 2026: "are there other almost-identical lines?"): lines 83, 184 and 76 form a group of short, fairly flat duties. 184 differs from 83 by 8 % (battery), 18 % (tires), 8 % (inverter) and from 76 by 6 %, 18 %, 11 % per bus-day. Line 184 was dropped (user: "Drop 184"): without it the closest pair is 31-89 (distance 0.256: same battery, tires 8 %, inverter 27 % apart per bus-day); without 76 it would be 83-184 (0.197), without 83 it would be 184-76 (0.205). Lines 89 and 99 also leave the city. The spread factors of the set do not change.
+- Left out of Hardau: 38 and 73, whose inverter damage per km is 8.6 and 33 times that of line 759 (the grade factor G_j grows fast on short, steep lines; line 73 is measured on straight lines).
+
+**Links:** the network maps, the depot locations and one OpenStreetMap route per line of the three depots are in `depot_network_links.md` (checked 10 Dec 2026).
+
+## 9. Fleet, eligibility and component types (user, 11 Dec 2026)
+
+Decisions of the user in the answer menu, 11 Dec 2026 (each was the recommended option):
+
+| Item | Decision | Basis |
+|---|---|---|
+| Bus types | HESS lighTram 10 Plug (10.8 m), MAN Lion's City 12 E, MAN Lion's City 18 E | the VBZ battery-bus fleet; data in `bus_types_vbz.md` |
+| Fleet | 15 HESS, 22 MAN 12 E, 28 MAN 18 E (65 buses) | the VBZ battery-bus fleet, unscaled (user, 11 Dec 2026: "Yes, 65 buses"); the first choice, 14 / 21 / 26 scaled to 61, left no bus free on a weekday, when the eight lines need 61 buses |
+| Eligibility | a type may serve a line if its VBZ capacity at comfortable load (HESS 60, MAN 12 E 67, MAN 18 E 103 places) covers the 95th percentile of the weekday peak load per trip | `line_loads.md`; `bus_types_vbz.md`, table of places |
+| Result of the rule | lines 31 (71.5) and 83 (70.1) only MAN 18 E; lines 70, 89, 67, 76, 42, 99 every type | 25 articulated buses needed on a weekday by 31 and 83, 28 in the fleet: three spare |
+| Battery type | NMC on the MAN buses (source); LFP on the HESS buses (our assumption: the HESS chemistry is not known) | `types_battery.md` |
+| Inverter type | silicon IGBT on the MAN buses, silicon carbide on the HESS buses (our assumption: no source names an inverter of the three types) | `types_inverter.md`; `bus_types_vbz.md`, section 5 |
+| Tire type | new multi-life tires on every steer axle; retreads on the drive axles of the MAN 18 E; new tires on the other drive axles | `types_tires.md` |
+| Risk level | epsilon = 1e-3 for every component | scoping.tex, paragraph "Risk level" |
+| Calendar ageing | battery only (calendar fade on depot and idle days); tires and inverter none | `types_tires.md` (calendar ageing not relevant to tread wear); `types_inverter.md` (no source gives a rate when parked) |

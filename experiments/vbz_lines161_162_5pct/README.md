@@ -56,3 +56,15 @@ After job `JOBID` finishes:
 scp clangenauer@euler.ethz.ch:~/Fleet_Management/experiments/vbz_lines161_162_5pct/runs/vbz_lines161_162_F4_5pct_JOBID.tar.gz .
 scp clangenauer@euler.ethz.ch:~/Fleet_Management/experiments/vbz_lines161_162_5pct/runs/vbz_lines161_162_F4_5pct_JOBID.tar.gz.sha256 .
 ```
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `vbz_lines161_162_5pct.sbatch` | The primary job: the `F = 4` retry. |
+| `vbz_line162_5pct_fallback.sbatch` | The fallback job: line 162 only. |
+| `input/vbz_lines161_162_F4_H2_12_5pct.yaml` | Input of the primary retry (`F = 4`). |
+| `input/vbz_lines161_162_H2_12_5pct.yaml` | Input of the failed probe (`F = 3`). |
+| `input/vbz_line162_H2_12_5pct.yaml` | Input of the line 162 control case. |
+| `run_case.py` | Runs one case of the experiment. |
+| `summarize_cases.py` | Combines the completed cases into CSV and YAML reports. |

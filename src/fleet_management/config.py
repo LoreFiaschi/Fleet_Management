@@ -44,6 +44,10 @@ ENCODINGS = ("bigm", "indicator")
 PENALTY_TYPES = ("inf_norm", "quadratic")
 OBJECTIVE_MODES = ("total", "operating_average", "evaluation_total")
 
+# Off-mission profile keys (spec "Increment Profiles and the Phase Lookup"); ``gamma_beta_off``
+# is a cell value.
+OFF_KEYS = ("mu_off", "v_off", "support_off", "cgf_off")
+
 REQUIRED_KEYS = ("F", "M", "H", "model", "tau", "epsilon", "rho", "mu_0", "mu",
                  "C_M", "C_R", "C_rep", "C_D")
 
@@ -65,16 +69,18 @@ RUN_OPTION_DEFAULTS = {
 
 # The keys of the specification tables, in table order.
 CANONICAL_KEYS = (
-    "F", "M", "L", "H", "vehicles_per_mission", "vehicles_per_mission_trans",
+    "F", "M", "L", "H", "vehicles_per_mission", "vehicles_per_mission_trans", "eligible",
     "model", "repair_model", "bound_method", "reliability_impl", "encoding",
     "component_names",
     "tau", "epsilon", "tangent_ref", "pwl_points",
     "rho", "anchor_mu_0", "anchor_v_0", "anchor_R_0", "anchor_K_0",
     "mu_0", "v_0", "support_0", "R_0", "cgf_0",
     "replacement_mu", "replacement_v", "support_new", "R_new", "cgf_new",
-    "replacement_as_new", "allow_replacement",
+    "replacement_as_new", "allow_replacement", "allow_repair", "cycles",
     "mu", "v", "support", "cgf", "s_chernoff", "gamma_beta",
     "mu_trans", "v_trans", "support_trans", "cgf_trans", "gamma_beta_trans",
+    "mu_off", "v_off", "support_off", "cgf_off", "gamma_beta_off",
+    "mu_off_trans", "v_off_trans", "support_off_trans", "cgf_off_trans",
     "sigma", "eta", "v_max_user", "gamma_beta_0", "gamma_beta_new",
     "C_M", "C_R", "C_rep", "C_D", "penalty_type",
 ) + tuple(RUN_OPTION_DEFAULTS)
@@ -148,6 +154,10 @@ class FleetConfig:
     Cell values are (F, L) float64 arrays, NaN where the key does not apply.
     Operating profiles are (F, L, M, H2) arrays and transitory profiles
     (F, L, M, H1), expanded eagerly; a profile is None if its key is absent.
+    Off-mission profiles (``mu_off``, ``v_off``, ``support_off``, ``cgf_off``) are
+    (F, L, H2) arrays, zeros where the key is absent or does not apply; their transitory
+    profiles (F, L, H1) are None if absent.  ``off_profile`` gives them after the phase lookup.
+    ``eligible`` is (F, M) bool; ``allow_repair`` and ``allow_replacement`` are (F, L) bool.
     The numbers of trains per mission are int64 arrays: ``vehicles_per_mission`` (M, H2),
     ``vehicles_per_mission_trans`` (M, H1), None if absent, and ``d`` (M, T), the values
     after the phase lookup (column k - 1 is day k).
@@ -195,11 +205,16 @@ class FleetConfig:
     v_max_user: np.ndarray = None   # NaN where not given
     gamma_beta_0: np.ndarray = None   # NaN where not given
     gamma_beta_new: np.ndarray = None  # NaN where not given
+    gamma_beta_off: np.ndarray = None  # NaN where not given
+    # flags: (F, M) eligibility and (F, L) repair and replacement
+    eligible: np.ndarray = None
+    allow_repair: np.ndarray = None
+    allow_replacement: np.ndarray = None
+    cycles: np.ndarray = None       # (F, L) int64, number of cycles of each cell
     C_R: np.ndarray = None
     C_rep: np.ndarray = None
     # scalars
     pwl_points: int = None
-    allow_replacement: bool = None
     replacement_as_new: bool = None
     C_M: float = None
     C_D: float = None
@@ -216,6 +231,15 @@ class FleetConfig:
     support_trans: Optional[np.ndarray] = None
     cgf_trans: Optional[np.ndarray] = None
     gamma_beta_trans: Optional[np.ndarray] = None
+    # off-mission profiles (F, L, H2) and transitory ones (F, L, H1)
+    mu_off: Optional[np.ndarray] = None
+    v_off: Optional[np.ndarray] = None
+    support_off: Optional[np.ndarray] = None
+    cgf_off: Optional[np.ndarray] = None
+    mu_off_trans: Optional[np.ndarray] = None
+    v_off_trans: Optional[np.ndarray] = None
+    support_off_trans: Optional[np.ndarray] = None
+    cgf_off_trans: Optional[np.ndarray] = None
     options: dict = field(default_factory=dict)   # the run options, defaults filled
     # derived (F, L), set by _derive
     support_const: Optional[np.ndarray] = None    # Bernstein support constant b
@@ -256,6 +280,63 @@ def _flag(value, name: str) -> bool:
     if not isinstance(value, (bool, np.bool_)):
         raise ValueError(f"'{name}' must be true or false (got {value!r}).")
     return bool(value)
+
+
+def _flags(data: dict, key: str, rows: int, cols: int, per_column: bool) -> np.ndarray:
+    """A flag, or an array of flags, as (rows, cols) bool; absent means true everywhere.
+
+    Shapes: a flag, (rows, cols) and, with ``per_column``, (cols,) tiled over the rows.
+    """
+    if key not in data:
+        return np.ones((rows, cols), dtype=bool)
+    accepted = f"a flag, ({cols},) or ({rows},{cols})" if per_column else \
+        f"a flag or ({rows},{cols})"
+    try:
+        arr = np.asarray(data[key], dtype=object)
+    except ValueError:
+        raise ValueError(f"'{key}' must be {accepted}.") from None
+    for value in arr.ravel():
+        if not isinstance(value, (bool, np.bool_)):
+            raise ValueError(f"'{key}' must hold true or false (got {value!r}).")
+    flags = arr.astype(bool)
+    if flags.shape == ():
+        return np.full((rows, cols), bool(flags))
+    if per_column and flags.shape == (cols,):
+        return np.broadcast_to(flags[np.newaxis, :], (rows, cols)).copy()
+    if flags.shape == (rows, cols):
+        return flags
+    raise ValueError(f"'{key}' shape {flags.shape} must be {accepted}.")
+
+
+def _cycles(data: dict, rows: int, cols: int) -> np.ndarray:
+    """The key ``cycles`` as (rows, cols) int64; absent means 1 everywhere.
+
+    Shapes: an integer, (cols,) tiled over the rows and (rows, cols). Each entry is an
+    integer >= 1.
+    """
+    if "cycles" not in data:
+        return np.ones((rows, cols), dtype=np.int64)
+    accepted = f"an integer, ({cols},) or ({rows},{cols})"
+    try:
+        arr = np.asarray(data["cycles"], dtype=object)
+    except ValueError:
+        raise ValueError(f"'cycles' must be {accepted}.") from None
+    if arr.ndim == 0:
+        values = np.full((rows, cols), _integer(arr.item(), "cycles"), dtype=np.int64)
+    elif arr.shape in ((cols,), (rows, cols)):
+        values = np.zeros(arr.shape, dtype=np.int64)
+        for index in np.ndindex(arr.shape):
+            cell = f"l={index[0]}" if arr.ndim == 1 else f"i={index[0]}, l={index[1]}"
+            values[index] = _integer(arr[index], f"cycles at cell ({cell})")
+        if arr.ndim == 1:
+            values = np.broadcast_to(values[np.newaxis, :], (rows, cols)).copy()
+    else:
+        raise ValueError(f"'cycles' shape {arr.shape} must be {accepted}.")
+    if (values < 1).any():
+        i, l = _first_cell(values < 1)
+        raise ValueError(f"'cycles' must be an integer >= 1 at cell (i={i}, l={l}) "
+                         f"(got {values[i, l]}).")
+    return values
 
 
 # ---------------------------------------------------------------------------
@@ -550,6 +631,43 @@ def _profile(data: dict, key: str, F: int, L: int, M: int, Hs: int, applies: np.
     return np.where(applies[:, :, None, None], values, np.nan)
 
 
+def _off_profile(data: dict, key: str, F: int, L: int, Hs: int,
+                 applies: np.ndarray) -> Optional[np.ndarray]:
+    """An off-mission profile as (F, L, Hs) float64, expanded eagerly: its entries where it
+    applies, 0 elsewhere; ``None`` if the key is absent.
+
+    Shapes: scalar, (L,), (F, L), (L, Hs) or (F, L, Hs).
+    """
+    if key not in data:
+        return None
+    arr = _float_array(data[key], key)
+    shape = arr.shape
+    per_cell = False                                # entries given cell by cell (axes F, L)
+    if shape == ():
+        view = arr.reshape(1, 1, 1)
+    elif shape == (L,):
+        view = arr[None, :, None]
+    elif shape == (F, L):
+        view, per_cell = arr[:, :, None], True
+    elif shape == (L, Hs):
+        view = arr[None, :, :]
+    elif shape == (F, L, Hs):
+        view, per_cell = arr, True
+    else:
+        raise ValueError(f"'{key}' shape {shape} must be scalar, ({L},), ({F},{L}), ({L},{Hs}), "
+                         f"or ({F},{L},{Hs}).")
+    values = np.broadcast_to(view, (F, L, Hs)).copy()
+    if per_cell:
+        _warn_not_applicable(key, arr, applies)
+    if (applies & np.isnan(values).any(axis=2)).any():
+        i, l = _first_cell(applies & np.isnan(values).any(axis=2))
+        raise ValueError(f"'{key}' is null at cell (i={i}, l={l}), where it applies.")
+    if (applies & np.isinf(values).any(axis=2)).any():
+        i, l = _first_cell(applies & np.isinf(values).any(axis=2))
+        raise ValueError(f"'{key}' must be a finite number at cell (i={i}, l={l}).")
+    return np.where(applies[:, :, None], values, 0.0)
+
+
 # ---------------------------------------------------------------------------
 # Consistency checks
 # ---------------------------------------------------------------------------
@@ -591,11 +709,10 @@ def _check_state(cfg: FleetConfig) -> None:
         for key, applies in (("v_0", m["variance"]), ("support_0", m["bernstein"]),
                              ("R_0", m["hoeffding"])):
             check(applies, _le(0.0, getattr(cfg, key)), key, "must be >= 0")
-        if cfg.allow_replacement:
-            for key, applies in (("replacement_mu", m["all"]), ("replacement_v", m["variance"]),
-                                 ("support_new", m["bernstein"]), ("R_new", m["hoeffding"])):
-                check(applies, _le(0.0, getattr(cfg, key)), key,
-                      "must be >= 0 when allow_replacement is true")
+        for key, applies in (("replacement_mu", m["all"]), ("replacement_v", m["variance"]),
+                             ("support_new", m["bernstein"]), ("R_new", m["hoeffding"])):
+            check(applies & cfg.allow_replacement, _le(0.0, getattr(cfg, key)), key,
+                  "must be >= 0 when allow_replacement is true")
         check(m["tangent"], _le(0.0, cfg.tangent_ref) & (cfg.tangent_ref < 1), "tangent_ref",
               "must be in [0, 1) at a cell with the form tangent")
         for key, initial, applies in (
@@ -664,6 +781,48 @@ def _lookup(op: np.ndarray, trans: Optional[np.ndarray], H1: int, H2: int) -> np
     return out
 
 
+def off_profile(cfg: FleetConfig, key: str) -> np.ndarray:
+    """Off-mission profile ``key`` on the days 1..T after the phase lookup: (F, L, T).
+
+    Eq. ``c_phase`` without the mission axis; ``key`` is one of ``OFF_KEYS``.
+    """
+    if key not in OFF_KEYS:
+        raise ValueError(f"'{key}' is not an off-mission profile; the keys are {OFF_KEYS}.")
+    return _lookup(getattr(cfg, key), getattr(cfg, f"{key}_trans"), cfg.H1, cfg.H2)
+
+
+def _check_eligibility(eligible: np.ndarray, d: np.ndarray) -> None:
+    """On every day the eligible trains can cover the missions (spec "Consistency Checks").
+
+    Maximum flow in the network source -> mission (capacity d_jk) -> eligible train
+    (capacity 1) -> sink (capacity 1); one check per distinct column of ``d``.
+    """
+    if eligible.all():
+        return                                      # the count F > sum_j d_jk is enough
+    from scipy.sparse import csr_matrix
+    from scipy.sparse.csgraph import maximum_flow
+    F, M = eligible.shape
+    sink = M + F + 1                                # nodes: 0 source, 1..M missions, M+1..M+F trains
+    trains, missions = np.nonzero(eligible)
+    for k in sorted(np.unique(d, axis=1, return_index=True)[1]):
+        column = d[:, k]
+        need = np.nonzero(column)[0]
+        rows = np.concatenate([np.zeros(need.size, dtype=int), 1 + missions,
+                               M + 1 + np.arange(F)])
+        cols = np.concatenate([1 + need, M + 1 + trains, np.full(F, sink)])
+        caps = np.concatenate([column[need], np.ones(missions.size + F, dtype=int)])
+        graph = csr_matrix((caps.astype(np.int32), (rows, cols)), shape=(sink + 1, sink + 1))
+        result = maximum_flow(graph, 0, sink)
+        required = int(column.sum())
+        if result.flow_value < required:
+            sent = result.flow.toarray()[0, 1:M + 1]
+            uncovered = [int(j) + 1 for j in need if sent[j] < column[j]]
+            raise ValueError(
+                f"'eligible': on day k={int(k) + 1} the eligible trains cannot cover the "
+                f"missions (maximum flow {int(result.flow_value)} < {required} trains needed); "
+                f"the demand of mission(s) j={uncovered} is not covered.")
+
+
 def _check_increments(cfg: FleetConfig) -> None:
     """Checks of the increment profiles: entry by entry, then after the phase lookup."""
     m = _masks(cfg.model, cfg.bound_method, cfg.repair_model, cfg.reliability_impl)
@@ -703,6 +862,71 @@ def _check_increments(cfg: FleetConfig) -> None:
         if cfg.cgf is not None:
             check(m["chernoff"], _le(cfg.s_chernoff[:, :, None, None] * mu, lookup("cgf")), "cgf",
                   "must satisfy cgf >= s_chernoff*mu for every mission and day")
+        _check_off_profiles(cfg, m)
+
+
+def _check_off_profiles(cfg: FleetConfig, m: dict) -> None:
+    """Checks of the off-mission profiles: entry by entry, then after the phase lookup."""
+    tau = cfg.tau[:, :, None]
+    spread = {"v_off": m["v_profile"], "support_off": m["support"], "cgf_off": m["chernoff"]}
+
+    def check(applies, ok, key, rule):
+        _require(cfg, ~applies | ok.all(axis=2), key, rule)
+
+    for key in ("mu_off", "mu_off_trans"):
+        profile = getattr(cfg, key)
+        if profile is not None:
+            check(m["all"], _le(0.0, profile) & (profile < tau), key,
+                  "must satisfy 0 <= mu_off < tau on every day")
+    for key, applies in spread.items():
+        for name in (key, f"{key}_trans"):
+            if getattr(cfg, name) is not None:
+                check(applies, _le(0.0, getattr(cfg, name)), name, "must be >= 0 on every day")
+    mu = off_profile(cfg, "mu_off")
+    for key, applies in spread.items():
+        check(applies, (mu != 0) | (off_profile(cfg, key) == 0), key,
+              "must be 0 where the mean increment 'mu_off' is 0")
+    v, b, K = (off_profile(cfg, key) for key in ("v_off", "support_off", "cgf_off"))
+    check(m["gaussian"], _le(3.0 * np.sqrt(np.maximum(v, 0.0)), mu), "v_off",
+          "must satisfy mu_off >= 3*sqrt(v_off) on every day")
+    check(m["bernstein"], _le(v, b ** 2 / 4.0), "v_off",
+          "must satisfy v_off <= support_off^2/4 on every day")
+    check(m["chernoff"], _le(cfg.s_chernoff[:, :, None] * mu, K), "cgf_off",
+          "must satisfy cgf_off >= s_chernoff*mu_off on every day")
+
+
+def _check_flags(cfg: FleetConfig) -> None:
+    """Loop check of the list "Repair and replacement flags" (spec "Consistency Checks").
+
+    A cell that cannot lose damage in the operating phase has damage that grows on every
+    off-mission day with mu_off > 0 (ValueError) and may grow on mission days (UserWarning).
+    """
+    m = _masks(cfg.model, cfg.bound_method, cfg.repair_model, cfg.reliability_impl)
+    repairs = cfg.allow_repair & ~m["wiener"] & (~m["ard1"] | (cfg.rho == 1.0))
+    can_lose = cfg.allow_replacement | repairs
+    if can_lose.all():
+        return
+    H1 = cfg.H1
+    mu_off = off_profile(cfg, "mu_off")[:, :, H1:]
+    grows = ~can_lose[:, :, None] & (mu_off > 0)
+    if grows.any():
+        i, l = _first_cell(grows.any(axis=2))
+        k = int(np.argmax(grows[i, l])) + H1 + 1
+        raise ValueError(
+            f"cell (i={i}, l={l}) model={cfg.model[i, l]}: 'mu_off' is > 0 on day k={k} of the "
+            f"operating phase, and the cell cannot lose damage (no replacement, and no repair "
+            f"that lowers the state to a fixed point): the damage grows on every such day, so "
+            f"the loop rows have no solution.")
+    mu = _lookup(cfg.mu, cfg.mu_trans, cfg.H1, cfg.H2)[..., H1:]
+    flown = (cfg.d[:, H1:] > 0)[None, None, :, :] & cfg.eligible[:, None, :, None]
+    risky = ~can_lose & ((mu > 0) & flown).any(axis=(2, 3))
+    if risky.any():
+        i, l = _first_cell(risky)
+        warnings.warn(
+            f"{int(risky.sum())} cell(s) cannot lose damage in the operating phase (no replacement, "
+            f"and no repair that lowers the state to a fixed point) but their train can fly "
+            f"missions with mu > 0 there, for example cell (i={i}, l={l}); the loop rows allow "
+            f"this only if the damage does not grow.", UserWarning, stacklevel=3)
 
 
 def _derive(cfg: FleetConfig) -> None:
@@ -715,8 +939,9 @@ def _derive(cfg: FleetConfig) -> None:
         for profile in (cfg.support, cfg.support_trans):
             if profile is not None:
                 b = np.maximum(b, np.nan_to_num(profile, nan=0.0).max(axis=(2, 3)))
-        if cfg.allow_replacement:
-            b = np.maximum(b, np.nan_to_num(cfg.support_new, nan=0.0))
+        b = np.maximum(b, np.where(cfg.allow_replacement,
+                                   np.nan_to_num(cfg.support_new, nan=0.0), 0.0))
+        b = np.maximum(b, off_profile(cfg, "support_off").max(axis=2))
         cfg.support_const = np.where(m["bernstein"], b, np.nan)
         c = kappa * cfg.support_const / 3.0
         tau, eps = cfg.tau, cfg.epsilon
@@ -748,10 +973,9 @@ def _check_models(cfg: FleetConfig) -> None:
         # A variance within the tolerance below 0 counts as 0 under the square root.
         check(m["gaussian"], _le(3.0 * np.sqrt(np.maximum(cfg.v_0, 0.0)), cfg.mu_0), "mu_0",
               "must be >= 3*sqrt(v_0) at a gaussian cell")
-        if R:
-            check(m["gaussian"],
-                  _le(3.0 * np.sqrt(np.maximum(cfg.replacement_v, 0.0)), cfg.replacement_mu),
-                  "replacement_mu", "must be >= 3*sqrt(replacement_v) at a gaussian cell")
+        check(m["gaussian"] & R,
+              _le(3.0 * np.sqrt(np.maximum(cfg.replacement_v, 0.0)), cfg.replacement_mu),
+              "replacement_mu", "must be >= 3*sqrt(replacement_v) at a gaussian cell")
         check(m["inverse_gaussian"], cfg.eta > 0, "eta", "must be > 0")
         check(m["wiener"], cfg.sigma > 0, "sigma", "must be > 0")
         check_profile(m["gamma"], "gamma_beta")
@@ -759,17 +983,17 @@ def _check_models(cfg: FleetConfig) -> None:
         for key in ("gamma_beta_0", "gamma_beta_new"):
             check(m["gamma"] & ~np.isnan(getattr(cfg, key)), getattr(cfg, key) > 0, key,
                   "must be > 0 where given")
+        check(m["gamma"] & (off_profile(cfg, "mu_off") > 0).any(axis=2), cfg.gamma_beta_off > 0,
+              "gamma_beta_off", "must be given, finite and > 0 at a cell with some mu_off > 0")
         given = m["variance"] & ~np.isnan(cfg.v_max_user)
         check(given, cfg.v_max_user > 0, "v_max_user", "must be > 0")
         check(given, _le(cfg.v_0, cfg.v_max_user), "v_max_user", "must be >= v_0")
-        if R:
-            check(given, _le(cfg.replacement_v, cfg.v_max_user), "v_max_user",
-                  "must be >= replacement_v")
+        check(given & R, _le(cfg.replacement_v, cfg.v_max_user), "v_max_user",
+              "must be >= replacement_v")
         check(m["bernstein"], _le(cfg.v_0, cfg.support_0 ** 2 / 4.0), "v_0",
               "must be <= support_0^2/4 at a bernstein cell")
-        if R:
-            check(m["bernstein"], _le(cfg.replacement_v, cfg.support_new ** 2 / 4.0),
-                  "replacement_v", "must be <= support_new^2/4 at a bernstein cell")
+        check(m["bernstein"] & R, _le(cfg.replacement_v, cfg.support_new ** 2 / 4.0),
+              "replacement_v", "must be <= support_new^2/4 at a bernstein cell")
         check(m["bernstein"], tau > 2.0 * c, "tau",
               "must be > 2*ln(1/epsilon)*b/3, b the support constant of the cell")
         root = np.sqrt(tau * (tau - 2.0 * c))
@@ -781,9 +1005,8 @@ def _check_models(cfg: FleetConfig) -> None:
         check(m["chernoff"], _le(s * cfg.mu_0, cfg.cgf_0), "cgf_0", "must be >= s_chernoff*mu_0")
         check(m["ard1"] & m["chernoff"], _le(s * cfg.anchor_mu_0, cfg.anchor_K_0), "anchor_K_0",
               "must be >= s_chernoff*anchor_mu_0")
-        if R:
-            check(m["chernoff"], _le(s * cfg.replacement_mu, cfg.cgf_new), "cgf_new",
-                  "must be >= s_chernoff*replacement_mu")
+        check(m["chernoff"] & R, _le(s * cfg.replacement_mu, cfg.cgf_new), "cgf_new",
+              "must be >= s_chernoff*replacement_mu")
 
 
 def _quad_coefficients(cfg: FleetConfig, m: dict) -> tuple:
@@ -838,31 +1061,31 @@ def _check_ranges(cfg: FleetConfig) -> None:
         _require(cfg, ~applies | ok, key, rule)
 
     with np.errstate(divide="ignore", invalid="ignore"):
+        R = cfg.allow_replacement
         states = [("mu_0", m["all"], "range_mu"), ("v_0", m["variance"], "range_v"),
-                  ("R_0", m["hoeffding"], "range_R"), ("cgf_0", m["chernoff"], "range_K")]
-        if cfg.allow_replacement:
-            states += [("replacement_mu", m["all"], "range_mu"),
-                       ("replacement_v", m["variance"], "range_v"),
-                       ("R_new", m["hoeffding"], "range_R"),
-                       ("cgf_new", m["chernoff"], "range_K")]
+                  ("R_0", m["hoeffding"], "range_R"), ("cgf_0", m["chernoff"], "range_K"),
+                  ("replacement_mu", m["all"] & R, "range_mu"),
+                  ("replacement_v", m["variance"] & R, "range_v"),
+                  ("R_new", m["hoeffding"] & R, "range_R"),
+                  ("cgf_new", m["chernoff"] & R, "range_K")]
         for key, applies, bound in states:
             value = getattr(cfg, key)
             check(applies, _le(0.0, value) & _le(value, getattr(cfg, bound)), key, in_range)
-        if not cfg.allow_replacement:
+        if not R.any():
             return
         chi, c2, c1, side = _quad_coefficients(cfg, m)
         mu = cfg.replacement_mu
-        check(m["quadratic"], _le(mu, side), "replacement_mu",
+        check(m["quadratic"] & R, _le(mu, side), "replacement_mu",
               "must satisfy the side row of the reliability row (mu <= tau, or mu <= tau - c "
               "at a bernstein cell)")
         cap = _cap(mu, cfg.tau, c2, c1, cfg.reliability_impl, cfg.tangent_ref, cfg.pwl_points)
         row = ("must satisfy the reliability row on a replacement day, "
                "in the form of reliability_impl")
-        check(m["quadratic"] & ~m["hoeffding"], _le(chi, cap), "replacement_v", row)
-        check(m["hoeffding"], _le(chi, cap), "R_new", row)
-        check(m["markov"], _le(mu, cfg.epsilon * cfg.tau), "replacement_mu",
+        check(m["quadratic"] & ~m["hoeffding"] & R, _le(chi, cap), "replacement_v", row)
+        check(m["hoeffding"] & R, _le(chi, cap), "R_new", row)
+        check(m["markov"] & R, _le(mu, cfg.epsilon * cfg.tau), "replacement_mu",
               "must be <= epsilon*tau at a markov cell")
-        ig = m["inverse_gaussian"]
+        ig = m["inverse_gaussian"] & R
         if ig.any():
             # inverse Gaussian cap, Eq. ig_row; inverse_gaussian.py loads without Gurobi
             from fleet_management.degradation_model.inverse_gaussian import ig_mean_cap
@@ -877,14 +1100,20 @@ def _check_ranges(cfg: FleetConfig) -> None:
             from fleet_management.degradation_model.gamma import mean_cap, smallest_rate
             mu_inc = _lookup(cfg.mu, cfg.mu_trans, cfg.H1, cfg.H2)
             beta_inc = _lookup(cfg.gamma_beta, cfg.gamma_beta_trans, cfg.H1, cfg.H2)
+            mu_off = off_profile(cfg, "mu_off")
             gamma_cap = np.full(mu.shape, np.nan)
-            for i, l in np.argwhere(m["gamma"]):
-                beta_star = smallest_rate(mu_inc[i, l], beta_inc[i, l], float(cfg.mu_0[i, l]),
-                                          float(cfg.gamma_beta_0[i, l]), float(mu[i, l]),
-                                          float(cfg.gamma_beta_new[i, l]), True)
+            for i, l in np.argwhere(m["gamma"] & R):
+                # the off-mission days join the terms of Eq. gm_betastar with their rate
+                beta_star = smallest_rate(
+                    np.concatenate([mu_inc[i, l].ravel(), mu_off[i, l]]),
+                    np.concatenate([beta_inc[i, l].ravel(),
+                                    np.full(mu_off.shape[2], cfg.gamma_beta_off[i, l])]),
+                    float(cfg.mu_0[i, l]),
+                    float(cfg.gamma_beta_0[i, l]), float(mu[i, l]),
+                    float(cfg.gamma_beta_new[i, l]), True)
                 gamma_cap[i, l] = mean_cap(beta_star, float(cfg.tau[i, l]),
                                            float(cfg.epsilon[i, l]))
-            check(m["gamma"], _le(mu, gamma_cap), "replacement_mu",
+            check(m["gamma"] & R, _le(mu, gamma_cap), "replacement_mu",
                   "must be <= the Gamma cap A_1(beta_star*tau, epsilon)/beta_star at a gamma cell")
 
 
@@ -897,7 +1126,7 @@ def load_config(data: dict) -> FleetConfig:
     The keys are checked first (rejected, unknown, required), before any array is
     read.  Then come the sizes, the selectors, the cell values, the profiles and the
     run options, and last the checks of the spec section "Consistency Checks": state,
-    increments, models, natural ranges and replacement states.  A cell value, a
+    increments, flags, models, natural ranges and replacement states.  A cell value, a
     selector or a profile is read only at the cells where its key applies.
     """
     _check_keys(data)
@@ -915,6 +1144,8 @@ def load_config(data: dict) -> FleetConfig:
         raise ValueError(f"'F' must be > the largest number of trains that the missions need "
                          f"on one day (got F={F}, largest={int(need.max())} "
                          f"on day k={int(np.argmax(need)) + 1}).")
+    eligible = _flags(data, "eligible", F, M, per_column=False)
+    _check_eligibility(eligible, d)
     L = _infer_L(data, F)
     everywhere = np.ones((F, L), dtype=bool)
 
@@ -955,6 +1186,7 @@ def load_config(data: dict) -> FleetConfig:
     v_max_user = cv("v_max_user", m["variance"], optional=True)
     gamma_beta_0 = cv("gamma_beta_0", m["gamma"], optional=True)
     gamma_beta_new = cv("gamma_beta_new", m["gamma"], optional=True)
+    gamma_beta_off = cv("gamma_beta_off", m["gamma"], optional=True)
     C_R, C_rep = cv("C_R", everywhere), cv("C_rep", everywhere)
 
     profiles = {}
@@ -966,10 +1198,20 @@ def load_config(data: dict) -> FleetConfig:
             raise ValueError(f"'{key}_trans' needs the operating profile '{key}'.")
         profiles[f"{key}_trans"] = pf(f"{key}_trans", H1, applies, rates)
 
+    for key, applies in (("mu_off", everywhere), ("v_off", m["v_profile"]),
+                         ("support_off", m["support"]), ("cgf_off", m["chernoff"])):
+        operating = _off_profile(data, key, F, L, H2, applies)
+        if f"{key}_trans" in data and key not in data:
+            raise ValueError(f"'{key}_trans' needs the operating profile '{key}'.")
+        profiles[key] = np.zeros((F, L, H2)) if operating is None else operating
+        profiles[f"{key}_trans"] = _off_profile(data, f"{key}_trans", F, L, H1, applies)
+
     pwl_points = _integer(data.get("pwl_points", 8), "pwl_points")
     if pwl_points < 1:
         raise ValueError("'pwl_points' must be an integer >= 1.")
-    allow_replacement = _flag(data.get("allow_replacement", True), "allow_replacement")
+    allow_repair = _flags(data, "allow_repair", F, L, per_column=True)
+    allow_replacement = _flags(data, "allow_replacement", F, L, per_column=True)
+    cycles = _cycles(data, F, L)
     replacement_as_new = _flag(data.get("replacement_as_new", False), "replacement_as_new")
     costs = {}
     for key in ("C_M", "C_D"):
@@ -992,14 +1234,16 @@ def load_config(data: dict) -> FleetConfig:
         replacement_mu=replacement_mu, replacement_v=replacement_v, support_new=support_new,
         R_new=R_new, cgf_new=cgf_new, s_chernoff=s_chernoff, sigma=sigma, eta=eta,
         v_max_user=v_max_user, gamma_beta_0=gamma_beta_0, gamma_beta_new=gamma_beta_new,
-        C_R=C_R, C_rep=C_rep,
-        pwl_points=pwl_points, allow_replacement=allow_replacement,
+        gamma_beta_off=gamma_beta_off, eligible=eligible, allow_repair=allow_repair,
+        allow_replacement=allow_replacement, cycles=cycles, C_R=C_R, C_rep=C_rep,
+        pwl_points=pwl_points,
         replacement_as_new=replacement_as_new, C_M=costs["C_M"], C_D=costs["C_D"],
         penalty_type=penalty_type, **profiles,
         options=_run_options(data, H1),
     )
     _check_state(cfg)
     _check_increments(cfg)
+    _check_flags(cfg)
     _derive(cfg)
     _check_models(cfg)
     _check_ranges(cfg)

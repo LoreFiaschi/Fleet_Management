@@ -163,18 +163,24 @@ An input is one mapping from key names to values. The formats are YAML (`.yaml`,
 - A **profile** (increments per mission and day) has the shape `(F, L, M, H2)` after broadcasting
   (`H1` days for a transitory profile); shorter shapes are expanded.
 - **Trains per mission.** `vehicles_per_mission` is an integer `>= 0`, with shape scalar, `(M,)` or `(M, H2)`; `vehicles_per_mission_trans` has shape scalar, `(M,)` or `(M, H1)`. A shape without a day axis is repeated along the days. Mission `j` is flown by exactly `d_jk` trains on day `k`, after the same phase lookup as a profile. The check `F > M` stays, and `F` must be larger than the largest sum of the `d_jk` over the missions on one day.
+- **Eligibility.** `eligible` is a flag or an `(F, M)` array of flags (default `true`). A train flies only the missions for which its entry is `true`. On every day the eligible trains must be able to cover the missions (a maximum-flow check); the error names the first day that fails.
+- **Per-cell flags.** `allow_repair` and `allow_replacement` (default `true`) are a flag or a cell value of flags. Where a flag is `false` at a cell, the variables and rows of that intervention are not built at the cell. A cell that cannot lose damage in the operating phase (no replacement, and no repair or a repair that does not lower damage) and has `mu_off > 0` is refused.
+- **Off-mission increments.** `mu_off`, `v_off`, `support_off` and `cgf_off` give the damage that a component gains on a day on which its train flies no mission (an idle day, or a depot day without an intervention at the cell; for example calendar ageing). The shapes are scalar, `(L,)`, `(F, L)`, `(L, H2)` or `(F, L, H2)`; the transitory versions `mu_off_trans` and so on have `H1` days and need the operating key. All default to 0, so an input without them behaves as before. A Gamma cell with a positive `mu_off` also needs the cell value `gamma_beta_off`; a Wiener cell reads `mu_off` only.
+- **Cycles.** `cycles` (default 1) is an integer `>= 1` or a cell value of integers: the number `C` of repetitions of the operating phase after which the cell returns to its start. The assignment `x` and the repairs `m` repeat with period `H2`; the states and the replacements of a cell with `C > 1` repeat with period `C H2`. A cell with `C = 1` is unchanged. The spec section **Cycles of a Cell** has the rows.
 - A key outside the tables of the spec raises an error.
 
 | Group | Keys (defaults in brackets) |
 |---|---|
-| Sizes and horizon | `F`, `M`, `H` (an integer, or `[H1, H2]`), `L` (inferred from `model`), `component_names`, `vehicles_per_mission` (1), `vehicles_per_mission_trans` |
+| Sizes and horizon | `F`, `M`, `H` (an integer, or `[H1, H2]`), `L` (inferred from `model`), `component_names`, `vehicles_per_mission` (1), `vehicles_per_mission_trans`, `eligible` (true) |
 | Selectors | `model` (required), `repair_model` (`ardinf`), `bound_method` (`cantelli`, rainflow cells only), `reliability_impl` (`exact`), `encoding` (`bigm`) |
 | Reliability | `tau`, `epsilon`, `tangent_ref` (0.5), `pwl_points` (8) |
-| Repair | `rho`, `anchor_mu_0`, `anchor_v_0`, `anchor_R_0`, `anchor_K_0` (`ard1` cells) |
+| Repair | `rho`, `allow_repair` (true), `anchor_mu_0`, `anchor_v_0`, `anchor_R_0`, `anchor_K_0` (`ard1` cells) |
 | Initial state | `mu_0`, `v_0`, `support_0`, `R_0`, `cgf_0` |
-| Replacement | `replacement_mu`, `replacement_v`, `support_new`, `R_new`, `cgf_new`, `replacement_as_new` (false), `allow_replacement` (true) |
+| Replacement | `replacement_mu`, `replacement_v`, `support_new`, `R_new`, `cgf_new`, `replacement_as_new` (false), `allow_replacement` (true, per cell) |
 | Increment profiles | `mu`, `v`, `support`, `cgf`, `gamma_beta`, and the transitory versions `mu_trans`, `v_trans`, `support_trans`, `cgf_trans`, `gamma_beta_trans` |
+| Off-mission increments | `mu_off`, `v_off`, `support_off`, `cgf_off` (all 0), their transitory versions `mu_off_trans`, `v_off_trans`, `support_off_trans`, `cgf_off_trans`, and `gamma_beta_off` (Gamma cells) |
 | Model constants | `sigma` (Wiener), `eta` (inverse Gaussian), `s_chernoff` (Chernoff), `v_max_user`, `gamma_beta_0`, `gamma_beta_new` |
+| Cycles | `cycles` (1, per cell) |
 | Costs | `C_M`, `C_R`, `C_rep`, `C_D`, `penalty_type` (`inf_norm` or `quadratic`) |
 | Run options | `verbose` (1), `mip_gap` (0.1), `time_limit` (3600 s), `fast` (false), `gurobi_params`, `objective_mode` (`total`), `evaluation_horizon`, `progress_interval_seconds` (5.0), `relaxation_warm_start` (false), `relaxation_time_limit` (60.0), `validation` |
 
@@ -202,6 +208,7 @@ solution arrays and the cost report are `null`.
 | Schedule | `x` (assignment, shape `F x (M+1) x T`; index 0 is the depot), `m` (repair), `r` (replacement), `idle` |
 | Tracked values | `mu`, `v`, `R`, `K`, `z`, the anchors `g_mu`, `g_v`, `g_R`, `g_K`, the starts of the repetition `y_mu`, `y_v`, `y_R`, `y_K`, `y_g_mu`, `y_g_v`, `y_g_R`, `y_g_K`, and `u` |
 | Cost report | `step_costs`, `J_initialization`, `J_op`, `J_op_average`, `peak_damage`, `damage_penalty`, `operating_objective`, `J_total`, `projected_evaluation_cost`, `evaluation_objective`, `component_costs` |
+| Cycles (only if some `C > 1`) | `cycles` (`F x L`), and `mu_cycles`, `v_cycles`, `R_cycles`, `K_cycles`, `g_mu_cycles`, `g_v_cycles`, `g_R_cycles`, `g_K_cycles`, `r_cycles`, `z_cycles`, `idle_cycles`, each `F x L x C_max x H2` |
 | Reports | `performance`, `optimization_progress`, `warm_start`, `relaxation_warm_start` |
 
 Facts about the values:
@@ -212,6 +219,7 @@ Facts about the values:
 - **`x`, `m` and `r` are rounded** to the nearest integer, so each entry is exactly 0 or 1.
   Gurobi returns binary values only within its integrality tolerance. `idle` and the cost report
   are computed from the rounded values.
+- **Cycles.** Entry `(i, l, c, h)` of a key `*_cycles` is the value of cycle `c` on day `H1 + h`; it is `NaN` for `c > C_il`. At a cell with `C > 1` the keys without the suffix (`mu`, `r`, `z`, `idle`, ...) hold the transitory phase and cycle 1. `r_cycles` is rounded like `r`.
 - A key that does not apply to a cell holds `NaN` there (for example `v` at an inverse Gaussian
   cell).
 
@@ -312,13 +320,15 @@ The validators check a saved result against its input. They do not call the opti
 
 | Tool | What it checks |
 |---|---|
-| `validate` | `x`, `m`, `r` are binary; at most one activity per train and day; every mission `j` is flown by exactly `d_jk` trains on day `k`; repairs and replacements only on depot days; `idle` is consistent; the loop rows hold for each saved tracked quantity; the saved objective is not below the objective recomputed from the schedule |
-| `validate_gamma_replay_schedule` | the global schedule rules; the tracked mean, the anchor, the removed mean `z`, the cap and the repeatability of every Gamma cell, replayed from the saved schedule |
+| `validate` | `x`, `m`, `r` are binary; at most one activity per train and day; every mission `j` is flown by exactly `d_jk` trains on day `k`; every train flies only missions it is eligible for (`eligibility`); repairs and replacements only on depot days, and only at the cells whose `allow_repair` and `allow_replacement` flags are true; `idle` is consistent; the loop rows hold for each saved tracked quantity; the saved objective is not below the objective recomputed from the schedule. At a cell with `C > 1`: `binary`, `depot_gating` and `idle` read every cycle (`r_cycles`, `idle_cycles`), `loop_q` reads day `T` of the last cycle (`q_cycles`), and `objective` uses the mean cost over the cycles of the replacements and repairs of an operating day. A result without the keys `r_cycles`, `z_cycles` and `q_cycles` of such a cell raises a `ValueError` that names the key |
+| `validate_gamma_replay_schedule` | the global schedule rules (including a mission flown by an ineligible train, and a repair or replacement that the flags of the cell forbid), with the off-mission term on idle days; the tracked mean, the anchor, the removed mean `z`, the cap and the repeatability of every Gamma cell, replayed from the saved schedule. A Gamma cell with `C > 1` is replayed after the transitory phase cycle by cycle, chained; on an operating day of cycle `c` the event reads `r_cycles`, and a record of a violation has the key `cycle` (1-based, `None` in the transitory phase; no such key at a cell with `C = 1`). The exact and Monte Carlo validators replay the cycles in the same way (a Monte Carlo cell report has `worst_cycle`) |
 | `validate_gamma_stochastic_schedule` | a Monte Carlo run of the fixed schedule on the Gamma cells: schedule failure rate with a one-sided Clopper-Pearson upper bound |
 | `validate_gamma_schedule` | the dispatcher: mode `"deterministic"` (replay, the default), `"stochastic"` or `"both"` |
 
 The exact Gamma validator (`validate_gamma_tail_bound_schedule`, not exported) computes the exact
 tail probability of the true damage by the Moschopoulos series and compares it with `epsilon`.
+On an idle day, and on a depot day without an intervention at the cell, every Gamma validator adds the
+off-mission term (a Gamma variable of mean `mu_off` and rate `gamma_beta_off`).
 
 **Tolerance of a check.** The tolerance of each check is resolved in this order:
 
@@ -357,7 +367,13 @@ mapped to the days of the problem. The run option `relaxation_warm_start` comput
 relaxed copy of the model when no other warm start applies. In a sweep, `warm_start=True` uses the
 nearest earlier case with the same `H1` that has a solution as the source. The greedy heuristic
 `build_greedy_warm_start` (module `fleet_management.greedy_warm_start`) builds a source from the
-input. The result keys `warm_start` and `relaxation_warm_start` report what each mechanism did.
+input. It assigns missions only to eligible trains (a maximum bipartite matching of the day
+is the fall-back), adds the off-mission increments to its proxy state, and schedules repairs only at
+the cells with `allow_repair`. At a cell with `C > 1` its reference trajectory runs through the
+cycles, chained: a repair is put on a free day and acts in every cycle, a replacement is put in one
+cycle on one free day, and the loop excess compares day `T` of the last cycle with day `H1`. The
+source then also has `r_cycles` (`F x L x C_max x H2`). The result keys `warm_start` and `relaxation_warm_start` report what each
+mechanism did.
 The spec section **Warm Starts** has the rules.
 
 ## Project structure

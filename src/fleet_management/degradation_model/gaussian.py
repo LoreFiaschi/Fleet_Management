@@ -39,7 +39,7 @@ class GaussianCellBuilder:
 
     def add_cell(self, ctx: base.FleetModel, i: int, l: int) -> None:
         """Dynamics, replacement, anchor and loop rows; reliability rows; repair cost."""
-        T = ctx.T
+        T = ctx.Tv(i, l)
         tau = float(ctx.tau[i, l])
         kappa = -float(ndtri(float(ctx.eps[i, l])))
         base.add_selector_rows(ctx, i, l)

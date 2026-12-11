@@ -210,8 +210,8 @@ def test_solution_means_what_the_spec_says(name):
     x = _rounded_binary(res["x"], "x")
     m = _rounded_binary(res["m"], "m")
     r = np.zeros_like(m) if res.get("r") is None else _rounded_binary(res["r"], "r")
-    if not cfg.allow_replacement:
-        assert not r.any()
+    assert not r[~np.asarray(cfg.allow_replacement, dtype=bool)].any()      # per cell, spec "Repair and replacement flags"
+    assert not m[~np.asarray(cfg.allow_repair, dtype=bool)].any()
     idle = np.asarray(res["idle"], dtype=float)
     assert np.allclose(idle, x[:, 0, :][:, None, :] - m - r, atol=1e-9)       # spec 1734
 

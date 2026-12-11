@@ -42,7 +42,7 @@ from fleet_management.validation.validator import check_result, validate
 
 DATA = Path(__file__).parent / "data" / "tools" / "validation"
 
-CHECK_ORDER = ["binary", "one_activity", "mission_coverage", "depot_gating", "idle",
+CHECK_ORDER = ["binary", "one_activity", "mission_coverage", "eligibility", "depot_gating", "idle",
                "loop_mu", "loop_v", "loop_R", "loop_K", "loop_g_mu", "loop_g_v", "loop_g_R",
                "loop_g_K", "objective"]                                    # table, spec 2423-2431
 REPORT_KEYS = ["status", "solver_objective", "recomputed_objective", "tolerance", "checks",
@@ -180,7 +180,7 @@ def test_validate_checks_without_idle_keep_the_order(tmp_path):
     report = run_validate(tmp_path, load_yaml("gaussian_input.yaml"), gaussian_without_idle())
     names = [c["name"] for c in report["checks"]]
     assert names == [n for n in CHECK_ORDER if n in names]
-    assert [n for n in names if n.startswith("loop_")] == CHECK_ORDER[5:13]
+    assert [n for n in names if n.startswith("loop_")] == CHECK_ORDER[6:14]
     assert names[0] == "binary" and names[-1] == "objective"
     assert report["passed"] is True
 
@@ -281,7 +281,7 @@ def test_validate_idle_violation(tmp_path):
     report = run_validate(tmp_path, load_yaml("gaussian_input.yaml"), res)
     assert set(_nonzero(report)) == {"idle"}
     assert near(records(report)["idle"]["violation"], 1.0)
-    assert report["checks"][4]["name"] == "idle"
+    assert report["checks"][5]["name"] == "idle"
 
 
 def test_validate_idle_on_a_plain_depot_day(tmp_path):

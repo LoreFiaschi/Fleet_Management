@@ -100,3 +100,9 @@ Bernstein version; the down-set property used by the loop.
 **Result.** 26 checks, all PASS. The recovered fraction is exactly 15/16 = 93.75 %. The gap
 formula min_r (mu - mu_r)^2 holds where the union admits v >= 0; beyond the last tangent point
 plus Delta/2 the union admits no variance and the gap is (tau - mu)^2, still at most (Delta/2)^2.
+
+## `miner/`
+
+Three checks of the random fatigue life in the Palmgren-Miner rule (`miner_a_inverse_moments.py`,
+`miner_b_schedule_loop.py`, `miner_c_dichotomy.py`), each with its `*_output.txt`. The folder has its
+own `README.md`, which gives the claims checked and the results.

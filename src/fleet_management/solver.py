@@ -22,6 +22,14 @@ _read_input = read_input  # Old name, used by the validation tools.
 RESULT_EXTENSIONS = (".yaml", ".yml", ".json", ".h5", ".hdf5")
 WARM_START_MODES = ("start", "hint", "both")
 
+# Keys of the cycles (spec, "Cycles of a Cell"): ``cycles`` is always present; the others,
+# of shape (F, L, C_max, H2), only if some cell has C > 1.
+_CYCLE_KEYS = (
+    "mu_cycles", "v_cycles", "R_cycles", "K_cycles",
+    "g_mu_cycles", "g_v_cycles", "g_R_cycles", "g_K_cycles",
+    "r_cycles", "z_cycles", "idle_cycles",
+)
+
 # Keys of the result dictionary, in the order of the spec's table.
 RESULT_KEYS = (
     "status", "objective", "mip_gap", "bound",
@@ -32,6 +40,7 @@ RESULT_KEYS = (
     "x", "m", "r", "idle", "mu", "v", "z", "R", "K",
     "g_mu", "g_v", "g_R", "g_K",
     "y_mu", "y_v", "y_R", "y_K", "y_g_mu", "y_g_v", "y_g_R", "y_g_K", "u",
+    "cycles", *_CYCLE_KEYS,
     "step_costs", "J_initialization", "J_op", "J_op_average",
     "peak_damage", "damage_penalty", "operating_objective", "J_total",
     "projected_evaluation_cost", "evaluation_objective", "component_costs",
@@ -43,6 +52,7 @@ _HDF5_DATASET_KEYS = (
     "x", "mu", "v", "R", "K", "g_mu", "g_v", "g_R", "g_K",
     "y_mu", "y_v", "y_R", "y_K", "y_g_mu", "y_g_v", "y_g_R", "y_g_K",
     "z", "m", "r", "idle", "step_costs", "tau", "mu_0", "v_0",
+    "cycles", *_CYCLE_KEYS,
 )
 _HDF5_JSON_KEYS = (
     "model", "component_names", "component_costs", "performance",
@@ -266,4 +276,6 @@ def read_result(path) -> dict:
     for key in _HDF5_DATASET_KEYS:
         if result[key] is not None:
             result[key] = np.asarray(result[key], dtype=float)
+    if result["cycles"] is not None:
+        result["cycles"] = np.rint(result["cycles"]).astype(np.int64)
     return result

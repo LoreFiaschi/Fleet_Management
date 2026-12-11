@@ -75,7 +75,6 @@ _SCALARS = {
     "C_D": 0.0,
     "penalty_type": "inf_norm",
     "pwl_points": 8,
-    "allow_replacement": True,
     "replacement_as_new": False,
 }
 _OPTIONS = {
@@ -135,7 +134,17 @@ def _cfg(**changes) -> SimpleNamespace:
     cfg["vehicles_per_mission"] = np.ones((M, H2), dtype=np.int64)
     cfg["vehicles_per_mission_trans"] = None
     cfg["d"] = np.ones((M, H1 + H2), dtype=np.int64)
+    # version 1.1: eligibility, per-cell flags (F, L) and the off-mission profiles (zeros)
+    cfg["eligible"] = np.ones((F, M), dtype=bool)
+    for name in ("allow_repair", "allow_replacement"):
+        cfg[name] = np.ones((F, L), dtype=bool)
+    for name in ("mu_off", "v_off", "support_off", "cgf_off"):
+        cfg[name] = np.zeros((F, L, H2))
+        cfg[name + "_trans"] = None
+    cfg["gamma_beta_off"] = np.full((F, L), _NAN)
     cfg.update(changes)
+    for name in ("allow_repair", "allow_replacement"):      # a flag in ``changes`` is broadcast
+        cfg[name] = _broadcast(cfg[name], (F, L), bool)
     return SimpleNamespace(**cfg)
 
 
@@ -214,6 +223,7 @@ _RESULT_KEYS = frozenset(
         "encoding",
         "objective_mode",
         "evaluation_horizon",
+        "cycles",
         "performance",
         "optimization_progress",
         "warm_start",

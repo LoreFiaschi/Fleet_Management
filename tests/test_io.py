@@ -74,6 +74,12 @@ def _result(solution: bool = True) -> dict:
         "y_g_R": y_nan.copy(),
         "y_g_K": y_nan.copy(),
         "u": np.float64(1.2),
+        "cycles": np.full((F, L), 2, dtype=np.int64),
+        **{key: np.zeros((F, L, 2, H2)) for key in (
+            "mu_cycles", "v_cycles", "R_cycles", "K_cycles",
+            "g_mu_cycles", "g_v_cycles", "g_R_cycles", "g_K_cycles",
+            "r_cycles", "z_cycles", "idle_cycles",
+        )},
         "step_costs": np.array([1.0, 2.0, 3.0]),
         "J_initialization": 1.0,
         "J_op": 5.0,
@@ -120,6 +126,9 @@ def _result(solution: bool = True) -> dict:
             "x", "m", "r", "idle", "mu", "v", "z", "R", "K",
             "g_mu", "g_v", "g_R", "g_K",
             "y_mu", "y_v", "y_R", "y_K", "y_g_mu", "y_g_v", "y_g_R", "y_g_K", "u",
+            "cycles", "mu_cycles", "v_cycles", "R_cycles", "K_cycles",
+            "g_mu_cycles", "g_v_cycles", "g_R_cycles", "g_K_cycles",
+            "r_cycles", "z_cycles", "idle_cycles",
             "step_costs", "J_initialization", "J_op", "J_op_average",
             "peak_damage", "damage_penalty", "operating_objective", "J_total",
             "component_costs",
@@ -312,7 +321,7 @@ def test_hdf5_round_trip(tmp_path) -> None:
     solver._save_results(result, tmp_path / "r.hdf5")
     with h5py.File(tmp_path / "r.h5", "r") as f:
         assert set(f.keys()) == set(solver._HDF5_DATASET_KEYS)
-        assert len(solver._HDF5_DATASET_KEYS) == 25
+        assert len(solver._HDF5_DATASET_KEYS) == 37
         for key in f.keys():
             assert f[key].dtype == np.float64
         assert np.isnan(f["v"][0, 1, 0])

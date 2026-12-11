@@ -25,6 +25,14 @@ points both have the same feasible set.
 
 `base` must not import the model modules at import time (they import `base`);
 ``build_fleet`` imports them lazily so that their registration happens.
+
+Cycles (spec, "Cycles of a Cell"). A cell with ``C = cycles > 1`` has a virtual day axis
+``0 .. H1 + C H2 - 1`` (``ctx.Tv(i, l)``): the virtual day ``H1 + (c - 1) H2 + h`` is day
+``H1 + h`` of cycle ``c``. The state, anchor, ``x^r``, ``n``, ``w`` and ``z`` variables of the
+cell have one key per virtual day; the assignment ``x``, the repair ``x^m``, the depot
+binary and the increments are those of the real day ``ctx.vday(k)``. The ordinary chain of
+rows over the virtual axis gives the chaining of the cycles. A cell with ``C = 1`` has
+``Tv = T`` and the model of the other sections.
 """
 
 from __future__ import annotations
@@ -38,6 +46,8 @@ from typing import Dict, Optional, Protocol
 import numpy as np
 import gurobipy as gp
 from gurobipy import GRB
+
+from fleet_management.config import off_profile
 
 
 # ===========================================================================
@@ -71,8 +81,8 @@ class FleetModel:
     F: int; H1: int; H2: int; M: int; L: int; T: int
     # --- shared decision variables ---
     x: gp.tupledict                        # assignment (F, M+1, T); j = 0 depot
-    m_rep: gp.tupledict                    # repair x^m (F, L, T)
-    r_rep: Optional[gp.tupledict]          # replacement x^r (F, L, T) or None
+    m_rep: gp.tupledict                    # repair x^m, keys (i, l, k) of the cells with allow_repair
+    r_rep: Optional[gp.tupledict]          # replacement x^r, cells with allow_replacement; None if no cell
     mu_var: gp.tupledict                   # shared mean (F, L, T), [0, tau]
     z_var: gp.tupledict                    # removed damage z, cells with C_R > 0
     u_var: Optional[gp.Var]                # damage penalty u, None if C_D == 0
@@ -92,11 +102,15 @@ class FleetModel:
     anchor_start: Dict[str, np.ndarray]    # q -> anchor_mu_0, anchor_v_0, anchor_R_0, anchor_K_0
     state_range: Dict[str, np.ndarray]     # q -> natural range M_s (range_mu, ...)
     # --- options and profiles ---
-    allow_replacement: bool
+    allow_replacement: np.ndarray          # (F, L) bool, cfg.allow_replacement
+    allow_repair: np.ndarray               # (F, L) bool, cfg.allow_repair
+    eligible: np.ndarray                   # (F, M) bool, cfg.eligible
+    off: Dict[str, np.ndarray]             # key -> (F, L, T), off-mission profile after the phase lookup
     pwl_points: int
     opts: dict                             # the run options
     profiles: dict                         # key -> (operating, transitory or None)
     d: np.ndarray                          # trains per mission and day (M, T), cfg.d
+    cycles: Optional[np.ndarray] = None    # (F, L) int64, cycles C_il of each cell; None means 1
     # --- filled by the helpers of the builders' prepare hooks ---
     state_vars: dict = field(default_factory=dict)    # q -> {(i, l, k): Var}
     anchor_vars: dict = field(default_factory=dict)   # q -> {(i, l, k): Var}, ard1 cells
@@ -108,6 +122,22 @@ class FleetModel:
     extras: dict = field(default_factory=dict)
 
     # --- helpers ---
+    def C(self, i: int, l: int) -> int:
+        """Number of cycles ``C_il`` of the cell (1 if the context has no ``cycles``)."""
+        return 1 if self.cycles is None else int(self.cycles[i, l])
+
+    def Tv(self, i: int, l: int) -> int:
+        """Length ``H1 + C H2`` of the virtual day axis of the cell (``T`` if ``C = 1``)."""
+        return self.T + (self.C(i, l) - 1) * self.H2
+
+    def vday(self, k: int) -> int:
+        """Real day of the virtual day ``k``: ``k`` below ``T``, else the operating day it repeats."""
+        return k if k < self.T else self.H1 + (k - self.H1) % self.H2
+
+    def cday(self, c: int, k: int) -> int:
+        """Virtual day of cycle ``c`` (0-based) of the real day ``k``; the transitory days have one copy."""
+        return k if (c == 0 or k < self.H1) else k + c * self.H2
+
     def cells_of(self, model_name: str):
         """All (i, l) cells whose degradation model is ``model_name``."""
         return [(i, l) for i in range(self.F) for l in range(self.L)
@@ -132,6 +162,27 @@ class FleetModel:
         use_transitory, h = phase_day(k, self.H1, self.H2, transitory is not None)
         source = transitory if use_transitory else operating
         return float(source[i, l, j - 1, h])
+
+    def off_increment(self, key: str, i: int, l: int, k: int) -> float:
+        """Off-mission value of ``key`` (``mu``, ``v``, ``support`` or ``cgf``) of cell
+        ``(i, l)`` on day index ``k``, after the phase lookup (spec, "Increment Profiles and
+        the Phase Lookup"); 0 where the input gives none.
+        """
+        try:
+            return float(self.off[key][i, l, self.vday(k)])
+        except KeyError:
+            raise KeyError(f"off-mission profile {key!r} is not one of {tuple(self.off)}") from None
+
+    def xm(self, i: int, l: int, k: int):
+        """The repair binary ``x^m`` of the cell on day index ``k``; 0.0 where it is not built."""
+        k = self.vday(k)                            # x^m is shared by the cycles
+        return self.m_rep[i, l, k] if (i, l, k) in self.m_rep else 0.0
+
+    def xr(self, i: int, l: int, k: int):
+        """The replacement binary ``x^r`` of the cell on day index ``k``; 0.0 where it is not built."""
+        if self.r_rep is None or (i, l, k) not in self.r_rep:
+            return 0.0
+        return self.r_rep[i, l, k]
 
 
 # ===========================================================================
@@ -378,6 +429,12 @@ def apply_binary_warm_start(ctx: FleetModel, source: dict | None, mode: str = "s
     ``max(0, 1 - x^m - x^r)``, or ``0`` if one of them is ``1``. A source without ``x``
     has no effect. Gurobi reconstructs the continuous variables.
 
+    At a cell with ``C > 1`` the copy ``x^{r,c}`` of an operating day (a virtual day) reads
+    ``r_cycles`` ``(F', L', C', H2')`` of the source, at its cycle ``c`` and the source day
+    of Eq. d_daymap, where the source has the cycle ``c`` and a value; otherwise it is not
+    started. The binary ``x^r`` of the real days (cycle 1) reads ``r``. A source without
+    ``r_cycles`` starts the cycles ``2, ..., C`` of no cell.
+
     Returns the report ``warm_start`` without ``completion``: ``applied``, ``values``
     (the variables that got a value), ``mode`` and ``source_horizon``. Raises
     ``ValueError`` for an unknown mode, for ``H1`` or ``H2`` that are not integers >= 1,
@@ -403,6 +460,13 @@ def apply_binary_warm_start(ctx: FleetModel, source: dict | None, mode: str = "s
                 f"'{key}' of a warm-start source must have the shape (F', L', {T_src}); "
                 f"got {array.shape}."
             )
+    rc_src = (None if source.get("r_cycles") is None
+              else np.asarray(source["r_cycles"], dtype=float))
+    if rc_src is not None and (rc_src.ndim != 4 or rc_src.shape[3] != H2_src):
+        raise ValueError(
+            f"'r_cycles' of a warm-start source must have the shape (F', L', C', {H2_src}); "
+            f"got {rc_src.shape}."
+        )
 
     def set_value(var, value: float) -> None:
         if mode in ("start", "both"):
@@ -424,16 +488,48 @@ def apply_binary_warm_start(ctx: FleetModel, source: dict | None, mode: str = "s
                     m_value = float(round(m_src[i, l, day]))
                 else:
                     m_value = None
-                if ctx.r_rep is None:
+                if ctx.r_rep is None or (i, l, k) not in ctx.r_rep:
                     r_value = 0.0
                 elif r_src is not None and i < r_src.shape[0] and l < r_src.shape[1]:
                     r_value = float(round(r_src[i, l, day]))
                 else:
                     r_value = None
-                if m_value is not None:
+                if (i, l, k) not in ctx.m_rep:
+                    m_value = 0.0                       # x^m is not built: it reads 0
+                elif m_value is not None:
                     set_value(ctx.m_rep[i, l, k], m_value)
                     values += 1
-                if r_value is not None and ctx.r_rep is not None:
+                if r_value is not None and ctx.r_rep is not None and (i, l, k) in ctx.r_rep:
+                    set_value(ctx.r_rep[i, l, k], r_value)
+                    values += 1
+                if (i, l, k) in ctx.nb:
+                    if m_value is not None and r_value is not None:
+                        n_value = max(0.0, 1.0 - m_value - r_value)
+                    elif m_value == 1.0 or r_value == 1.0:
+                        n_value = 0.0
+                    else:
+                        continue
+                    set_value(ctx.nb[i, l, k], n_value)
+                    values += 1
+
+    # the cycles 2, ..., C of the cells with C > 1: the binaries x^{r,c} and n^c of the virtual days
+    for i in range(min(ctx.F, x_src.shape[0])):
+        for l in range(ctx.L):
+            for k in range(ctx.T, ctx.Tv(i, l)):
+                real = ctx.vday(k)
+                day = warm_start_day(real, ctx.H1, H1_src, H2_src)
+                c = (k - ctx.H1) // ctx.H2                  # 0-based cycle
+                if (i, l, real) not in ctx.m_rep or m_src is None:
+                    m_value = 0.0
+                elif i < m_src.shape[0] and l < m_src.shape[1]:
+                    m_value = float(round(m_src[i, l, day]))
+                else:
+                    m_value = None
+                r_value = None
+                if (rc_src is not None and i < rc_src.shape[0] and l < rc_src.shape[1]
+                        and c < rc_src.shape[2] and not np.isnan(rc_src[i, l, c, day - H1_src])):
+                    r_value = float(round(rc_src[i, l, c, day - H1_src]))
+                if r_value is not None and ctx.r_rep is not None and (i, l, k) in ctx.r_rep:
                     set_value(ctx.r_rep[i, l, k], r_value)
                     values += 1
                 if (i, l, k) in ctx.nb:
@@ -640,16 +736,34 @@ def apply_relaxation_warm_start(
 # ===========================================================================
 # Model + shared variables
 # ===========================================================================
+def cycles_of(cfg) -> np.ndarray:
+    """``cfg.cycles`` as an ``(F, L)`` int64 array; 1 everywhere if the config has no such field."""
+    values = getattr(cfg, "cycles", None)
+    if values is None:
+        return np.ones((cfg.F, cfg.L), dtype=np.int64)
+    return np.asarray(values, dtype=np.int64)
+
+
 def build_context(cfg, opts: dict, model_name: str = "fleet_management") -> FleetModel:
     """Create the Gurobi model, the shared variables, and the context object.
 
     Step 1 of the building order (spec, "Cell-Builder Interface"). ``z`` is built
     only at cells with ``C_R > 0``, on the days whose cost enters the objective;
-    ``u`` only if ``C_D > 0``. The per-cell arrays are read from ``cfg``.
+    ``u`` only if ``C_D > 0``. At a cell with ``C > 1`` the replacement binary, the mean and
+    ``z`` also exist on the virtual days ``T, ..., Tv - 1`` (the cycles ``2, ..., C``).
+    ``x[i, j, k]`` for ``j >= 1`` gets the upper bound 0 where
+    ``cfg.eligible[i, j - 1]`` is false; ``x^m`` and ``x^r`` exist only at the cells with
+    ``allow_repair`` and ``allow_replacement``, and ``z`` only where ``x^m`` does.
+    The per-cell arrays are read from ``cfg``.
     """
     F, L, M = cfg.F, cfg.L, cfg.M
     H1, H2, T = cfg.H1, cfg.H2, cfg.T
-    allow_replacement = bool(cfg.allow_replacement)
+    cycles = cycles_of(cfg)
+    extra_days = {(i, l): range(T, T + (int(cycles[i, l]) - 1) * H2)
+                  for i in range(F) for l in range(L)}      # virtual days of the cycles >= 2
+    allow_replacement = np.asarray(cfg.allow_replacement, dtype=bool)
+    allow_repair = np.asarray(cfg.allow_repair, dtype=bool)
+    eligible = np.asarray(cfg.eligible, dtype=bool)
 
     md = gp.Model(model_name)
     md.Params.OutputFlag = int(opts["verbose"])
@@ -657,17 +771,30 @@ def build_context(cfg, opts: dict, model_name: str = "fleet_management") -> Flee
                              opts["fast"], opts["gurobi_params"])
 
     x = md.addVars(F, M + 1, T, vtype=GRB.BINARY, name="x")
-    m_rep = md.addVars(F, L, T, vtype=GRB.BINARY, name="m")
-    r_rep = md.addVars(F, L, T, vtype=GRB.BINARY, name="r") if allow_replacement else None
+    for i in range(F):                                   # Eq. a_eligible: upper bound 0
+        for j in range(1, M + 1):
+            if not eligible[i, j - 1]:
+                for k in range(T):
+                    x[i, j, k].UB = 0.0
+    m_keys = [(i, l, k) for i in range(F) for l in range(L) if allow_repair[i, l]
+              for k in range(T)]
+    r_keys = [(i, l, k) for i in range(F) for l in range(L) if allow_replacement[i, l]
+              for k in list(range(T)) + list(extra_days[i, l])]
+    m_rep = md.addVars(m_keys, vtype=GRB.BINARY, name="m") if m_keys else gp.tupledict()
+    r_rep = md.addVars(r_keys, vtype=GRB.BINARY, name="r") if r_keys else None
     mu_var = md.addVars(F, L, T, lb=0.0, name="mu")
     for i in range(F):
         for l in range(L):
             for k in range(T):
                 mu_var[i, l, k].UB = float(cfg.tau[i, l])
+            if len(extra_days[i, l]) > 0:                 # cycles 2, ..., C
+                mu_var.update(md.addVars([(i, l, k) for k in extra_days[i, l]],
+                                         lb=0.0, ub=float(cfg.tau[i, l]), name="mu"))
 
     C_R = np.asarray(cfg.C_R, dtype=float)
-    z_keys = [(i, l, k) for i in range(F) for l in range(L) if C_R[i, l] > 0
-              for k in cost_days(str(opts["objective_mode"]), H1, T)]
+    z_keys = [(i, l, k) for i in range(F) for l in range(L)
+              if C_R[i, l] > 0 and allow_repair[i, l]
+              for k in list(cost_days(str(opts["objective_mode"]), H1, T)) + list(extra_days[i, l])]
     z_var = md.addVars(z_keys, lb=0.0, name="z") if z_keys else gp.tupledict()
     u_var = md.addVar(lb=0.0, name="u") if float(cfg.C_D) > 0 else None
 
@@ -680,6 +807,9 @@ def build_context(cfg, opts: dict, model_name: str = "fleet_management") -> Flee
                 np.asarray(operating, dtype=float),
                 None if transitory is None else np.asarray(transitory, dtype=float),
             )
+
+    off = {key: np.asarray(off_profile(cfg, f"{key}_off"), dtype=float)
+           for key in ("mu", "v", "support", "cgf")}
 
     def floats(table):
         return {q: np.asarray(values, dtype=float) for q, values in table.items()}
@@ -702,8 +832,10 @@ def build_context(cfg, opts: dict, model_name: str = "fleet_management") -> Flee
                              "R": cfg.anchor_R_0, "K": cfg.anchor_K_0}),
         state_range=floats({"mu": cfg.range_mu, "v": cfg.range_v,
                             "R": cfg.range_R, "K": cfg.range_K}),
-        allow_replacement=allow_replacement, pwl_points=int(cfg.pwl_points),
+        allow_replacement=allow_replacement, allow_repair=allow_repair, eligible=eligible,
+        off=off, pwl_points=int(cfg.pwl_points),
         opts=dict(opts), profiles=profiles, d=np.asarray(cfg.d, dtype=np.int64),
+        cycles=cycles,
     )
     ctx.state_vars = {"mu": mu_var, "v": {}, "R": {}, "K": {}}
     ctx.anchor_vars = {q: {} for q in TRACKED_QUANTITIES}
@@ -743,10 +875,10 @@ def add_state_vars(ctx: FleetModel, q: str, cells, *, anchored: bool = True) -> 
     the same range, one per cell and no day index (they are ``ctx.start_vars[q]``
     and ``ctx.start_anchor_vars[q]``, keyed ``(i, l)``).
     """
-    md, T = ctx.model, ctx.T
+    md = ctx.model
     for i, l in cells:
         upper = _cell_value(ctx.state_range[q], i, l, f"range_{q}")
-        keys = [(i, l, k) for k in range(T)]
+        keys = [(i, l, k) for k in range(ctx.Tv(i, l))]
         if q != "mu":
             ctx.state_vars[q].update(md.addVars(keys, lb=0.0, ub=upper, name=q))
         ctx.start_vars[q][i, l] = md.addVar(lb=0.0, ub=upper, name=f"y{q}_{i}_{l}")
@@ -758,10 +890,10 @@ def add_state_vars(ctx: FleetModel, q: str, cells, *, anchored: bool = True) -> 
 
 def add_selector_vars(ctx: FleetModel, cells) -> None:
     """Selector ``n`` at the cells with ``encoding = indicator`` (Eq. a_ind_sum)."""
-    md, T = ctx.model, ctx.T
+    md = ctx.model
     for i, l in cells:
         if str(ctx.encoding_of[i, l]) == "indicator":
-            keys = [(i, l, k) for k in range(T)]
+            keys = [(i, l, k) for k in range(ctx.Tv(i, l))]
             ctx.nb.update(md.addVars(keys, vtype=GRB.BINARY, name="n"))
 
 
@@ -771,13 +903,13 @@ def add_pwl_vars(ctx: FleetModel, cells) -> None:
     ``cells`` must hold only cells with a quadratic reliability row. Nothing is
     built for ``pwl_points < 2``.
     """
-    md, T = ctx.model, ctx.T
+    md = ctx.model
     P = int(ctx.pwl_points)
     if P < 2:
         return
     for i, l in cells:
         if str(ctx.impl_of[i, l]) == "pwl":
-            keys = [(i, l, k, p) for k in range(T) for p in range(P)]
+            keys = [(i, l, k, p) for k in range(ctx.Tv(i, l)) for p in range(P)]
             ctx.pwl_w.update(md.addVars(keys, vtype=GRB.BINARY, name="w"))
 
 
@@ -788,7 +920,8 @@ def add_pwl_vars(ctx: FleetModel, cells) -> None:
 # ``add_selector_rows``, ``add_quantity_rows`` once per tracked quantity ("mu"
 # first), the reliability rows, ``add_repair_cost_rows``.
 def mission_count(ctx: FleetModel, i: int, k: int):
-    """Number of missions flown by train ``i`` on day index ``k``."""
+    """Number of missions flown by train ``i`` on day index ``k`` (a virtual day reads its real day)."""
+    k = ctx.vday(k)
     return gp.quicksum(ctx.x[i, j, k] for j in range(1, ctx.M + 1))
 
 
@@ -797,10 +930,12 @@ def day_increment(ctx: FleetModel, i: int, l: int, k: int, key: str,
     """Day increment of profile ``key`` of cell ``(i, l)`` on day index ``k``.
 
     The sum over the missions ``j`` of ``x[i, j, k]`` times the profile value
-    after the phase lookup (Eq. c_phase), or its square if ``squared``. Terms
+    after the phase lookup (Eq. c_phase), or its square if ``squared``, plus
+    ``o_ik`` times the off-mission value, ``o_ik = 1 - sum_j x[i, j, k]``. Terms
     with value zero are left out.
     """
     terms = []
+    rk = ctx.vday(k)                                   # the assignment of the real day
     for j in range(1, ctx.M + 1):
         value = ctx.increment(key, i, j, l, k)
         if not math.isfinite(value):
@@ -811,37 +946,53 @@ def day_increment(ctx: FleetModel, i: int, l: int, k: int, key: str,
         if squared:
             value = value * value
         if value != 0.0:
-            terms.append(value * ctx.x[i, j, k])
+            terms.append(value * ctx.x[i, j, rk])
+    off = off_increment(ctx, i, l, k, key, squared=squared)
+    if off != 0.0:
+        terms.append(off * (1.0 - mission_count(ctx, i, k)))
     return gp.quicksum(terms)
 
 
+def off_increment(ctx: FleetModel, i: int, l: int, k: int, key: str,
+                  *, squared: bool = False) -> float:
+    """Off-mission value of profile ``key`` (``mu``, ``v``, ``support``, ``cgf``) on day index
+    ``k``, or its square if ``squared``; it must be finite."""
+    value = ctx.off_increment(key, i, l, k)
+    if not math.isfinite(value):
+        raise ValueError(
+            f"off-mission increment {key!r} is not finite at cell (i={i}, l={l}), day {k + 1}"
+        )
+    return value * value if squared else value
+
+
 def add_selector_rows(ctx: FleetModel, i: int, l: int) -> None:
-    """``n + x^m + x^r = 1`` at an indicator cell (Eq. a_ind_sum); nothing at a big-M cell."""
+    """``n + x^m + x^r = 1`` at an indicator cell (Eq. a_ind_sum); nothing at a big-M cell.
+
+    A binary that is not built leaves the row."""
     if str(ctx.encoding_of[i, l]) != "indicator":
         return
     md = ctx.model
-    for k in range(ctx.T):
-        xm = ctx.m_rep[i, l, k]
-        if ctx.r_rep is None:
-            md.addConstr(ctx.nb[i, l, k] + xm == 1, name=f"sel_{i}_{l}_{k}")
-        else:
-            md.addConstr(ctx.nb[i, l, k] + xm + ctx.r_rep[i, l, k] == 1,
-                         name=f"sel_{i}_{l}_{k}")
+    for k in range(ctx.Tv(i, l)):
+        md.addConstr(ctx.nb[i, l, k] + ctx.xm(i, l, k) + ctx.xr(i, l, k) == 1,
+                     name=f"sel_{i}_{l}_{k}")
 
 
 def add_quantity_rows(ctx: FleetModel, i: int, l: int, q: str, increments,
                       *, repair_keeps_state: bool = False) -> None:
     """All generic rows of the tracked quantity ``q`` of cell ``(i, l)``, every day.
 
-    The dynamics in the cell's encoding, the replacement rows (if replacement is
-    allowed), the anchor rows (at an ard1 cell), the start rows ``y >= state on day H1``
+    The dynamics in the cell's encoding, the repair rows (if the cell allows repair), the
+    replacement rows (if it allows replacement; a binary that is not built reads 0), the anchor rows (at an ard1 cell), the start rows ``y >= state on day H1``
     and the loop rows ``state_T <= y`` of the state and of its anchor. The rows of
     day ``H1 + 1`` read the start of the repetition ``y`` instead of day ``H1``.
-    ``increments[k]`` is the day increment of day index ``k``.
+    ``increments[k]`` is the day increment of day index ``k``; it has ``ctx.Tv(i, l)`` entries,
+    and at a cell with ``C > 1`` the rows run over the virtual days of the cycles: the rows of
+    the first day of cycle ``c >= 2`` read the last day of cycle ``c - 1``, and the loop rows
+    read the last cycle.
     ``repair_keeps_state`` is for the Wiener variance: repair factor 1, no anchor,
     and in the big-M form one row replaces the carry and repair rows (Eq. w_vrow).
     """
-    md, T = ctx.model, ctx.T
+    md, T = ctx.model, ctx.Tv(i, l)
     S, G = ctx.state_vars[q], ctx.anchor_vars[q]
     big_m = _cell_value(ctx.state_range[q], i, l, f"range_{q}")
     start = _cell_value(ctx.initial[q], i, l, f"initial {q}")
@@ -855,7 +1006,9 @@ def add_quantity_rows(ctx: FleetModel, i: int, l: int, q: str, increments,
     g_start = s_new = None
     if anchored:
         g_start = _cell_value(ctx.anchor_start[q], i, l, f"starting anchor {q}")
-    if ctx.allow_replacement:
+    can_repair = bool(ctx.allow_repair[i, l])
+    can_replace = bool(ctx.allow_replacement[i, l])
+    if can_replace:
         s_new = _cell_value(ctx.replacement[q], i, l, f"replacement {q}")
     indicator = str(ctx.encoding_of[i, l]) == "indicator"
     if indicator and (i, l, 0) not in ctx.nb:
@@ -883,8 +1036,8 @@ def add_quantity_rows(ctx: FleetModel, i: int, l: int, q: str, increments,
         s = S[i, l, k]
         # day H1 + 1 (index H1) reads the start of the repetition y, not day H1
         s_prev = start if k == 0 else (y if k == H1 else S[i, l, k - 1])
-        xm = ctx.m_rep[i, l, k]
-        xr = ctx.r_rep[i, l, k] if ctx.allow_replacement else 0.0
+        xm = ctx.xm(i, l, k)                       # 0.0 where not built
+        xr = ctx.xr(i, l, k)
         if anchored:
             g = G[i, l, k]
             g_prev = g_start if k == 0 else (y_g if k == H1 else G[i, l, k - 1])
@@ -901,9 +1054,10 @@ def add_quantity_rows(ctx: FleetModel, i: int, l: int, q: str, increments,
                 # Eq. a_bigm_carry, a_bigm_repair
                 md.addConstr(s >= s_prev + increments[k] - big_m * (xm + xr),
                              name=f"{q}_carry_{i}_{l}_{k}")
-                md.addConstr(s >= psi - big_m * (1 - xm),
-                             name=f"{q}_repair_{i}_{l}_{k}")
-            if ctx.allow_replacement:
+                if can_repair:
+                    md.addConstr(s >= psi - big_m * (1 - xm),
+                                 name=f"{q}_repair_{i}_{l}_{k}")
+            if can_replace:
                 # Eq. a_bigm_repl
                 md.addConstr(s >= s_new - big_m * (1 - xr),
                              name=f"{q}_repl_lb_{i}_{l}_{k}")
@@ -912,8 +1066,9 @@ def add_quantity_rows(ctx: FleetModel, i: int, l: int, q: str, increments,
             if anchored:
                 # Eq. a_bigm_anchor
                 e = xm + xr
-                md.addConstr(g - s <= big_m * (1 - e), name=f"g{q}_set_lb_{i}_{l}_{k}")
-                md.addConstr(s - g <= big_m * (1 - e), name=f"g{q}_set_ub_{i}_{l}_{k}")
+                if can_repair or can_replace:
+                    md.addConstr(g - s <= big_m * (1 - e), name=f"g{q}_set_lb_{i}_{l}_{k}")
+                    md.addConstr(s - g <= big_m * (1 - e), name=f"g{q}_set_ub_{i}_{l}_{k}")
                 md.addConstr(g - g_prev <= big_m * e, name=f"g{q}_keep_lb_{i}_{l}_{k}")
                 md.addConstr(g_prev - g <= big_m * e, name=f"g{q}_keep_ub_{i}_{l}_{k}")
         else:
@@ -921,16 +1076,18 @@ def add_quantity_rows(ctx: FleetModel, i: int, l: int, q: str, increments,
             # Eq. a_ind_state
             md.addGenConstrIndicator(n, True, s >= s_prev + increments[k],
                                      name=f"{q}_carry_{i}_{l}_{k}")
-            md.addGenConstrIndicator(xm, True, s >= psi,
-                                     name=f"{q}_repair_{i}_{l}_{k}")
-            if ctx.allow_replacement:
+            if can_repair:
+                md.addGenConstrIndicator(xm, True, s >= psi,
+                                         name=f"{q}_repair_{i}_{l}_{k}")
+            if can_replace:
                 md.addGenConstrIndicator(xr, True, s == s_new,
                                          name=f"{q}_repl_{i}_{l}_{k}")
             if anchored:
                 # Eq. a_ind_anchor
                 md.addGenConstrIndicator(n, True, g == g_prev, name=f"g{q}_keep_{i}_{l}_{k}")
-                md.addGenConstrIndicator(xm, True, g == s, name=f"g{q}_setm_{i}_{l}_{k}")
-                if ctx.allow_replacement:
+                if can_repair:
+                    md.addGenConstrIndicator(xm, True, g == s, name=f"g{q}_setm_{i}_{l}_{k}")
+                if can_replace:
                     md.addGenConstrIndicator(xr, True, g == s, name=f"g{q}_setr_{i}_{l}_{k}")
 
     # Eq. a_loop: the last day returns to the start of the repetition
@@ -948,7 +1105,7 @@ def add_repair_cost_rows(ctx: FleetModel, i: int, l: int) -> None:
     cell without ``z``; there is no row on a replacement day.
     """
     md = ctx.model
-    days = [k for k in range(ctx.T) if (i, l, k) in ctx.z_var]
+    days = [k for k in range(ctx.Tv(i, l)) if (i, l, k) in ctx.z_var]
     if not days:
         return
     ard1 = str(ctx.repair_of[i, l]) == "ard1"
@@ -981,7 +1138,8 @@ def add_repair_cost_rows(ctx: FleetModel, i: int, l: int) -> None:
         else:
             g_prev = y_g if k == ctx.H1 else G[i, l, k - 1]
         md.addConstr(
-            ctx.z_var[i, l, k] >= rho * (mu_prev - g_prev) - rho * tau * (1 - ctx.m_rep[i, l, k]),
+            ctx.z_var[i, l, k] >= rho * (mu_prev - g_prev)
+            - rho * tau * (1 - ctx.m_rep[i, l, ctx.vday(k)]),
             name=f"z_{i}_{l}_{k}",
         )
 
@@ -989,7 +1147,7 @@ def add_repair_cost_rows(ctx: FleetModel, i: int, l: int) -> None:
 def add_upper_cap_rows(ctx: FleetModel, i: int, l: int, q: str, cap, *, name: str) -> None:
     """``state_vars[q] <= cap`` on every day (the linear reliability rows)."""
     cap = float(cap)
-    for k in range(ctx.T):
+    for k in range(ctx.Tv(i, l)):
         ctx.model.addConstr(ctx.state_vars[q][i, l, k] <= cap, name=f"{name}_{i}_{l}_{k}")
 
 
@@ -1003,7 +1161,7 @@ def add_quadratic_reliability_rows(ctx: FleetModel, i: int, l: int, q: str,
     Eqs. a_pwl_sum, a_pwl_seg, a_pwl_cap; one tangent at ``tau / 2`` for a single
     point). The caller sets ``NonConvex`` for the exact form.
     """
-    md, T = ctx.model, ctx.T
+    md, T = ctx.model, ctx.Tv(i, l)
     chi, mu_var = ctx.state_vars[q], ctx.mu_var
     tau = float(ctx.tau[i, l])
     c2, c1, mu_side = float(c2), float(c1), float(mu_side)
@@ -1079,26 +1237,27 @@ def add_assignment_rows(ctx: FleetModel) -> None:
 def add_depot_rows(ctx: FleetModel) -> None:
     """A component is repaired or replaced only on a depot day, and not both.
 
-    Eq. a_depot: ``x^m + x^r <= x[i, 0, k]``, or ``x^m <= x[i, 0, k]`` without
-    replacement. Several components of one train may be served on the same day.
+    Eq. a_depot: ``x^m + x^r <= x[i, 0, k]``; a binary that is not built leaves the row, and
+    a cell with neither gets none. Several components of one train may be served on the
+    same day.
     """
     md = ctx.model
     for i in range(ctx.F):
         for l in range(ctx.L):
-            for k in range(ctx.T):
-                xm = ctx.m_rep[i, l, k]
-                if ctx.r_rep is None:
-                    md.addConstr(xm <= ctx.x[i, 0, k], name=f"depot_{i}_{l}_{k}")
-                else:
-                    md.addConstr(xm + ctx.r_rep[i, l, k] <= ctx.x[i, 0, k],
-                                 name=f"depot_{i}_{l}_{k}")
+            if not (ctx.allow_repair[i, l] or ctx.allow_replacement[i, l]):
+                continue
+            for k in range(ctx.Tv(i, l)):      # every cycle: x^m + x^{r,c} <= x_{i0k}
+                md.addConstr(ctx.xm(i, l, k) + ctx.xr(i, l, k) <= ctx.x[i, 0, ctx.vday(k)],
+                             name=f"depot_{i}_{l}_{k}")
 
 
 def add_damage_penalty_rows(ctx: FleetModel, penalty_type: str) -> None:
     """Rows of the damage penalty ``u``, one per train and day; none if ``u`` is not built.
 
     Eqs. a_u_inf and a_u_quad. The quadratic row is a rotated second-order cone
-    and needs no ``NonConvex``.
+    and needs no ``NonConvex``. On an operating day, train ``i`` has one row per
+    ``c = 1, ..., C_i``, ``C_i = max_l C_il``, that reads the copy ``((c - 1) mod C_il) + 1`` of
+    each cell (spec, "Cycles of a Cell"); the row ``c = 1`` is the row of the other sections.
     """
     if ctx.u_var is None:
         return
@@ -1107,13 +1266,18 @@ def add_damage_penalty_rows(ctx: FleetModel, penalty_type: str) -> None:
     if penalty_type not in ("inf_norm", "quadratic"):
         raise ValueError(f"penalty_type must be 'inf_norm' or 'quadratic'; got {penalty_type!r}.")
     for i in range(F):
+        C_i = max(ctx.C(i, l) for l in range(L))
         for k in range(T):
-            if penalty_type == "inf_norm":
-                md.addConstr(u >= gp.quicksum(mu[i, l, k] for l in range(L)),
-                             name=f"u_{i}_{k}")
-            else:
-                md.addQConstr(u >= gp.quicksum(mu[i, l, k] * mu[i, l, k] for l in range(L)),
-                              name=f"u_{i}_{k}")
+            for c in range(C_i if k >= ctx.H1 else 1):
+                days = [ctx.cday(c % ctx.C(i, l), k) for l in range(L)]
+                name = f"u_{i}_{k}" if c == 0 else f"u_{i}_{k}_c{c}"
+                if penalty_type == "inf_norm":
+                    md.addConstr(u >= gp.quicksum(mu[i, l, days[l]] for l in range(L)),
+                                 name=name)
+                else:
+                    md.addQConstr(
+                        u >= gp.quicksum(mu[i, l, days[l]] * mu[i, l, days[l]] for l in range(L)),
+                        name=name)
 
 
 def build_objective(ctx: FleetModel, cfg, opts: dict) -> None:
@@ -1121,7 +1285,8 @@ def build_objective(ctx: FleetModel, cfg, opts: dict) -> None:
 
     The cost of day index ``k`` is ``C_M`` per depot day, ``C_R z`` where ``z`` is
     built and ``C_rep x^r`` where replacement is allowed. The term ``C_D u`` is
-    added once, and only if ``u`` is built.
+    added once, and only if ``u`` is built. At a cell with ``C > 1`` the repair and
+    replacement terms of an operating day are the mean over its ``C`` cycles (Eq. cy_cost).
     """
     md, F, L, T = ctx.model, ctx.F, ctx.L, ctx.T
     C_M, C_D = float(cfg.C_M), float(cfg.C_D)
@@ -1134,10 +1299,15 @@ def build_objective(ctx: FleetModel, cfg, opts: dict) -> None:
         step_cost = C_M * gp.quicksum(ctx.x[i, 0, k] for i in range(F))
         for i in range(F):
             for l in range(L):
-                if (i, l, k) in ctx.z_var:
-                    step_cost += float(C_R[i, l]) * ctx.z_var[i, l, k]
-                if ctx.r_rep is not None:
-                    step_cost += float(C_rep[i, l]) * ctx.r_rep[i, l, k]
+                C = ctx.C(i, l) if k >= ctx.H1 else 1
+                for c in range(C):
+                    kc = ctx.cday(c, k)                     # day k of cycle c + 1
+                    if (i, l, kc) in ctx.z_var:
+                        coef = float(C_R[i, l])
+                        step_cost += (coef if C == 1 else coef / C) * ctx.z_var[i, l, kc]
+                    if ctx.r_rep is not None and (i, l, kc) in ctx.r_rep:
+                        coef = float(C_rep[i, l])
+                        step_cost += (coef if C == 1 else coef / C) * ctx.r_rep[i, l, kc]
         if k < ctx.H1:
             J_init += step_cost
         else:
@@ -1212,14 +1382,34 @@ def transitory_repair_cost(mu, g_mu, m, mu_0, anchor_mu_0, rho, ard1, H1: int) -
     return out
 
 
-def peak_damage(mu, penalty_type: str) -> float:
-    """The value of ``u`` recomputed from ``mu`` (Eq. c_u)."""
+def peak_damage(mu, penalty_type: str, mu_cycles=None, cycles=None, H1: int = 0) -> float:
+    """The value of ``u`` recomputed from ``mu`` (Eq. c_u).
+
+    With ``mu_cycles`` ``(F, L, C_max, H2)`` and ``cycles`` ``(F, L)``, a train has one value per
+    ``c = 1, ..., C_i`` on an operating day, reading the copy ``((c - 1) mod C_il) + 1`` of each
+    cell (spec, "Cycles of a Cell"); ``mu`` holds the transitory days and cycle 1.
+    """
     mu = np.asarray(mu, dtype=float)
-    if penalty_type == "inf_norm":
-        return float(np.max(np.sum(mu, axis=1)))
-    if penalty_type == "quadratic":
-        return float(np.max(np.sum(mu * mu, axis=1)))
-    raise ValueError(f"penalty_type must be 'inf_norm' or 'quadratic'; got {penalty_type!r}.")
+    if penalty_type not in ("inf_norm", "quadratic"):
+        raise ValueError(f"penalty_type must be 'inf_norm' or 'quadratic'; got {penalty_type!r}.")
+
+    def peak(array):
+        return float(np.max(np.sum(array if penalty_type == "inf_norm" else array * array,
+                                   axis=1)))
+
+    if mu_cycles is None or cycles is None or int(np.max(cycles)) <= 1:
+        return peak(mu)
+    mu_cycles = np.asarray(mu_cycles, dtype=float)
+    cycles = np.asarray(cycles, dtype=np.int64)
+    best = peak(mu)
+    for i in range(mu.shape[0]):
+        for c in range(int(cycles[i].max())):
+            array = mu[i].copy()                                  # (L, T)
+            for l in range(mu.shape[1]):
+                if cycles[i, l] > 1:
+                    array[l, H1:] = mu_cycles[i, l, c % cycles[i, l], :]
+            best = max(best, peak(array[None]))
+    return best
 
 
 def cost_report(x, r, z, C_M, C_R, C_rep, C_D, u, H1: int, H2: int, evaluation_horizon) -> dict:
@@ -1261,6 +1451,9 @@ def cost_report(x, r, z, C_M, C_R, C_rep, C_D, u, H1: int, H2: int, evaluation_h
     }
 
 
+_CYCLE_KEYS = ("mu_cycles", "v_cycles", "R_cycles", "K_cycles",
+               "g_mu_cycles", "g_v_cycles", "g_R_cycles", "g_K_cycles",
+               "r_cycles", "z_cycles", "idle_cycles")
 _SOLUTION_KEYS = ("x", "m", "r", "idle", "mu", "v", "z", "R", "K",
                   "g_mu", "g_v", "g_R", "g_K",
                   "y_mu", "y_v", "y_R", "y_K", "y_g_mu", "y_g_v", "y_g_R", "y_g_K", "u")
@@ -1273,8 +1466,74 @@ def _read_values(variables, shape) -> np.ndarray:
     """Values of a dict of variables keyed by index tuples; ``NaN`` where a key is absent."""
     values = np.full(shape, np.nan)
     for key, var in variables.items():
+        if len(key) == 3 and len(shape) == 3 and key[2] >= shape[2]:
+            continue                                  # a virtual day of a cycle >= 2
         values[key] = var.X
     return values
+
+
+def _read_cycle_values(variables, shape) -> np.ndarray:
+    """Values of the variables of the operating days as ``(F, L, C_max, H2)``; ``NaN`` elsewhere.
+
+    The key ``(i, l, k)`` with ``k >= H1`` is day ``H1 + h`` of cycle ``c``, with
+    ``k = H1 + c H2 + h`` (0-based); ``shape = (F, L, C_max, H1, H2)`` as a tuple.
+    """
+    F, L, C_max, H1, H2 = shape
+    values = np.full((F, L, C_max, H2), np.nan)
+    for (i, l, k), var in variables.items():
+        if k >= H1:
+            c, h = divmod(k - H1, H2)
+            values[i, l, c, h] = var.X
+    return values
+
+
+def cycle_arrays(ctx: FleetModel, cycles, x, m) -> dict:
+    """The keys ``*_cycles`` of the result (spec, "Result Dictionary"), for ``C_max > 1``.
+
+    Entry ``(i, l, c, h)`` is the value of cycle ``c + 1`` on day ``H1 + h + 1``; ``NaN`` for
+    ``c >= C_il`` and where the key without the suffix is ``NaN``. ``x`` and ``m`` are the
+    arrays of the result; the binaries ``r_cycles`` are 0 where ``x^r`` is not built.
+    """
+    F, L, H1, H2 = ctx.F, ctx.L, ctx.H1, ctx.H2
+    C_max = int(np.max(cycles))
+    shape = (F, L, C_max, H1, H2)
+    out = {
+        "mu_cycles": _read_cycle_values(ctx.mu_var, shape),
+        "v_cycles": _read_cycle_values(ctx.state_vars["v"], shape),
+        "R_cycles": _read_cycle_values(ctx.state_vars["R"], shape),
+        "K_cycles": _read_cycle_values(ctx.state_vars["K"], shape),
+        "g_mu_cycles": _read_cycle_values(ctx.anchor_vars["mu"], shape),
+        "g_v_cycles": _read_cycle_values(ctx.anchor_vars["v"], shape),
+        "g_R_cycles": _read_cycle_values(ctx.anchor_vars["R"], shape),
+        "g_K_cycles": _read_cycle_values(ctx.anchor_vars["K"], shape),
+        "z_cycles": _read_cycle_values(ctx.z_var, shape),
+    }
+    r = np.full((F, L, C_max, H2), np.nan)
+    for i in range(F):
+        for l in range(L):
+            r[i, l, :int(cycles[i, l]), :] = 0.0
+    if ctx.r_rep is not None:
+        built = _read_cycle_values(ctx.r_rep, shape)
+        r = np.where(np.isnan(built), r, np.clip(np.rint(built), 0.0, 1.0))
+    out["r_cycles"] = r
+    out["idle_cycles"] = x[:, 0, H1:][:, None, None, :] - m[:, :, None, H1:] - r
+    return out
+
+
+def mean_over_cycles(values, cycle_values, cycles, H1: int) -> np.ndarray:
+    """``values`` with the operating days of each cell replaced by the mean over its cycles.
+
+    The cost of an operating day is the mean cost of one repetition (Eq. cy_cost). ``NaN`` of
+    ``values`` stays; a cycle value ``NaN`` counts as 0.
+    """
+    out = np.array(values, dtype=float)
+    for i in range(out.shape[0]):
+        for l in range(out.shape[1]):
+            C = int(cycles[i, l])
+            if C > 1:
+                mean = np.nan_to_num(cycle_values[i, l, :C, :]).mean(axis=0)
+                out[i, l, H1:] = np.where(np.isnan(out[i, l, H1:]), np.nan, mean)
+    return out
 
 
 def _read_binary_values(variables, shape) -> np.ndarray:
@@ -1294,6 +1553,7 @@ def extract_solution(ctx: FleetModel, cfg) -> dict:
     """
     md = ctx.model
     F, M, L, T, H1, H2 = ctx.F, ctx.M, ctx.L, ctx.T, ctx.H1, ctx.H2
+    cycles = cycles_of(cfg)
     model = np.asarray(cfg.model).astype(str)
     try:
         bound = finite_or_none(md.ObjBound)
@@ -1316,9 +1576,13 @@ def extract_solution(ctx: FleetModel, cfg) -> dict:
         "encoding": collapse_selector(cfg.encoding),
         "objective_mode": ctx.opts["objective_mode"],
         "evaluation_horizon": ctx.opts["evaluation_horizon"],
+        "cycles": cycles,
     }
+    multi = int(np.max(cycles)) > 1               # some cell has C > 1: the keys *_cycles exist
     if int(md.SolCount) == 0:
         out.update({key: None for key in _SOLUTION_KEYS + _COST_KEYS})
+        if multi:
+            out.update({key: None for key in _CYCLE_KEYS})
         return out
 
     out["objective"] = float(md.ObjVal)
@@ -1329,8 +1593,9 @@ def extract_solution(ctx: FleetModel, cfg) -> dict:
 
     shape = (F, L, T)
     x = _read_binary_values(ctx.x, (F, M + 1, T))
-    m = _read_binary_values(ctx.m_rep, shape)
-    r = _read_binary_values(ctx.r_rep, shape) if ctx.r_rep is not None else np.zeros(shape)
+    m = np.nan_to_num(_read_binary_values(ctx.m_rep, shape))      # 0 where x^m is not built
+    r = (np.nan_to_num(_read_binary_values(ctx.r_rep, shape)) if ctx.r_rep is not None
+         else np.zeros(shape))
     mu = _read_values(ctx.mu_var, shape)
     z = _read_values(ctx.z_var, shape)
     g_mu = _read_values(ctx.anchor_vars["mu"], shape)
@@ -1362,9 +1627,17 @@ def extract_solution(ctx: FleetModel, cfg) -> dict:
             np.nan,
         )
 
-    out["u"] = peak_damage(mu, str(cfg.penalty_type))
-    out.update(cost_report(x, r, z, float(cfg.C_M), cfg.C_R, cfg.C_rep, float(cfg.C_D),
-                           out["u"], H1, H2, ctx.opts["evaluation_horizon"]))
+    if multi:
+        out.update(cycle_arrays(ctx, cycles, x, m))
+        # Eq. cy_cost: the cost of an operating day is the mean over the cycles of a cell
+        r_cost = mean_over_cycles(r, out["r_cycles"], cycles, H1)
+        z_cost = mean_over_cycles(z, out["z_cycles"], cycles, H1)
+        out["u"] = peak_damage(mu, str(cfg.penalty_type), out["mu_cycles"], cycles, H1)
+    else:
+        r_cost, z_cost = r, z
+        out["u"] = peak_damage(mu, str(cfg.penalty_type))
+    out.update(cost_report(x, r_cost, z_cost, float(cfg.C_M), cfg.C_R, cfg.C_rep,
+                           float(cfg.C_D), out["u"], H1, H2, ctx.opts["evaluation_horizon"]))
     return out
 
 

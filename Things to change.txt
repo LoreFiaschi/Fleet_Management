@@ -16,13 +16,11 @@
 
 - Scoping, implementation details (moved from scoping.tex, 28 Oct 2026): Provide the details to run an actual simulation of the system.
 
+- Spec version 1.2, cycles of long-lived cells (user, 11 Dec 2026): weekly periods, H2 = 52 weeks, H1 = 13-26 weeks; battery and inverter with C = 10 cycles of the operating year (per-cycle states and replacement variables; assignment and repair variables shared; loop row on the last cycle); seasonal increments; then the generator for weekly periods and seasons, a size check on Euler and the first solve. Design: case_study/instance_design.md, section 8.
+
 - Exact Gamma validator: a cheaper certified tail bound when a component is repaired many times. The exact series grows with the number of repairs: about 2 s per tail after 8 repairs, and from about 11 repairs it needs more than 100,000 terms and stops with an error (merge/wp7_plan_gamma_validators.md at commit 18c8a64, question Q6; added 29 Oct 2026).
 
-- Case study, choice of the depot (user, 9 Nov 2026: keep all three, decide later): VBZ garage Hardau (city of Zurich: 24 lines, inner-city, hill and suburban lines, no rural line), VBZ garage Hagenholz (8 lines, one countryside line), EUROBUS welti-furrer in Bassersdorf for VBG (Glattal: 15 lines, 2 rural). Line data in case_study/zurich_depot_and_lines.md and the two line-feature CSV files.
 
-- Case study, risk level epsilon: no source gives one for the battery, the tires or the inverter (case_study/component_*.md); it is a design choice to make.
-
-- Per-component replacement flag (proposed 9 Nov 2026, postponed by the user): allow_replacement per component or per bus and component, so that a long-lived component (the traction battery with short periods) has no full replacement in the horizon; and an input check that every component that gains damage in the operating phase can be replaced or repaired down (ARD-infinity with rho > 0, or ARD1 with rho = 1; never the Wiener variance). Battery repair = change of cells or packs; inverter: no repair, so replacement must stay allowed.
 
 Research directions (from ASSESSMENT.md at commit 18c8a64, 7 Jul 2026):
 

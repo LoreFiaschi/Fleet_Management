@@ -59,3 +59,13 @@ tar -xzf .\gamma_horizon_stabilization_JOBID.tar.gz
 
 The CSV is convenient for the report table, the PNG is ready for presentation
 review, and the full YAML remains the authoritative result.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `gamma_horizon_stabilization.sbatch` | The Slurm job: runs the sweep, the summary and the plot, and archives the run. |
+| `input/gamma_horizon_stabilization.yaml` | The fixed input; only `H2` is varied by the sweep runner. |
+| `summarize_result.py` | Writes the searchable CSV and the compact YAML summary of a horizon sweep. |
+| `plot_result.py` | Draws the presentation plot from one horizon-sweep report. |
+| `runs/` | Run folders and archives written by the job (ignored by git; `runs/.gitignore` and `runs/.gitkeep` keep the folder). |

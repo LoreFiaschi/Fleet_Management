@@ -4,8 +4,8 @@ Gamma cell builder and the sharp cap ``A_1`` (spec, section "Gamma Model").
 A Gamma cell tracks the mean ``mu`` of its damage and, at an ard1 cell, the anchor
 ``gmu``, with the generic rows of ``base``. Its reliability row is linear: on every
 day, ``mu <= A_1(beta* tau, epsilon) / beta*`` (Eq. gm_row), where ``beta*`` is the
-smallest Gamma rate among the terms of the cell with a positive mean (Eq.
-gm_betastar). A cell in which no term has a rate gets ``mu <= tau``.
+smallest Gamma rate among the terms of the cell with a positive mean, the
+off-mission days included (Eq. gm_betastar). A cell in which no term has a rate gets ``mu <= tau``.
 
 The cap functions use numpy and scipy only, so ``config.py`` and the Gamma
 validators import them without Gurobi. The builder needs ``base``, which imports
@@ -136,7 +136,8 @@ def smallest_rate(mu_inc, beta_inc, mu_0: float, beta_0: float, mu_new: float,
     """``beta*`` of one Gamma cell (Eq. gm_betastar); ``None`` if no term has a rate.
 
     ``mu_inc`` and ``beta_inc`` hold the mean and the rate of every mission and day
-    of both phases, after the phase lookup (two arrays of one shape). ``beta_0`` and
+    of both phases, after the phase lookup (two arrays of one shape); the caller adds the
+    off-mission days, with ``beta_off`` as their rate. ``beta_0`` and
     ``beta_new`` are NaN where not given; ``beta_new`` enters only if replacement
     is allowed.
     """
@@ -179,18 +180,22 @@ class GammaCellBuilder:
                       for j in range(1, M + 1)]
             beta_inc = [[ctx.increment("gamma_beta", i, j, l, k) for k in range(T)]
                         for j in range(1, M + 1)]
+            # the off-mission days join the terms of Eq. gm_betastar with the rate beta_off
+            mu_off = [ctx.off_increment("mu", i, l, k) for k in range(T)]
+            beta_off = [float(cfg.gamma_beta_off[i, l])] * T
             beta_star[i, l] = smallest_rate(
-                mu_inc, beta_inc,
+                np.concatenate([np.ravel(mu_inc), mu_off]),
+                np.concatenate([np.ravel(beta_inc), beta_off]),
                 float(ctx.initial["mu"][i, l]), float(cfg.gamma_beta_0[i, l]),
                 float(ctx.replacement["mu"][i, l]), float(cfg.gamma_beta_new[i, l]),
-                ctx.allow_replacement,
+                bool(ctx.allow_replacement[i, l]),
             )
             cap[i, l] = mean_cap(beta_star[i, l], float(ctx.tau[i, l]), float(ctx.eps[i, l]))
         ctx.extras[self.name] = {"beta_star": beta_star, "cap": cap}
 
     def add_cell(self, ctx: base.FleetModel, i: int, l: int) -> None:
         """Dynamics, replacement, anchor and loop rows; the cap row; repair cost."""
-        T = ctx.T
+        T = ctx.Tv(i, l)
         base.add_selector_rows(ctx, i, l)
         # Eqs. gm_mu_carry ... gm_anchor_keep
         base.add_quantity_rows(ctx, i, l, "mu",
