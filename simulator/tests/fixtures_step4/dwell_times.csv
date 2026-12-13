@@ -1,0 +1,4 @@
+departure_id,stop_id,t_arrive_s,t_depart_s
+d1,S1,3640,3660
+d1,S2,3780,3790
+d2,S1,3940,3970

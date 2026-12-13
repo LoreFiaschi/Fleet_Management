@@ -1,7 +1,14 @@
 """Solve one case-study input with fleet_management and check the result.
 
 Usage: python solve_case.py INPUT [--time-limit SECONDS] [--threads N] [--iis] [--fast] [--greedy-start] [--start PATH]
-       [--symmetry-breaking] [--gurobi-symmetry N]
+       [--symmetry-breaking] [--gurobi-symmetry N] [--relaxation-rows] [--lp-only]
+       [--branch-priority "replacement=30,repair=20,depot=10,mission=0"] [--partition {none,trains,days}]
+       [--partition-parts N] [--partition-place N] [--train-groups-by-type]
+
+With --lp-only the script builds the model (every other option honoured), relaxes it, solves the LP
+with the time limit and threads, and prints the LP objective, the LP solve time, the number of rows
+and columns and the parts of the objective at the LP solution (depot term versus repair and
+replacement terms). It writes no file and does not run the validator.
 
 The result file is written beside the input, with the suffix _result.h5. The script runs
 the structural validator on it and prints the summary. It needs Gurobi to solve.
@@ -14,6 +21,7 @@ the name prefix of the row, and the cells (i, l) and the days that the names car
 import argparse
 import os
 import re
+import sys
 import time
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -160,6 +168,70 @@ def compute_iis(data, time_limit, threads, ilp_path):
     model.dispose()
 
 
+def objective_parts(relaxed):
+    """Value of the objective of the relaxed model at its solution, split by the kind of variable.
+
+    Read from the coefficients of the model's objective (Model.getObjective) and the values of the
+    variables, by the variable name: x[i,0,k] is the depot term C_M x_{i0k}, r[...] the replacement
+    term, z[...] the repair term, any other variable (the damage u) is "other". Returns a dict
+    kind -> value; the objective constant (ObjCon) is added to "other".
+    """
+    expr = relaxed.getObjective()
+    parts = {"depot": 0.0, "repair": 0.0, "replacement": 0.0, "other": float(relaxed.ObjCon)}
+    for t in range(expr.size()):
+        var = expr.getVar(t)
+        name = var.VarName
+        if name.startswith("x[") and name.split(",")[1] == "0":
+            kind = "depot"
+        elif name.startswith("z["):
+            kind = "repair"
+        elif name.startswith("r["):
+            kind = "replacement"
+        else:
+            kind = "other"
+        parts[kind] += expr.getCoeff(t) * var.X
+    return parts
+
+
+def lp_only(data, time_limit, threads):
+    """Build the model of `data`, relax it, solve the LP and print the LP summary. Writes no file."""
+    from fleet_management.config import load_config
+    from fleet_management.degradation_model import base
+
+    cfg = load_config(data)
+    t0 = time.perf_counter()
+    ctx = base.build_fleet(cfg, base.resolve_run_options(cfg))
+    ctx.model.update()
+    print(f"model built in {time.perf_counter() - t0:.1f} s", flush=True)
+    relaxed = ctx.model.relax()
+    relaxed.Params.TimeLimit = float(time_limit)
+    relaxed.Params.Threads = int(threads)
+    relaxed.update()
+    start = time.perf_counter()
+    relaxed.optimize()
+    elapsed = time.perf_counter() - start
+    print("---- LP summary ----")
+    print(f"status       : {relaxed.Status} (Gurobi code; 2 is optimal)")
+    print(f"rows         : {relaxed.NumConstrs}")
+    print(f"columns      : {relaxed.NumVars}")
+    print(f"LP solve time: {elapsed:.1f} s")
+    if relaxed.SolCount == 0:
+        print("LP objective : none (no solution)")
+        return
+    value = relaxed.ObjVal
+    print(f"LP objective : {value}")
+    parts = objective_parts(relaxed)
+    total = sum(parts.values())
+    print("objective parts at the LP solution (coefficients of the model's objective times the values of "
+          "the variables):")
+    for kind, label in (("depot", "depot term C_M sum x_i0k"), ("repair", "repair terms C_R z"),
+                        ("replacement", "replacement terms C_rep x^r"), ("other", "other (damage penalty)")):
+        share = parts[kind] / total if total else float("nan")
+        print(f"  {label:30s}: {parts[kind]:.6g}  ({100 * share:.1f} % of {total:.6g})")
+    print(f"  depot share vs repair and replacement: depot {parts['depot']:.6g}, "
+          f"repair + replacement {parts['repair'] + parts['replacement']:.6g}")
+
+
 def load_source(path):
     """A warm-start source (spec, Warm Starts) from a .npz or .h5 file: the keys H1, H2, x, m, r, r_cycles, ..."""
     import numpy as np
@@ -188,8 +260,59 @@ def load_source(path):
     return source
 
 
+def parse_branch_priority(text):
+    """Parse "replacement=30,repair=20" into {"replacement": 30, "repair": 20} (integer values)."""
+    result = {}
+    for item in text.split(","):
+        key, sep, value = item.partition("=")
+        if not sep:
+            raise SystemExit(f"--branch-priority: '{item}' is not of the form key=value")
+        try:
+            result[key.strip()] = int(value)
+        except ValueError:
+            raise SystemExit(f"--branch-priority: the value of '{key.strip()}' must be an integer (got '{value}')")
+    return result
+
+
+def groups_by_type(data):
+    """The bus types as lists of bus indices.
+
+    The input stores no bus type, so the groups are the classes of buses equal in every bus-indexed
+    input except the initial states and their anchors (symmetry_classes.py, second report): the buses
+    of one type have equal data apart from the initial states, and the types differ.
+    """
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from symmetry_classes import classes_ignoring_initial_states
+    from fleet_management.config import load_config
+    return classes_ignoring_initial_states(load_config(dict(data)))
+
+
+def groups_by_class(data):
+    """The classes of identical trains (cfg.symmetry_classes), plus one one-train group per train in no class."""
+    from fleet_management.config import load_config
+    cfg = load_config(dict(data))
+    groups = [list(c) for c in cfg.symmetry_classes]
+    in_class = {i for g in groups for i in g}
+    groups += [[i] for i in range(cfg.F) if i not in in_class]
+    return groups
+
+
+def parse_gurobi_param(text):
+    """Parse "NAME=VALUE" into (NAME, VALUE); VALUE is an int if it looks like one, else a float, else a string."""
+    name, sep, value = text.partition("=")
+    if not sep or not name.strip():
+        raise SystemExit(f"--gurobi-param: '{text}' is not of the form NAME=VALUE")
+    value = value.strip()
+    for kind in (int, float):
+        try:
+            return name.strip(), kind(value)
+        except ValueError:
+            pass
+    return name.strip(), value
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Solve one case-study input and validate the result.")
+    parser =argparse.ArgumentParser(description="Solve one case-study input and validate the result.")
     parser.add_argument("input", help="input file (.yaml, .json, .h5)")
     parser.add_argument("--time-limit", type=float, default=3600.0, help="Gurobi time limit in seconds")
     parser.add_argument("--threads", type=int, default=None,
@@ -207,9 +330,40 @@ def main():
                         help="set the run option symmetry_breaking = true (ordering rows of the classes of identical trains)")
     parser.add_argument("--gurobi-symmetry", type=int, default=None, metavar="N",
                         help="set the Gurobi parameter Symmetry to N (-1 automatic, 0 off, 1 conservative, 2 aggressive)")
+    parser.add_argument("--relaxation-rows", action="store_true",
+                        help="set the run option relaxation_rows = true (rows V1, V2, V3 that tighten the relaxation)")
+    parser.add_argument("--lp-only", action="store_true",
+                        help="build the model, relax it (Model.relax), solve the LP with the time limit and threads, "
+                             "print the LP objective, solve time, rows, columns and the objective parts; "
+                             "write no file and do not run the validator")
+    parser.add_argument("--branch-priority", metavar="SPEC", default=None,
+                        help='set the run option branch_priority, for example "replacement=30,repair=20,depot=10,mission=0" '
+                             "(keys replacement, repair, depot, mission, other; integer values; a missing key is 0)")
+    parser.add_argument("--partition", choices=("none", "trains", "days"), default=None,
+                        help="set the run option partition (parts of Gurobi's partition heuristic; it needs an incumbent, "
+                             "so use it with --start or --greedy-start)")
+    parser.add_argument("--partition-parts", type=int, default=None, metavar="N",
+                        help="set the run option partition_parts (number of parts for days, or for trains without groups)")
+    parser.add_argument("--partition-place", type=int, default=None, metavar="N",
+                        help="set the run option partition_place (Gurobi PartitionPlace, bit vector, default 15)")
+    parser.add_argument("--train-groups-by-type", action="store_true",
+                        help="set the run option train_groups to the three bus types of the case study (HESS, MAN 12 E, "
+                             "MAN 18 E); the input stores no type, so the groups are the classes of identical buses "
+                             "equal in every per-bus input except the initial states and their anchors")
+    parser.add_argument("--train-groups-by-class", action="store_true",
+                        help="set the run option train_groups to the classes of identical trains (cfg.symmetry_classes) "
+                             "plus one one-train group for every train in no class; exclusive with --train-groups-by-type")
+    parser.add_argument("--gurobi-param", action="append", default=[], metavar="NAME=VALUE",
+                        help="set the Gurobi parameter NAME to VALUE (int if it looks like an int, else float, else "
+                             "string); repeatable; merged with Threads and Symmetry")
     args = parser.parse_args()
+    if args.train_groups_by_class and args.train_groups_by_type:
+        parser.error("--train-groups-by-class and --train-groups-by-type are exclusive")
+    extra_params = dict(parse_gurobi_param(t) for t in args.gurobi_param)
     if args.start and args.greedy_start:
         parser.error("--start and --greedy-start are exclusive")
+    if args.lp_only and (args.start or args.greedy_start or args.iis):
+        parser.error("--lp-only is exclusive with --start, --greedy-start and --iis")
 
     from fleet_management.config import read_input
     from fleet_management.solver import solve_mapping
@@ -229,18 +383,49 @@ def main():
         gurobi_params["Threads"] = threads
         if args.gurobi_symmetry is not None:
             gurobi_params["Symmetry"] = args.gurobi_symmetry
+        gurobi_params.update(extra_params)
         data["gurobi_params"] = gurobi_params
         if args.fast:
             data["fast"] = True
         if args.symmetry_breaking:
             data["symmetry_breaking"] = True
+        if args.relaxation_rows:
+            data["relaxation_rows"] = True
+        if args.branch_priority is not None:
+            data["branch_priority"] = branch_priority
+        if args.partition is not None:
+            data["partition"] = args.partition
+        if args.partition_parts is not None:
+            data["partition_parts"] = args.partition_parts
+        if args.partition_place is not None:
+            data["partition_place"] = args.partition_place
+        if args.train_groups_by_type or args.train_groups_by_class:
+            data["train_groups"] = train_groups
         return data
 
+    branch_priority = parse_branch_priority(args.branch_priority) if args.branch_priority is not None else None
+    train_groups = None
+    if args.train_groups_by_type:
+        train_groups = groups_by_type(read_input(input_path))
+        print(f"train groups ({len(train_groups)} bus types, sizes {[len(g) for g in train_groups]}): "
+              + ", ".join(f"{len(g)} buses {g[0]}..{g[-1]}" for g in train_groups), flush=True)
+    if args.train_groups_by_class:
+        train_groups = groups_by_class(read_input(input_path))
+        print(f"train groups ({len(train_groups)} groups by class, sizes {[len(g) for g in train_groups]})", flush=True)
     data = settings(read_input(input_path))
 
     print(f"input={input_path} time_limit={args.time_limit} threads={threads} "
           f"fast={args.fast} greedy_start={args.greedy_start} "
-          f"symmetry_breaking={args.symmetry_breaking} gurobi_symmetry={args.gurobi_symmetry}", flush=True)
+          f"symmetry_breaking={args.symmetry_breaking} gurobi_symmetry={args.gurobi_symmetry} "
+          f"relaxation_rows={args.relaxation_rows} lp_only={args.lp_only}", flush=True)
+    print(f"search controls: branch_priority={branch_priority} partition={args.partition} "
+          f"partition_parts={args.partition_parts} partition_place={args.partition_place} "
+          f"train_groups_by_type={args.train_groups_by_type} train_groups_by_class={args.train_groups_by_class}",
+          flush=True)
+    print(f"gurobi_params: {data['gurobi_params']}", flush=True)
+    if args.lp_only:
+        lp_only(data, args.time_limit, threads)
+        return
     warm_start, greedy = None, None
     if args.start:
         warm_start = load_source(args.start)
@@ -261,7 +446,11 @@ def main():
     performance = result.get("performance") or {}
     print("---- summary ----")
     print(f"symmetry     : symmetry_breaking {args.symmetry_breaking}, Gurobi Symmetry {args.gurobi_symmetry}")
-    print(f"status       : {result.get('status')}")
+    print(f"search       : branch_priority {branch_priority}, partition {args.partition}, "
+          f"partition_parts {args.partition_parts}, partition_place {args.partition_place}, "
+          f"train_groups_by_type {args.train_groups_by_type}, train_groups_by_class {args.train_groups_by_class}")
+    print(f"gurobi_params: {data['gurobi_params']}")
+    print(f"status      : {result.get('status')}")
     print(f"objective    : {result.get('objective')}")
     print(f"mip_gap      : {result.get('mip_gap')}")
     print(f"bound        : {result.get('bound')}")

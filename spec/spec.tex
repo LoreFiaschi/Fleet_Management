@@ -30,7 +30,7 @@
 \pagestyle{fancy}
 \fancyhf{}
 \rhead{\textit{Fleet Management --- SDD}}
-\lhead{\textit{v1.4 $\cdot$ \today}}
+\lhead{\textit{v1.6 $\cdot$ \today}}
 \cfoot{\thepage}
 
 \definecolor{todo}{RGB}{180,0,0}
@@ -87,7 +87,7 @@
   \vspace{0.3cm}
   {\large Multi-Component Stochastic Degradation MILP\par}
   \vspace{1cm}
-  {\large Version 1.4 $\cdot$ \today\par}
+  {\large Version 1.6 $\cdot$ \today\par}
 \end{titlepage}
 \hypersetup{pageanchor=true}
 
@@ -579,6 +579,12 @@ An inverse Gaussian off-mission term has the same $\eta_{i\ell}$ as the mission 
 \optrow{\texttt{objective\_mode}}{string}{\texttt{total}}{\texttt{total}, \texttt{operating\_average} or \texttt{evaluation\_total} (Section~\ref{sec:objective})}
 \optrow{\texttt{evaluation\_horizon}}{integer}{none}{Evaluation horizon $E$; required if \texttt{objective\_mode} is \texttt{evaluation\_total}}
 \optrow{\texttt{progress\_interval\_seconds}}{number}{$5.0$}{Minimum time between two records of the progress report (Section~\ref{sec:output_reports})}
+\optrow{\texttt{branch\_priority}}{mapping}{none}{Gurobi \texttt{BranchPriority} per family of binaries (Section~\ref{sec:search_controls}): keys \texttt{replacement}, \texttt{repair}, \texttt{depot}, \texttt{mission}, \texttt{other}; integer values; a missing key is $0$}
+\optrow{\texttt{partition}}{string}{\texttt{none}}{\texttt{none}, \texttt{trains} or \texttt{days}: the parts of Gurobi's partition heuristic (Section~\ref{sec:search_controls})}
+\optrow{\texttt{partition\_parts}}{integer}{$4$}{number of parts when \texttt{partition} is \texttt{days}, or \texttt{trains} without \texttt{train\_groups}}
+\optrow{\texttt{train\_groups}}{list of lists}{none}{the parts when \texttt{partition} is \texttt{trains}: train indices (0-based), each train in at most one list}
+\optrow{\texttt{partition\_place}}{integer}{none}{Gurobi \texttt{PartitionPlace} (bit vector of the moments at which the heuristic runs); none leaves Gurobi's default}
+\optrow{\texttt{relaxation\_rows}}{flag}{\texttt{false}}{If \texttt{true}: the rows V1, V2 and V3 that tighten the relaxation (Section~\ref{sec:relaxation_rows})}
 \optrow{\texttt{symmetry\_breaking}}{flag}{\texttt{false}}{If \texttt{true}: the ordering rows of the classes of identical trains (Section~\ref{sec:symmetry})}
 \optrow{\texttt{relaxation\_warm\_start}}{flag}{\texttt{false}}{If \texttt{true} and no other warm start is applied, a relaxation start is computed (Section~\ref{sec:warm_starts})}
 \optrow{\texttt{relaxation\_time\_limit}}{number}{$60.0$}{Time limit of the relaxation start, in seconds}
@@ -870,6 +876,20 @@ Built only if the run option \texttt{symmetry\_breaking} is \texttt{true}.
 Swapping two identical trains maps a feasible schedule to a feasible schedule of equal cost, so sorting the trains of each class by $f$ keeps an optimal schedule: the rows remove no optimal value. The rows use only the depot binaries $x_{i0k}$, which the cycles of a cell share (Section~\ref{sec:cycles}).
 
 
+\subsection{Search Controls}
+\label{sec:search_controls}
+
+These run options set Gurobi attributes of the variables; they add no row and change no optimal value.
+
+\textbf{Branching priorities.} With \texttt{branch\_priority} given, every binary gets, as its Gurobi attribute \texttt{Branch\-Priority}, the value of its family: \texttt{replacement} ($x^r$ and $x^{r,c}$), \texttt{repair} ($x^m$), \texttt{depot} ($x_{i0k}$), \texttt{mission} ($x_{ijk}$, $j \geq 1$), \texttt{other} (every other binary, such as $n$, $w$). Gurobi branches first on the fractional binaries of the largest priority. Continuous variables get none.
+
+\textbf{Partition heuristic.} With \texttt{partition} not \texttt{none}, every binary gets the attribute \texttt{Partition}, the index $p \in \{1, \ldots, P\}$ of its part, and every continuous variable gets $0$ (in every part). Gurobi's heuristic then solves one sub-MIP per part, with the binaries of the other parts fixed at the incumbent, so it needs an incumbent (a warm start or a solution found earlier). Parts:
+\begin{itemize}[nosep,leftmargin=1.5em]
+  \item \texttt{trains}: the lists of \texttt{train\_groups}, part $p$ = list $p$; a train in no list, and every binary of such a train, gets $-1$ (in no part). Without \texttt{train\_groups}: \texttt{partition\_parts} blocks of consecutive train indices of near-equal size.
+  \item \texttt{days}: \texttt{partition\_parts} blocks of consecutive days $1, \ldots, T$ of near-equal size; a binary belongs to the block of its day ($x^{r,c}$: the real day of its virtual day, Section~\ref{sec:cycles}).
+\end{itemize}
+With \texttt{partition\_place} given, the parameter \texttt{PartitionPlace} is set to it.
+
 \subsection{Repair Laws}
 \label{sec:repair_laws}
 
@@ -992,6 +1012,27 @@ where $s^{\new}$ counts only if \texttt{allow\_replacement} is \texttt{true}, $\
   \item $R$: $2\tau^2/\kappa$ (Ho); $K$: $s_{i\ell}\tau - \kappa$ (Ch) (Section~\ref{sec:dyn_rainflow}).
 \end{itemize}
 An intervention day is a depot day (Eq.~\eqref{eq:a_depot}), so its increment is the off-mission increment. Hence the carry row~\eqref{eq:a_bigm_carry} is slack on every intervention day, and the repair, replacement and anchor rows are slack when their binary is off. An anchor has the range of its quantity.
+
+\textbf{Relaxation rows} (only if the run option \texttt{relaxation\_rows} is \texttt{true}).\label{sec:relaxation_rows}
+For a tracked quantity $s$ of a cell with \texttt{allow\_repair = true}, with the repair factor $a$ of Eq.~\eqref{eq:a_psi} and $S_s = M_s - \widehat{\delta s}^{\off} = \max(s_0, s^{\new}, \bar s_{\mathrm{row}})$ (Eq.~\eqref{eq:a_mmu}), on every day of both phases and of every cycle:
+\begin{itemize}[leftmargin=1.5em, nosep]
+  \item \textbf{V1} (big-M form only): the carry row~\eqref{eq:a_bigm_carry} takes a smaller constant on the repair binary,
+  \begin{equation}
+    s_k \;\geq\; s_{k-1} + \delta s_k - M^m_s\, x^m_k - M_s\, x^r_k, \qquad M^m_s = (1 - a)\, S_s + \widehat{\delta s}^{\off};
+    \label{eq:a_v1}
+  \end{equation}
+  \item \textbf{V2} (both forms): no drop by a factor below $a$ without a replacement,
+  \begin{equation}
+    s_k \;\geq\; a\, s_{k-1} - M_s\, x^r_k ;
+    \label{eq:a_v2}
+  \end{equation}
+  \item \textbf{V3} (both forms; the mean of a cell with $z$, Section~\ref{sec:repair_cost}): the repair cost covers the drop that no replacement explains,
+  \begin{equation}
+    z_k \;\geq\; \mu_{k-1} - \mu_k - M_\mu\, x^r_k .
+    \label{eq:a_v3}
+  \end{equation}
+\end{itemize}
+The row of day $H_1 + 1$ reads $y^s$ (V3: $y^\mu$) for $s_{k-1}$, and the first day of cycle $c > 1$ reads the last day of cycle $c - 1$, as the carry row does (Section~\ref{sec:cycles}). At a cell with \texttt{allow\_repair = false} V1 and V2 are not built, and V3 is not built where $z$ is not. No row cuts a point with binary values: on a repair day the state falls by at most $(1-a)\,s_{k-1}$ plus the off-mission increment, the repair map gives $s_k \ge a\, s_{k-1}$, and $\mu_{k-1} - \mu_k$ is at most the removed degradation that Eq.~\eqref{eq:a_z} charges; on a day without an intervention $s_k \ge s_{k-1}$; a replacement relaxes V1 to V3 by $M_s \ge S_s \ge a\, s_{k-1}$. They remove from the relaxation the points where a fractional repair lowers the state by more than a repair can, or for no repair cost.
 
 \subsection{Replacement}
 \label{sec:replacement}

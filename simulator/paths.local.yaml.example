@@ -1,0 +1,4 @@
+# Copy to simulator/paths.local.yaml (git-ignored) and fill in. Never commit the filled file.
+twin_data: 'PATH/TO/THE/TWIN/data'      # folder that holds zurich_scenario/
+out_dir: 'PATH/TO/A/PRIVATE/OUTPUT/DIR' # all outputs go here; keep it out of git and readable by the owner only
+# max_events: 2000000                   # optional: stop the events reader after this many events (checks only)

@@ -29,6 +29,12 @@ experiments/**/runs/*
 *.tar.gz
 */*.pdf
 
+# Confidential data of the Zurich digital twin and everything derived from it (data agreement of
+# 2 Dec 2026): never committed. Personal settings with local paths: never committed.
+/confidential/
+*.local.yaml
+*.local.yml
+
 # Local folders
 literature/
 agentic/

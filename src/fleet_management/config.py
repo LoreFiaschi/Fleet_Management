@@ -43,6 +43,8 @@ RELIABILITY_IMPLS = ("exact", "tangent", "pwl")
 ENCODINGS = ("bigm", "indicator")
 PENALTY_TYPES = ("inf_norm", "quadratic")
 OBJECTIVE_MODES = ("total", "operating_average", "evaluation_total")
+BRANCH_FAMILIES = ("replacement", "repair", "depot", "mission", "other")
+PARTITION_MODES = ("none", "trains", "days")
 
 # Off-mission profile keys (spec "Increment Profiles and the Phase Lookup"); ``gamma_beta_off``
 # is a cell value.
@@ -65,7 +67,13 @@ RUN_OPTION_DEFAULTS = {
     "relaxation_warm_start": False,
     "relaxation_time_limit": 60.0,
     "symmetry_breaking": False,
+    "relaxation_rows": False,
     "validation": None,
+    "branch_priority": None,
+    "partition": "none",
+    "partition_parts": 4,
+    "train_groups": None,
+    "partition_place": None,
 }
 
 # The keys of the specification tables, in table order.
@@ -403,7 +411,49 @@ def _component_names(value, L: int) -> list[str]:
 # ---------------------------------------------------------------------------
 # Run options
 # ---------------------------------------------------------------------------
-def _run_options(data: dict, H1: int) -> dict:
+def _check_search_controls(options: dict, fail, F) -> None:
+    """Check and normalise the search controls (spec "Search Controls")."""
+    priority = options["branch_priority"]
+    if priority is not None:
+        if not isinstance(priority, dict):
+            fail("branch_priority", "a mapping")
+        unknown = [key for key in priority if key not in BRANCH_FAMILIES]
+        if unknown:
+            raise ValueError(f"'branch_priority' has the keys {unknown!r}; the keys are "
+                             f"{BRANCH_FAMILIES}.")
+        options["branch_priority"] = {key: _integer(value, f"branch_priority.{key}")
+                                      for key, value in priority.items()}
+    if options["partition"] not in PARTITION_MODES:
+        fail("partition", f"one of {PARTITION_MODES}")
+    options["partition_parts"] = _integer(options["partition_parts"], "partition_parts")
+    if options["partition_parts"] < 1:
+        fail("partition_parts", "an integer >= 1")
+    groups = options["train_groups"]
+    if groups is not None:
+        if not isinstance(groups, (list, tuple)) or any(
+                not isinstance(group, (list, tuple, np.ndarray)) for group in groups):
+            fail("train_groups", "a list of lists of train indices")
+        checked, seen = [], set()
+        for group in groups:
+            members = [_integer(train, "train_groups") for train in group]
+            for train in members:
+                if F is not None and not 0 <= train < F:
+                    raise ValueError(f"'train_groups' holds the train {train}; the train indices "
+                                     f"are 0, ..., {F - 1}.")
+                if train in seen:
+                    raise ValueError(f"'train_groups' holds the train {train} more than once; "
+                                     "each train is in at most one list.")
+                seen.add(train)
+            checked.append(members)
+        options["train_groups"] = checked
+    place = options["partition_place"]
+    if place is not None:
+        options["partition_place"] = _integer(place, "partition_place")
+        if options["partition_place"] < 0:
+            fail("partition_place", "an integer >= 0 or none")
+
+
+def _run_options(data: dict, H1: int, F=None) -> dict:
     """Run options with their defaults filled and checked (spec "Run Options")."""
     options = dict(RUN_OPTION_DEFAULTS)
     options.update({key: data[key] for key in RUN_OPTION_DEFAULTS if key in data})
@@ -422,7 +472,7 @@ def _run_options(data: dict, H1: int) -> dict:
         options[key] = _number(options[key], key)
         if not options[key] > 0:
             fail(key, "a number > 0")
-    for key in ("fast", "relaxation_warm_start", "symmetry_breaking"):
+    for key in ("fast", "relaxation_warm_start", "symmetry_breaking", "relaxation_rows"):
         options[key] = _flag(options[key], key)
     for key in ("gurobi_params", "validation"):
         if options[key] is not None and not isinstance(options[key], dict):
@@ -442,6 +492,7 @@ def _run_options(data: dict, H1: int) -> dict:
             fail("evaluation_horizon", f"an integer > H1 = {H1}")
     elif options["objective_mode"] == "evaluation_total":
         fail("evaluation_horizon", "given when objective_mode is 'evaluation_total'")
+    _check_search_controls(options, fail, F)
     return options
 
 
@@ -1147,6 +1198,14 @@ def _gamma_caps(cfg: FleetConfig, cells: np.ndarray) -> np.ndarray:
     return caps
 
 
+def base_range(cfg: FleetConfig, q: str) -> np.ndarray:
+    """``S_s = max(s_0, s_new, sbar_row)`` of the tracked quantity ``q``, (F, L): the natural range
+    ``M_s`` without the off-mission increment (spec, Eq. a_mmu and the relaxation rows V1 to V3).
+    NaN where ``q`` is not tracked. ``natural_range`` is this plus the largest off-mission increment.
+    """
+    return _range_parts(cfg, q)[0]
+
+
 def natural_range(cfg: FleetConfig, q: str) -> np.ndarray:
     """Natural range ``M_s`` of the tracked quantity ``q`` (``mu``, ``v``, ``R``, ``K``), (F, L) (spec, Eq. a_mmu).
 
@@ -1159,6 +1218,16 @@ def natural_range(cfg: FleetConfig, q: str) -> np.ndarray:
     ranges ``V_max``, ``V^C``, ``V^B``, ``2 tau^2/kappa`` and ``s tau - kappa``. NaN where
     ``q`` is not tracked. This is the only place that computes it; ``set_natural_ranges``
     stores the four results in ``cfg.range_mu``, ``range_v``, ``range_R`` and ``range_K``.
+    """
+    base, off, row = _range_parts(cfg, q)
+    return np.where(np.isnan(row), np.nan, base + off)
+
+
+def _range_parts(cfg: FleetConfig, q: str):
+    """``(S_s, delta_off, sbar_row)`` of the tracked quantity ``q``, each (F, L); see ``natural_range``.
+
+    ``S_s`` and ``sbar_row`` are NaN where ``q`` is not tracked; ``delta_off`` is the largest
+    off-mission increment (0 without one).
     """
     m = _masks(cfg.model, cfg.bound_method, cfg.repair_model, cfg.reliability_impl)
     tau, eps = cfg.tau, cfg.epsilon
@@ -1183,8 +1252,8 @@ def natural_range(cfg: FleetConfig, q: str) -> np.ndarray:
             else:
                 off = off_profile(cfg, "cgf_off")
         new = np.where(R, np.nan_to_num(new, nan=0.0), 0.0)
-        out = np.maximum.reduce([np.nan_to_num(start, nan=0.0), new, row]) + off.max(axis=2)
-    return np.where(np.isnan(row), np.nan, out)
+        base = np.maximum.reduce([np.nan_to_num(start, nan=0.0), new, row])
+    return np.where(np.isnan(row), np.nan, base), off.max(axis=2), row
 
 
 def set_natural_ranges(cfg: FleetConfig) -> None:
@@ -1317,7 +1386,7 @@ def load_config(data: dict) -> FleetConfig:
         pwl_points=pwl_points,
         replacement_as_new=replacement_as_new, C_M=costs["C_M"], C_D=costs["C_D"],
         penalty_type=penalty_type, **profiles,
-        options=_run_options(data, H1),
+        options=_run_options(data, H1, F),
     )
     _check_state(cfg)
     _check_increments(cfg)

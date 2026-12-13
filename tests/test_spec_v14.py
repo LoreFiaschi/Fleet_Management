@@ -254,6 +254,7 @@ def test_a_warm_start_is_not_relabelled_without_the_option():
     cfg, ctx = _build(_small())
     report = base.apply_binary_warm_start(ctx, _source(), "start")
     assert "symmetry_relabelled" not in report
+    ctx.model.update()
     assert ctx.x[0, 1, 0].Start == 1.0
     ctx.model.dispose()
 

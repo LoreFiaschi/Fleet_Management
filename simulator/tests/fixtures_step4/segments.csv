@@ -1,0 +1,7 @@
+route_id,order,link_id,length_m,freespeed_mps,speed_factor,traffic_light,lanes,from_node,to_node,x_from,y_from,z_from,x_to,y_to,z_to,grade,z_missing
+RA,1,L1,500,13.89,1.0,False,1,n0,n1,0,0,400,500,0,410,0.02,False
+RA,2,L2,500,13.89,1.0,True,1,n1,n2,500,0,410,1000,0,405,-0.01,False
+RA,3,L3,500,13.89,1.0,False,1,n2,n3,1000,0,405,1500,0,415,0.02,False
+RB,1,L1,500,13.89,1.0,False,1,n0,n1,0,0,400,500,0,410,0.02,False
+RB,2,L2,500,13.89,1.0,True,1,n1,n2,500,0,410,1000,0,405,-0.01,False
+RB,3,L4,8,8.33,1.0,True,1,n2,n4,1000,0,405,1000,8,404.5,-0.0625,False

@@ -1,0 +1,217 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=2.5cm]{geometry}
+\setlength{\headheight}{14pt}
+\usepackage{hyperref}
+\usepackage{titlesec}
+\usepackage{enumitem}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{xcolor}
+\usepackage{fancyhdr}
+\usepackage{listings}
+\usepackage{parskip}
+\usepackage{microtype}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{array}
+
+\hypersetup{colorlinks=true, linkcolor=blue!60!black, urlcolor=blue!60!black, citecolor=blue!60!black}
+\titleformat{\section}{\large\bfseries}{}{0em}{}[\titlerule]
+\titleformat{\subsection}{\normalsize\bfseries}{}{0em}{}
+\pagestyle{fancy}
+\fancyhf{}
+\rhead{\textit{Fleet Management --- Simulator SDD}}
+\lhead{\textit{v0.5 $\cdot$ \today}}
+\cfoot{\thepage}
+
+\lstset{basicstyle=\ttfamily\small, breaklines=true, frame=single, backgroundcolor=\color{gray!8}, rulecolor=\color{gray!40}}
+
+\renewcommand{\_}{\textunderscore\allowbreak{}}
+\providecommand{\rejrow}[2]{{\raggedright #1\par} & {\raggedright #2\par} \\}
+\providecommand{\prow}[3]{{\raggedright #1\par} & {\raggedright #2\par} & {\raggedright #3\par} \\}
+\providecommand{\tabstart}[2]{\begingroup\small\begin{longtable}{@{}#1@{}}\toprule #2 \\ \midrule \endhead}
+\providecommand{\tabend}{\bottomrule\end{longtable}\endgroup}
+\newcommand{\blockhead}[1]{\par\noindent\textbf{#1}\par\nobreak}
+
+\begin{document}
+
+\hypersetup{pageanchor=false}
+\begin{titlepage}
+  \centering
+  \vspace*{3cm}
+  {\Huge\bfseries Fleet Management\par}
+  \vspace{0.5cm}
+  {\Large Software Design Document: the Simulator\par}
+  \vspace{0.3cm}
+  {\large Bus-days, segments, travel times and drive cycles from the Zurich digital twin\par}
+  \vspace{1cm}
+  {\large Version 0.5 $\cdot$ \today\par}
+\end{titlepage}
+\hypersetup{pageanchor=true}
+
+\tableofcontents
+\newpage
+
+\section{Overview}
+
+\textbf{Goal of version 0.1.} For one bus line and one weekday of the Zurich digital twin, compute: the blocks of the buses (step~1), the stop-to-stop segments with grades (step~2), the travel and dwell times of the calibrated twin run (step~3), and a drive cycle at one second per bus from SUMO (step~4). The steps are those of the scoping document, table ``Proposed simulation chain''. The first line is line~83.
+
+\textbf{Non-goals of version 0.1.} Energy and power, state of charge, the ageing of the components, failures and Monte Carlo runs (steps 5 to 9); other traffic in SUMO (the twin's congestion enters as lower speeds); any day other than the twin's weekday.
+
+\textbf{Platform.} Steps 1 to 4 run on the ETH Euler cluster (SUMO 1.22.0 module); the code must not use features of later SUMO versions. Tests with synthetic data run on the workstation as well.
+
+\section{Confidentiality}
+\label{sec:confidential}
+
+The twin's files and everything derived from them are confidential (data agreement; project file \texttt{CLAUDE.md}, rule ``Confidential data of the Zurich digital twin'').
+\begin{itemize}[nosep,leftmargin=1.5em]
+  \item The code reads the twin's files in place. Their folder is given only in a git-ignored file \texttt{simulator/paths.local.yaml}; committed code and committed files hold no path to them and no value of them.
+  \item Every output of steps 1 to 4 is written under the output folder of \texttt{paths.local.yaml}: \texttt{confidential/sim/} on the workstation, a folder with mode \texttt{700} on Euler. Both are listed in \texttt{confidential/REGISTER.md}.
+  \item Tests use synthetic files only.
+\end{itemize}
+
+\section{Architecture}
+
+\begin{lstlisting}
+simulator/
+  __init__.py
+  __main__.py          python -m simulator {blocks,segments,times,sumo,all} --line L
+  config.py            reads paths.local.yaml and sim.yaml
+  twin.py              streaming readers of the twin's files
+  blocks.py            step 1
+  segments.py          step 2
+  times.py             step 3
+  sumo_build.py        step 4: SUMO network, signals, routes, stops, speeds
+  sumo_run.py          step 4: runs SUMO and writes the check
+  sim.yaml             committed parameters (Section 9)
+  paths.local.yaml.example   template with placeholders, committed
+  euler/run_sim.sbatch       Euler job
+  tests/               synthetic fixtures and tests
+\end{lstlisting}
+Each step reads the outputs of the previous steps from the output folder, so a step can be run again alone. \texttt{all} runs steps 1 to 4 in order.
+
+\section{Inputs}
+
+\tabstart{p{4.4cm}p{10.6cm}}{Twin file (under the twin's data folder) & What the code reads}
+\rejrow{\texttt{zurich\_scenario/zurich\_network.xml.gz}}{nodes (\texttt{id}, \texttt{x}, \texttt{y}, \texttt{z}); links (\texttt{id}, \texttt{from}, \texttt{to}, \texttt{length}, \texttt{freespeed}, \texttt{permlanes}, \texttt{modes}, and the link attributes \texttt{speedFactor} and \texttt{traffic\_light})}
+\rejrow{\texttt{zurich\_scenario/zurich\_transit\_schedule.xml.gz}}{stop facilities (\texttt{id}, \texttt{x}, \texttt{y}, \texttt{linkRefId}); the transit line whose \texttt{name} is the line: its routes (\texttt{transportMode} bus; the route profile with arrival and departure offsets; the link sequence) and departures (\texttt{id}, \texttt{departureTime}, \texttt{vehicleRefId})}
+\rejrow{\texttt{zurich\_scenario/simulation\_output/output\_events.xml.zst}}{the events of the calibrated run, read as a stream through \texttt{zstd -dc}: \texttt{TransitDriverStarts} (vehicle, line, route, departure), \texttt{entered link} and \texttt{left link} (time, link, vehicle), \texttt{VehicleArrivesAtFacility} and \texttt{VehicleDepartsAtFacility} (time, facility, vehicle)}
+\tabend
+Times are seconds after midnight of the twin's day and may exceed $86\,400$. A vehicle belongs to the line from its \texttt{TransitDriverStarts} event on; the reader keeps only the events of such vehicles.
+
+\section{Step 1: blocks}
+\label{sec:blocks}
+
+\blockhead{Trips}
+One trip per departure of the line (from the schedule and the events, so step~1 reads the events as well; a cache of the line's events in the output folder lets step~3 reuse them): its route, first and last stop facility, departure time $d$ (from the events: the time of the vehicle's first \texttt{VehicleDepartsAtFacility}; the scheduled \texttt{departureTime} if the departure has no events) and arrival time $a$ (the vehicle's last \texttt{VehicleArrivesAtFacility}; the scheduled time plus the arrival offset of the last stop otherwise). The file \texttt{trips.csv} records which source each time came from.
+
+\blockhead{Termini}
+Stop facilities lie at the same terminus when they are closer than \texttt{terminus\_radius\_m} (single-linkage clusters of the first and last stops of all trips, by their coordinates).
+
+\blockhead{Chaining}
+Sort the trips by $d$. Keep, per terminus, the buses there with their ready times. For each trip, in order: if a bus at the terminus of its first stop has ready time $\le d$, the bus with the earliest ready time takes it; otherwise a new bus is created. The bus then moves to the terminus of the trip's last stop, ready at $a + \texttt{min\_layover\_s}$. No empty runs between termini.
+
+\blockhead{Output and check}
+\texttt{blocks.csv}: bus, order in the block, departure id, $d$, $a$, first and last terminus, layover before the trip. The report gives the number of buses and the largest number of trips under way at the same time (a lower bound of it).
+
+\section{Step 2: segments}
+
+For each route of the line: the sequence of its links, with link id, length $\ell$ (from the network), free speed (the attribute \texttt{freespeed} times \texttt{speedFactor}, $1$ if absent: the speed the twin uses, which its network calibration sets as base speed times factor), whether the link ends at a traffic light (\texttt{traffic\_light}), lanes (\texttt{permlanes}, at least 1), the heights $z_{\text{from}}$, $z_{\text{to}}$ of its end nodes and the grade
+\begin{equation}
+  g = (z_{\text{to}} - z_{\text{from}})/\ell .
+\end{equation}
+A node without a height takes the height interpolated linearly along the distance of the route between the nearest nodes of the route with a height (the nearest one if there is none on one side), and its rows carry a flag; \texttt{report.md} gives the share of the route length with an interpolated height and the longest interpolated stretch. The stops of the route lie at the end of their link (\texttt{linkRefId}); a stop whose link occurs more than once in the route takes the first occurrence after the previous stop. Each stop gets its distance from the start of the route at the end of that link. Outputs: \texttt{segments.csv}, \texttt{stops.csv}.
+
+\section{Step 3: travel and dwell times}
+
+From the events of the line's vehicles:
+\begin{itemize}[nosep,leftmargin=1.5em]
+  \item per departure and link: entry and exit time (\texttt{link\_times.csv});
+  \item per departure and stop: arrival and departure time, so the dwell time (\texttt{dwell\_times.csv});
+  \item per traversal, the driving time: the time on the link minus the dwell time at the stops that lie on it (a stop at the end of a link is served before the bus leaves the link);
+  \item per link and hour $h = \lfloor t_{\text{entry}}/3600 \rfloor$: the number of traversals, the median driving time and the median time on the link; with the free-flow time $\ell/\text{free speed}$ (\texttt{link\_hour\_times.csv}).
+  \item The twin writes no entry event for the first link of a trip and no exit event for its last; these links get no traversal.
+\end{itemize}
+
+\section{Step 4: drive cycles in SUMO}
+
+\blockhead{Network}
+The links used by any route of the line, written as SUMO plain XML: nodes with $x$, $y$, $z$; edges with the twin's link id, end nodes, lanes, speed (free speed), length and \texttt{allow="bus"}. For every pair of consecutive links of a route, explicit connections are written from every lane $i$ of the first link to lane $\min(i, n-1)$ of the second ($n$ its lanes), so every route can be driven from any lane. \texttt{netconvert} builds the network from these files.
+
+\blockhead{Goal}
+A realistic trace of each bus: acceleration and braking of a city bus in service, stops at traffic signals, holding at the stops. The trips need not match the twin's times to the second; a delay of seconds per trip is acceptable. The twin moves its buses at the free speed of its links, adds the delay of signals and other junctions as time, and holds an early bus at a stop until its departure time; SUMO here simulates the buses only, without other traffic.
+
+\blockhead{Vehicle type}
+One vehicle type with \texttt{vClass="bus"}, the length of \texttt{sim.yaml}, and the parameters of a city bus in service from \texttt{case\_study/bus\_dynamics\_sources.md}: \texttt{accel} (service acceleration), \texttt{decel} (service braking; SUMO's default for buses is about four times the measured service value), \texttt{emergencyDecel}, and the car-following model's \texttt{sigma} (Section~\ref{sec:sim_params}). If SUMO 1.22 accepts a speed-dependent acceleration profile of the vehicle type, the acceleration follows the curve of \texttt{accel\_profile}; otherwise it is the constant \texttt{accel}.
+
+\blockhead{Stops and departures}
+One SUMO vehicle per departure, with the departure's id, its route and the departure time $d$ of step~1. At each stop of the route, a bus stop at the end of the stop's edge (placed by the lane length of the built network), with a stop of at least \texttt{min\_dwell\_s} and \texttt{until} the twin's departure time from that stop (step~3): the bus leaves at the later of the two times, so an early bus holds as in the twin. A stop without a twin time has only the minimum dwell, and so has the last stop of a trip: the trip ends there, and the twin's departure from its last stop is its layover before the next trip, which a bus spends away from the stop.
+
+\blockhead{Extra delay of a link}
+For each link $e$ with twin traversals: $\delta_e$, the mean over its traversals of the twin driving time minus the free-flow time $\ell_e/\text{free speed}_e$ (at least $0$). The twin moves buses in queues with link capacities and one-second steps and adds signal delays at its light links, so $\delta_e$ is read as a signal delay only at those links.
+
+\blockhead{Traffic signals}
+The end node of every link that the twin marks with \texttt{traffic\_light} gets a fixed-time traffic light (one light per node). Its program has the cycle $C = \texttt{signal\_cycle\_s}$, in the order green, yellow ($Y = \texttt{signal\_yellow\_s}$), red; the red time of the approach of link $e$ is
+\begin{equation}
+  R_e = \min\bigl(\sqrt{2\, C\, \delta_e},\; \texttt{signal\_red\_max\_s}\bigr),
+\end{equation}
+since a bus arriving at a random moment of the cycle waits $R^2/(2C)$ on average; a light link without twin traversals takes \texttt{signal\_red\_default\_s}; a node joining several light links takes the largest $R_e$. Each light has a random offset (seeded by \texttt{seed}). The program is the same all day.
+
+\blockhead{Speeds}
+Every edge has its free speed, except on congested link-hours. A link-hour is congested when the link has no light, is at least \texttt{congestion\_min\_length\_m} long, has at least \texttt{congestion\_min\_traversals} twin traversals in that hour, and its median twin driving time $\bar t_{e,h}$ exceeds both $(1 + \texttt{congestion\_rel})$ times its free-flow time and its free-flow time plus \texttt{congestion\_abs\_s}. A variable speed sign then sets, for that hour, the speed $\max(\ell_e/\bar t_{e,h}, \texttt{min\_speed\_mps})$; in the other hours the edge keeps its free speed.
+
+\blockhead{Run and outputs}
+One SUMO run (no calibration loop). Time step $1$\,s; a vehicle that cannot move for \texttt{time\_to\_teleport\_s} is teleported by SUMO, and every teleport is reported. Floating car data every second per vehicle with \texttt{x}, \texttt{y}, \texttt{z}, \texttt{speed}, \texttt{acceleration}, \texttt{slope}, \texttt{lane}, \texttt{pos} (\texttt{sumo/fcd.xml.gz}). The check \texttt{check.md} gives: per trip, the SUMO arrival at the last stop minus the twin arrival (median, 10\,\% and 90\,\% quantiles, in seconds and as a share of the trip time); the share of stop departures at which the SUMO bus arrived after the twin's departure time (late departures); the number of lights, and of signal stops per trip; the congested link-hours; the quantiles 1, 5, 50, 95 and 99\,\% of the acceleration; the edges with a lowered speed; the vehicles that did not finish; the teleports and the skipped stops; the mean departure delay; SUMO's warnings. \texttt{check.csv} holds the per-trip values.
+
+\section{Parameters}\label{sec:sim_params}
+
+\tabstart{p{4.2cm}p{1.8cm}p{9cm}}{Key of \texttt{sim.yaml} & Default & Meaning}
+\prow{\texttt{line}}{\texttt{"83"}}{the line's \texttt{name} in the transit schedule}
+\prow{\texttt{terminus\_radius\_m}}{$400$}{distance below which stop facilities are one terminus (step~1)}
+\prow{\texttt{min\_layover\_s}}{$300$}{least time between the arrival of a trip and the next departure of the same bus (step~1)}
+\prow{\texttt{bus\_length\_m}}{$12.0$}{length of the vehicle type}
+\prow{\texttt{accel}}{$1.1$}{service acceleration (m/s$^2$), constant}
+\prow{\texttt{accel\_profile}}{$1.1$ to 25\,km/h, $0.7$ at 40\,km/h, $0.5$ at 50\,km/h}{speed-dependent service acceleration, if SUMO 1.22 supports it}
+\prow{\texttt{decel}}{$1.3$}{service braking (m/s$^2$)}
+\prow{\texttt{emergency\_decel}}{$7.0$}{emergency braking (m/s$^2$)}
+\prow{\texttt{sigma}}{$0.5$}{driver imperfection of the car-following model (SUMO's default)}
+\prow{\texttt{min\_dwell\_s}}{$4$}{least stop time (door cycle)}
+\prow{\texttt{signal\_cycle\_s}}{$60$}{cycle of a traffic light}
+\prow{\texttt{signal\_yellow\_s}}{$3$}{yellow time before red (our assumption, a usual value)}
+\prow{\texttt{signal\_red\_max\_s}}{$30$}{longest red time}
+\prow{\texttt{signal\_red\_default\_s}}{$15$}{red time of a light link without twin traversals (our assumption: half the longest)}
+\prow{\texttt{congestion\_min\_length\_m}}{$30$}{shortest link that can be congested}
+\prow{\texttt{congestion\_min\_traversals}}{$10$}{least twin traversals in an hour}
+\prow{\texttt{congestion\_rel}}{$0.2$}{relative excess over the free-flow time}
+\prow{\texttt{congestion\_abs\_s}}{$5$}{absolute excess over the free-flow time}
+\prow{\texttt{seed}}{$1$}{seed of the light offsets and of SUMO}
+\prow{\texttt{time\_to\_teleport\_s}}{$900$}{time a blocked vehicle waits before SUMO teleports it}
+\prow{\texttt{fcd\_period\_s}}{$1$}{period of the floating car data}
+\prow{\texttt{min\_speed\_mps}}{$0.5$}{lowest edge speed}
+\tabend
+The values of the dynamics, the dwell and the signals and their sources are in \texttt{case\_study/bus\_dynamics\_sources.md}; no source gives the share of red, so $R_e$ follows from the twin's delay. The thresholds of congestion are our choice.
+
+\texttt{paths.local.yaml} (git-ignored) has two keys: \texttt{twin\_data} (the twin's data folder) and \texttt{out\_dir} (the output folder); a missing file or key is an error that names the template.
+
+\section{Output folder}
+
+\begin{lstlisting}
+<out_dir>/line<L>/
+  trips.csv  blocks.csv  segments.csv  stops.csv
+  link_times.csv  dwell_times.csv  link_hour_times.csv
+  sumo/  nodes.nod.xml  edges.edg.xml  connections.con.xml  net.net.xml
+         routes.rou.xml  stops.add.xml  tls.tll.xml  speeds.add.xml  fcd.xml.gz
+  check.csv  check.md  report.md
+\end{lstlisting}
+\texttt{report.md} gives the counts of each step: trips, buses, routes, links, stops, events read, link-hours, and the result of the check.
+
+\section{Euler}
+
+The job \texttt{simulator/euler/run\_sim.sbatch} sets \texttt{umask 077}, so every file it writes is readable by its owner only; it loads \texttt{stack/2024-06}, \texttt{gcc/12.2.0}, \texttt{sumo/1.22.0} and \texttt{python/3.12.8}, points \texttt{SUMO\_HOME} to the folder of SUMO's data files if the module sets it to the installation root, activates the project's virtual environment, and runs \texttt{python -m simulator all --line L}. The twin's files are copied to a folder of mode \texttt{700} in the user's scratch space, which \texttt{paths.local.yaml} on Euler names; the copy is entered in \texttt{confidential/REGISTER.md}.
+
+\section{Tests}
+
+In \texttt{simulator/tests/}, with synthetic files of a few nodes, links, stops and departures and a short events file: the readers; the clustering of termini and the chaining, with a hand-built answer; the grades and stop distances; the link, dwell and hourly times; the plain XML with its connections; the free speed with its speed factor, the lights at the marked links only, the red time with its yellow phase, and the congested link-hours with their speeds, with hand-computed values; the stops with \texttt{until}; and, where SUMO is installed, one run of two buses on a toy network with one light, which finishes, writes floating car data and shows a bus held at a stop and a bus stopped at the red light.
+
+\end{document}

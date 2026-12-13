@@ -1,0 +1,24 @@
+line: "83"
+terminus_radius_m: 400
+min_layover_s: 300
+bus_length_m: 12.0
+accel: 1.1
+accel_profile:
+  kmh: [0, 25, 40, 50]
+  mps2: [1.1, 1.1, 0.7, 0.5]
+decel: 1.3
+emergency_decel: 7.0
+sigma: 0.5
+min_dwell_s: 4
+time_to_teleport_s: 900
+signal_cycle_s: 60
+signal_yellow_s: 3
+signal_red_max_s: 30
+signal_red_default_s: 15
+congestion_min_length_m: 30
+congestion_min_traversals: 10
+congestion_rel: 0.2
+congestion_abs_s: 5
+seed: 1
+fcd_period_s: 1
+min_speed_mps: 0.5

@@ -182,7 +182,7 @@ An input is one mapping from key names to values. The formats are YAML (`.yaml`,
 | Model constants | `sigma` (Wiener), `eta` (inverse Gaussian), `s_chernoff` (Chernoff), `v_max_user`, `gamma_beta_0`, `gamma_beta_new` |
 | Cycles | `cycles` (1, per cell) |
 | Costs | `C_M`, `C_R`, `C_rep`, `C_D`, `penalty_type` (`inf_norm` or `quadratic`) |
-| Run options | `verbose` (1), `mip_gap` (0.1), `time_limit` (3600 s), `fast` (false), `gurobi_params`, `objective_mode` (`total`), `evaluation_horizon`, `progress_interval_seconds` (5.0), `relaxation_warm_start` (false), `relaxation_time_limit` (60.0), `symmetry_breaking` (false), `validation` |
+| Run options | `verbose` (1), `mip_gap` (0.1), `time_limit` (3600 s), `fast` (false), `gurobi_params`, `objective_mode` (`total`), `evaluation_horizon`, `progress_interval_seconds` (5.0), `relaxation_warm_start` (false), `relaxation_time_limit` (60.0), `symmetry_breaking` (false), `relaxation_rows` (false), `validation`, `branch_priority` (none), `partition` (`none`), `partition_parts` (4), `train_groups` (none), `partition_place` (none) |
 
 Which keys a cell needs depends on its model and bound. The full rules are in the spec:
 
@@ -378,6 +378,8 @@ The run option `symmetry_breaking` adds, for each class of identical trains, row
 of the class by their depot days (spec section **Symmetry-Breaking Rows**). `load_config` computes the
 classes (`cfg.symmetry_classes`). With the option, a warm-start source is relabelled first inside each class,
 and the report `warm_start` has the key `symmetry_relabelled`.
+The run option `relaxation_rows` adds the rows V1, V2 and V3 that tighten the relaxation (spec section **Relaxation rows**); the optimum does not change.
+The search controls (spec section **Search Controls**) set Gurobi attributes of the variables and add no row. `branch_priority` is a mapping with the keys `replacement` (`x^r`, `x^{r,c}`), `repair` (`x^m`), `depot` (`x_{i0k}`), `mission` (`x_{ijk}`, `j >= 1`) and `other` (`n`, `w`) and integer values; it sets `BranchPriority` of every binary (a missing key is 0). `partition` (`none`, `trains` or `days`) sets `Partition` of every binary to the index of its part and of every continuous variable to 0: `trains` uses the lists of `train_groups` (a train in no list gets -1) or `partition_parts` blocks of consecutive trains; `days` uses `partition_parts` blocks of consecutive days (a binary of a virtual day, `x^{r,c}`, `n`, `w`, takes the block of its real day). Gurobi's partition heuristic needs an incumbent, for example a warm start. `partition_place` sets the Gurobi parameter `PartitionPlace`. With the options absent nothing is set.
 The spec section **Warm Starts** has the rules.
 
 ## Project structure

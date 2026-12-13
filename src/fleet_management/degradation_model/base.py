@@ -47,7 +47,7 @@ import numpy as np
 import gurobipy as gp
 from gurobipy import GRB
 
-from fleet_management.config import off_profile, symmetry_relabel
+from fleet_management.config import base_range, off_profile, symmetry_relabel
 
 
 # ===========================================================================
@@ -112,6 +112,7 @@ class FleetModel:
     d: np.ndarray                          # trains per mission and day (M, T), cfg.d
     cycles: Optional[np.ndarray] = None    # (F, L) int64, cycles C_il of each cell; None means 1
     symmetry_classes: list = field(default_factory=list)   # classes of identical trains (cfg)
+    base_range: Dict[str, np.ndarray] = field(default_factory=dict)   # q -> S_s = M_s minus the off-mission increment
     # --- filled by the helpers of the builders' prepare hooks ---
     state_vars: dict = field(default_factory=dict)    # q -> {(i, l, k): Var}
     anchor_vars: dict = field(default_factory=dict)   # q -> {(i, l, k): Var}, ard1 cells
@@ -263,6 +264,64 @@ def apply_performance_params(model, time_limit, mip_gap, fast, extra) -> None:
     if extra:
         for key, val in extra.items():
             model.setParam(key, val)
+
+
+def _part_index(position: int, count: int, parts: int) -> int:
+    """Part (1, ..., parts) of the 0-based ``position`` among ``count``: consecutive blocks of near-equal size."""
+    return position * parts // count + 1
+
+
+def apply_search_controls(ctx: FleetModel) -> dict:
+    """Set ``BranchPriority`` and ``Partition`` of the variables and ``PartitionPlace`` (spec "Search Controls").
+
+    Reads ``branch_priority``, ``partition``, ``partition_parts``, ``train_groups`` and
+    ``partition_place`` of ``ctx.opts``; with all of them absent nothing is set. The binaries come
+    from the variable dictionaries of the context: replacement ``x^r`` and ``x^{r,c}`` (``r_rep``),
+    repair ``x^m`` (``m_rep``), depot ``x_{i0k}``, mission ``x_{ijk}``, ``j >= 1``, and "other"
+    (``nb``, ``pwl_w``). A binary of a virtual day belongs to the part of its real day
+    (``ctx.vday``). Every continuous variable gets the partition 0. Returns the counts set.
+    """
+    opts, md = ctx.opts, ctx.model
+    priority = opts.get("branch_priority")
+    mode = opts.get("partition") or "none"
+    place = opts.get("partition_place")
+    report = {"branch_priority": 0, "partition": 0}
+
+    binaries = []                       # (family, variable, train, real day)
+    for (i, j, k), var in ctx.x.items():
+        binaries.append(("depot" if j == 0 else "mission", var, i, k))
+    for family, table in (("repair", ctx.m_rep), ("replacement", ctx.r_rep),
+                          ("other", ctx.nb), ("other", ctx.pwl_w)):
+        for key, var in (table or {}).items():
+            binaries.append((family, var, key[0], ctx.vday(key[2])))
+
+    if priority is not None:
+        for family, var, _, _ in binaries:
+            var.BranchPriority = int(priority.get(family, 0))
+            report["branch_priority"] += 1
+
+    if mode != "none":
+        parts = int(opts["partition_parts"])
+        if mode == "trains":
+            groups = opts.get("train_groups")
+            if groups is not None:
+                group_of = {train: p + 1 for p, group in enumerate(groups) for train in group}
+                part_of = lambda i, k: group_of.get(i, -1)
+            else:
+                part_of = lambda i, k: _part_index(i, ctx.F, parts)
+        else:
+            part_of = lambda i, k: _part_index(k, ctx.T, parts)
+        for _, var, i, k in binaries:
+            var.Partition = part_of(i, k)
+            report["partition"] += 1
+        for var in md.getVars():
+            if var.VType == GRB.CONTINUOUS:
+                var.Partition = 0
+                report["partition"] += 1
+
+    if place is not None:
+        md.Params.PartitionPlace = int(place)
+    return report
 
 
 def _make_progress_callback(interval_seconds: float):
@@ -850,6 +909,7 @@ def build_context(cfg, opts: dict, model_name: str = "fleet_management") -> Flee
         opts=dict(opts), profiles=profiles, d=np.asarray(cfg.d, dtype=np.int64),
         cycles=cycles,
     )
+    ctx.base_range = floats({q: base_range(cfg, q) for q in TRACKED_QUANTITIES})   # config.py
     ctx.state_vars = {"mu": mu_var, "v": {}, "R": {}, "K": {}}
     ctx.anchor_vars = {q: {} for q in TRACKED_QUANTITIES}
     ctx.start_vars = {q: {} for q in TRACKED_QUANTITIES}
@@ -1039,6 +1099,12 @@ def add_quantity_rows(ctx: FleetModel, i: int, l: int, q: str, increments,
             "call add_state_vars in prepare"
         )
     H1 = ctx.H1
+    # Relaxation rows V1 and V2 (spec, "Relaxation rows"): at a cell with repair, not for the
+    # Wiener variance (no x^m in its single row, and V2 follows from that row)
+    relax = bool(ctx.opts.get("relaxation_rows", False)) and can_repair and not repair_keeps_state
+    if relax:
+        s_base = _cell_value(ctx.base_range[q], i, l, f"base range {q}")   # S_s
+        m_repair = (1.0 - a) * s_base + (big_m - s_base)                   # M^m_s, Eq. a_v1
 
     # Start rows: y >= the state (and the anchor) on day H1 (1-based; index H1 - 1)
     md.addConstr(y >= S[i, l, H1 - 1], name=f"start_{q}_{i}_{l}")
@@ -1065,8 +1131,13 @@ def add_quantity_rows(ctx: FleetModel, i: int, l: int, q: str, increments,
                              name=f"{q}_carry_{i}_{l}_{k}")
             else:
                 # Eq. a_bigm_carry, a_bigm_repair
-                md.addConstr(s >= s_prev + increments[k] - big_m * (xm + xr),
-                             name=f"{q}_carry_{i}_{l}_{k}")
+                if relax:
+                    # Eq. a_v1: the carry row with the constant M^m_s on x^m
+                    md.addConstr(s >= s_prev + increments[k] - m_repair * xm - big_m * xr,
+                                 name=f"v1_{q}_{i}_{l}_{k}")
+                else:
+                    md.addConstr(s >= s_prev + increments[k] - big_m * (xm + xr),
+                                 name=f"{q}_carry_{i}_{l}_{k}")
                 if can_repair:
                     md.addConstr(s >= psi - big_m * (1 - xm),
                                  name=f"{q}_repair_{i}_{l}_{k}")
@@ -1084,6 +1155,9 @@ def add_quantity_rows(ctx: FleetModel, i: int, l: int, q: str, increments,
                     md.addConstr(s - g <= big_m * (1 - e), name=f"g{q}_set_ub_{i}_{l}_{k}")
                 md.addConstr(g - g_prev <= big_m * e, name=f"g{q}_keep_lb_{i}_{l}_{k}")
                 md.addConstr(g_prev - g <= big_m * e, name=f"g{q}_keep_ub_{i}_{l}_{k}")
+            if relax:
+                # Eq. a_v2: no drop below a * s_{k-1} without a replacement
+                md.addConstr(s >= a * s_prev - big_m * xr, name=f"v2_{q}_{i}_{l}_{k}")
         else:
             n = ctx.nb[i, l, k]
             # Eq. a_ind_state
@@ -1102,6 +1176,9 @@ def add_quantity_rows(ctx: FleetModel, i: int, l: int, q: str, increments,
                     md.addGenConstrIndicator(xm, True, g == s, name=f"g{q}_setm_{i}_{l}_{k}")
                 if can_replace:
                     md.addGenConstrIndicator(xr, True, g == s, name=f"g{q}_setr_{i}_{l}_{k}")
+            if relax:
+                # Eq. a_v2 (both forms)
+                md.addConstr(s >= a * s_prev - big_m * xr, name=f"v2_{q}_{i}_{l}_{k}")
 
     # Eq. a_loop: the last day returns to the start of the repetition
     md.addConstr(S[i, l, T - 1] <= y, name=f"loop_{q}_{i}_{l}")
@@ -1124,6 +1201,8 @@ def add_repair_cost_rows(ctx: FleetModel, i: int, l: int) -> None:
     ard1 = str(ctx.repair_of[i, l]) == "ard1"
     rho, tau = float(ctx.rho[i, l]), float(ctx.tau[i, l])
     G = ctx.anchor_vars["mu"]
+    relax = bool(ctx.opts.get("relaxation_rows", False))
+    m_mu = _cell_value(ctx.state_range["mu"], i, l, "range_mu")       # M_mu, Eq. a_v3
     mu_start = _cell_value(ctx.initial["mu"], i, l, "initial mu")
     if ard1:
         if (i, l, 0) not in G:
@@ -1155,6 +1234,10 @@ def add_repair_cost_rows(ctx: FleetModel, i: int, l: int) -> None:
             - rho * tau * (1 - ctx.m_rep[i, l, ctx.vday(k)]),
             name=f"z_{i}_{l}_{k}",
         )
+        if relax:
+            # Eq. a_v3: the repair cost covers the drop of the mean that no replacement explains
+            md.addConstr(ctx.z_var[i, l, k] >= mu_prev - ctx.mu_var[i, l, k]
+                         - m_mu * ctx.xr(i, l, k), name=f"v3_{i}_{l}_{k}")
 
 
 def add_upper_cap_rows(ctx: FleetModel, i: int, l: int, q: str, cap, *, name: str) -> None:
@@ -1700,7 +1783,7 @@ def build_fleet(cfg, opts: dict, model_name: str = "fleet_management") -> FleetM
         get_cell_builder(name)           # fails before any Gurobi object exists
 
     ctx = build_context(cfg, opts, model_name)
-    ctx.symmetry_classes = [list(members) for members in cfg.symmetry_classes]
+    ctx.symmetry_classes = [list(members) for members in (getattr(cfg, "symmetry_classes", None) or [])]
 
     # per-model preparation (variables of the model's own quantities, solver flags)
     for name in present:
@@ -1776,6 +1859,8 @@ def solve_mixed(cfg, *, warm_start=None, warm_start_mode: str = "start") -> dict
     opts = resolve_run_options(cfg)
     construction_start = time.perf_counter()
     ctx = build_fleet(cfg, opts)
+    ctx.model.update()
+    apply_search_controls(ctx)
     ctx.model.update()
     warm_start_diagnostics = apply_binary_warm_start(ctx, warm_start, warm_start_mode)
     warm_start_diagnostics = complete_binary_warm_start(

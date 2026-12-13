@@ -291,3 +291,32 @@ def test_week_classes_of_identical_trains(generated_week):
     assert sizes == [6, 6, 6, 5, 5, 5, 5, 4, 4, 4, 3, 3, 3, 3, 3]
     assert sum(sizes) == cfg.F == 65
     assert sum(n - 1 for n in sizes) == 50              # rows of Eq. a_symmetry
+
+
+def test_week_train_groups_by_type(generated_week):
+    """The option --train-groups-by-type of solve_case.py: classes ignoring the initial states are the 3 bus types."""
+    scripts = ROOT / "case_study" / "scripts" / "instance"
+    spec = importlib.util.spec_from_file_location("solve_case", scripts / "solve_case.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    _, path, _ = generated_week
+    from fleet_management.config import read_input
+    groups = module.groups_by_type(read_input(path))
+    assert [len(g) for g in groups] == [15, 22, 28]
+    assert sorted(i for g in groups for i in g) == list(range(65))
+
+
+def test_week_train_groups_by_class(generated_week):
+    """The option --train-groups-by-class of solve_case.py: the 15 classes of identical trains, every train once."""
+    scripts = ROOT / "case_study" / "scripts" / "instance"
+    spec = importlib.util.spec_from_file_location("solve_case", scripts / "solve_case.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    _, path, _ = generated_week
+    from fleet_management.config import read_input
+    groups = module.groups_by_class(read_input(path))
+    assert sorted((len(g) for g in groups), reverse=True) == [6, 6, 6, 5, 5, 5, 5, 4, 4, 4, 3, 3, 3, 3, 3]
+    assert sorted(i for g in groups for i in g) == list(range(65))
+    assert module.parse_gurobi_param("MIPFocus=1") == ("MIPFocus", 1)
+    assert module.parse_gurobi_param("Heuristics=0.5") == ("Heuristics", 0.5)
+    assert module.parse_gurobi_param("X=abc") == ("X", "abc")

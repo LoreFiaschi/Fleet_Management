@@ -1,0 +1,4 @@
+departure_id,route_id,first_stop,last_stop,dep_s,arr_s,dep_source,arr_source
+d1,RA,S1,S2,3600,4000,events,events
+d2,RB,S1,S3,3900,4300,events,events
+d3,RA,S1,S2,7300,7700,schedule,schedule

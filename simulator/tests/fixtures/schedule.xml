@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<transitSchedule>
+  <transitStops>
+    <stopFacility id="fA1" x="0" y="0" linkRefId="l1" name="A"/>
+    <stopFacility id="fA2" x="0" y="100" linkRefId="l8" name="A"/>
+    <stopFacility id="fM1" x="1500" y="0" linkRefId="l2" name="M"/>
+    <stopFacility id="fM2" x="2500" y="100" linkRefId="l6" name="M"/>
+    <stopFacility id="fB1" x="4000" y="0" linkRefId="l4" name="B"/>
+    <stopFacility id="fB2" x="4000" y="100" linkRefId="l5" name="B"/>
+    <stopFacility id="fX" x="500" y="500" linkRefId="l9" name="X"/>
+  </transitStops>
+  <transitLine id="L7" name="7">
+    <transitRoute id="R1">
+      <transportMode>bus</transportMode>
+      <routeProfile>
+        <stop refId="fA1" arrivalOffset="00:00:00" departureOffset="00:00:00" awaitDeparture="true"/>
+        <stop refId="fM1" arrivalOffset="00:03:00" departureOffset="00:03:30" awaitDeparture="true"/>
+        <stop refId="fB1" arrivalOffset="00:08:00" departureOffset="00:00:00" awaitDeparture="true"/>
+      </routeProfile>
+      <route>
+        <link refId="l1"/>
+        <link refId="l2"/>
+        <link refId="l3"/>
+        <link refId="l4"/>
+      </route>
+      <departures>
+        <departure id="R1_08:00:00" departureTime="08:00:00" vehicleRefId="v1"/>
+        <departure id="R1_08:30:00" departureTime="08:30:00" vehicleRefId="v2"/>
+        <departure id="R1_09:00:00" departureTime="09:00:00" vehicleRefId="v3"/>
+      </departures>
+    </transitRoute>
+    <transitRoute id="R2">
+      <transportMode>bus</transportMode>
+      <routeProfile>
+        <stop refId="fB2" arrivalOffset="00:00:00" departureOffset="00:00:00" awaitDeparture="true"/>
+        <stop refId="fM2" arrivalOffset="00:03:00" departureOffset="00:03:30" awaitDeparture="true"/>
+        <stop refId="fA2" arrivalOffset="00:08:00" departureOffset="00:00:00" awaitDeparture="true"/>
+      </routeProfile>
+      <route>
+        <link refId="l5"/>
+        <link refId="l6"/>
+        <link refId="l7"/>
+        <link refId="l8"/>
+      </route>
+      <departures>
+        <departure id="R2_08:20:00" departureTime="08:20:00" vehicleRefId="v4"/>
+        <departure id="R2_08:50:00" departureTime="08:50:00" vehicleRefId="v5"/>
+        <departure id="R2_09:30:00" departureTime="09:30:00" vehicleRefId="v6"/>
+      </departures>
+    </transitRoute>
+    <transitRoute id="RT">
+      <transportMode>tram</transportMode>
+      <routeProfile><stop refId="fX" arrivalOffset="00:00:00" departureOffset="00:00:00"/></routeProfile>
+      <route><link refId="l9"/></route>
+      <departures><departure id="RT_08:00:00" departureTime="08:00:00" vehicleRefId="vt"/></departures>
+    </transitRoute>
+  </transitLine>
+  <transitLine id="L8" name="8">
+    <transitRoute id="X1">
+      <transportMode>bus</transportMode>
+      <routeProfile>
+        <stop refId="fA1" arrivalOffset="00:00:00" departureOffset="00:00:00"/>
+        <stop refId="fM1" arrivalOffset="00:05:00" departureOffset="00:05:00"/>
+      </routeProfile>
+      <route><link refId="l1"/><link refId="l2"/></route>
+      <departures><departure id="X1_08:10:00" departureTime="08:10:00" vehicleRefId="v9"/></departures>
+    </transitRoute>
+  </transitLine>
+</transitSchedule>

@@ -14,6 +14,7 @@ Overview for Claude Code (claude.ai/code). The long instructions of earlier sess
 - **Euler:** read `EULER.md` before any work on Euler (user's workflow, 7 Nov 2026). Sonnet agents do the work there; the main session plans, submits jobs and checks results. The workstation has no Gurobi: tests run on Euler.
 - **Agents:** the global rule `~/.claude/rules/subagents.md` holds the choice of models, the briefs and the limits (Sonnet for work on code with a detailed brief; never Haiku or a Fable model; no sub-agents of sub-agents).
 - **Removals** go to the Recycle Bin, never a hard delete (global rules `~/.claude/rules/documents.md` and `windows-workstation.md`).
+- **Confidential data of the Zurich digital twin** (user, 13 Dec 2026: *"no information about the data can be shared publicly, not even with GitHub [...] Use the proper measure to avoid sharing that info (still use it for the study)"*; data agreement of 2 Dec 2026). The model files stay in the twin repository's git-ignored data folder and are read in place; their path goes only into a git-ignored `*.local.yaml`. Everything derived from them goes only into the git-ignored `confidential/`, whose `REGISTER.md` holds the agreement's terms, the measures and the list of every copy (to delete or return at the end). Committed files hold rules and results, never values of the model; tests use synthetic data. Claude and its subagents may read the data (user, 13 Dec 2026: *"Nothing must leave me and you publicly (through github for instance)"*); nothing of the data goes into a web request, a public post or a commit. A copy on Euler goes into a folder readable by the owner only (`chmod 700`) and into the register.
 - **To-do list:** `Things to change.txt`.
 
 ## Commands
@@ -53,7 +54,9 @@ Details: `records/project_history.md`, section "Commands".
 | `results/` | git-ignored outputs; `validator_tests/` holds test fixtures |
 | `scoping.tex`, `scoping.pdf`, `scoping_bib.bib` | the research scoping document |
 | `scoping_archive.tex` | the parts removed from the scoping document |
-| `spec/` | `spec.tex`, `references.bib` |
+| `spec/` | `spec.tex` (the library), `simulator_spec.tex` (the simulator), `references.bib` |
+| `simulator/` | the simulator package (steps 1-4 of the simulation chain), its tests and Euler job |
+| `reports/` | `solver_improvements.tex`: the improvements to the solve of the weekly instance, why and what they gave |
 | `case_study/` | the case study: dossiers, line tables, `scripts/` with its README |
 | `literature/` | local PDFs, git-ignored |
 | `records/` | the logs of the polish (`polish_*.md`), `project_history.md`, and `symmetry_options.md` (notes on the symmetries of the schedule, for the scoping document) |

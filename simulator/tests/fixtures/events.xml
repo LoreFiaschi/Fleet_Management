@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<events version="1.0">
+<event time="100.0" type="actend" person="p1" link="l2" actType="home"/>
+<event time="100.0" type="entered link" link="l2" vehicle="t1:truck"/>
+<event time="150.0" type="left link" link="l2" vehicle="t1:truck"/>
+<event time="28800.0" type="TransitDriverStarts" driverId="pt_1" vehicleId="v1" transitLineId="L7" transitRouteId="R1" departureId="R1_08:00:00"/>
+<event time="28800.0" type="VehicleArrivesAtFacility" vehicle="v1" facility="fA1" delay="0.0"/>
+<event time="28800.0" type="VehicleDepartsAtFacility" vehicle="v1" facility="fA1" delay="0.0"/>
+<event time="28820.0" type="left link" link="l1" vehicle="v1"/>
+<event time="28820.0" type="entered link" link="l2" vehicle="v1"/>
+<event time="28900.0" type="VehicleArrivesAtFacility" vehicle="v1" facility="fM1" delay="0.0"/>
+<event time="28930.0" type="VehicleDepartsAtFacility" vehicle="v1" facility="fM1" delay="0.0"/>
+<event time="28935.0" type="left link" link="l2" vehicle="v1"/>
+<event time="28935.0" type="entered link" link="l3" vehicle="v1"/>
+<event time="29000.0" type="left link" link="l3" vehicle="v1"/>
+<event time="29000.0" type="entered link" link="l4" vehicle="v1"/>
+<event time="29280.0" type="VehicleArrivesAtFacility" vehicle="v1" facility="fB1" delay="0.0"/>
+<event time="29500.0" type="TransitDriverStarts" driverId="pt_9" vehicleId="v9" transitLineId="L8" transitRouteId="X1" departureId="X1_08:10:00"/>
+<event time="29500.0" type="VehicleArrivesAtFacility" vehicle="v9" facility="fA1" delay="0.0"/>
+<event time="29510.0" type="VehicleDepartsAtFacility" vehicle="v9" facility="fA1" delay="0.0"/>
+<event time="29520.0" type="entered link" link="l2" vehicle="v9"/>
+<event time="29600.0" type="left link" link="l2" vehicle="v9"/>
+<event time="30000.0" type="TransitDriverStarts" driverId="pt_4" vehicleId="v4" transitLineId="L7" transitRouteId="R2" departureId="R2_08:20:00"/>
+<event time="30000.0" type="VehicleArrivesAtFacility" vehicle="v4" facility="fB2" delay="0.0"/>
+<event time="30000.0" type="VehicleDepartsAtFacility" vehicle="v4" facility="fB2" delay="0.0"/>
+<event time="30020.0" type="left link" link="l5" vehicle="v4"/>
+<event time="30020.0" type="entered link" link="l6" vehicle="v4"/>
+<event time="30080.0" type="VehicleArrivesAtFacility" vehicle="v4" facility="fM2" delay="0.0"/>
+<event time="30110.0" type="VehicleDepartsAtFacility" vehicle="v4" facility="fM2" delay="0.0"/>
+<event time="30120.0" type="left link" link="l6" vehicle="v4"/>
+<event time="30120.0" type="entered link" link="l7" vehicle="v4"/>
+<event time="30200.0" type="left link" link="l7" vehicle="v4"/>
+<event time="30200.0" type="entered link" link="l8" vehicle="v4"/>
+<event time="30480.0" type="VehicleArrivesAtFacility" vehicle="v4" facility="fA2" delay="0.0"/>
+<event time="30300.0" type="TransitDriverStarts" driverId="pt_2" vehicleId="v2" transitLineId="L7" transitRouteId="R1" departureId="R1_08:30:00"/>
+<event time="30300.0" type="VehicleArrivesAtFacility" vehicle="v2" facility="fA1" delay="0.0"/>
+<event time="30300.0" type="VehicleDepartsAtFacility" vehicle="v2" facility="fA1" delay="0.0"/>
+<event time="30320.0" type="left link" link="l1" vehicle="v2"/>
+<event time="30320.0" type="entered link" link="l2" vehicle="v2"/>
+<event time="30380.0" type="VehicleArrivesAtFacility" vehicle="v2" facility="fM1" delay="0.0"/>
+<event time="30410.0" type="VehicleDepartsAtFacility" vehicle="v2" facility="fM1" delay="0.0"/>
+<event time="30415.0" type="left link" link="l2" vehicle="v2"/>
+<event time="30415.0" type="entered link" link="l3" vehicle="v2"/>
+<event time="30500.0" type="left link" link="l3" vehicle="v2"/>
+<event time="30500.0" type="entered link" link="l4" vehicle="v2"/>
+<event time="30780.0" type="VehicleArrivesAtFacility" vehicle="v2" facility="fB1" delay="0.0"/>
+<event time="31800.0" type="TransitDriverStarts" driverId="pt_5" vehicleId="v5" transitLineId="L7" transitRouteId="R2" departureId="R2_08:50:00"/>
+<event time="31800.0" type="VehicleArrivesAtFacility" vehicle="v5" facility="fB2" delay="0.0"/>
+<event time="31800.0" type="VehicleDepartsAtFacility" vehicle="v5" facility="fB2" delay="0.0"/>
+<event time="31820.0" type="left link" link="l5" vehicle="v5"/>
+<event time="31820.0" type="entered link" link="l6" vehicle="v5"/>
+<event time="31900.0" type="VehicleArrivesAtFacility" vehicle="v5" facility="fM2" delay="0.0"/>
+<event time="31930.0" type="VehicleDepartsAtFacility" vehicle="v5" facility="fM2" delay="0.0"/>
+<event time="31940.0" type="left link" link="l6" vehicle="v5"/>
+<event time="31940.0" type="entered link" link="l7" vehicle="v5"/>
+<event time="32020.0" type="left link" link="l7" vehicle="v5"/>
+<event time="32020.0" type="entered link" link="l8" vehicle="v5"/>
+<event time="32280.0" type="VehicleArrivesAtFacility" vehicle="v5" facility="fA2" delay="0.0"/>
+<event time="34260.0" type="TransitDriverStarts" driverId="pt_6" vehicleId="v6" transitLineId="L7" transitRouteId="R2" departureId="R2_09:30:00"/>
+<event time="34260.0" type="VehicleArrivesAtFacility" vehicle="v6" facility="fB2" delay="0.0"/>
+<event time="34260.0" type="VehicleDepartsAtFacility" vehicle="v6" facility="fB2" delay="0.0"/>
+<event time="34280.0" type="left link" link="l5" vehicle="v6"/>
+<event time="34300.0" type="entered link" link="l6" vehicle="v6"/>
+<event time="34360.0" type="VehicleArrivesAtFacility" vehicle="v6" facility="fM2" delay="0.0"/>
+<event time="34390.0" type="VehicleDepartsAtFacility" vehicle="v6" facility="fM2" delay="0.0"/>
+<event time="34400.0" type="left link" link="l6" vehicle="v6"/>
+<event time="34400.0" type="entered link" link="l7" vehicle="v6"/>
+<event time="34480.0" type="left link" link="l7" vehicle="v6"/>
+<event time="34480.0" type="entered link" link="l8" vehicle="v6"/>
+<event time="34740.0" type="VehicleArrivesAtFacility" vehicle="v6" facility="fA2" delay="0.0"/>
+</events>

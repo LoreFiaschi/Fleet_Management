@@ -1,0 +1,242 @@
+\PassOptionsToPackage{table}{xcolor}
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[top=2.5cm,bottom=2.5cm,left=2.5cm,right=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{float}
+\usepackage{hyperref}
+\makeatletter\g@addto@macro{\UrlBreaks}{\UrlOrds}\makeatother
+\usepackage{enumitem}
+\usepackage{booktabs}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,decorations.pathreplacing,calc}
+\usepackage{xcolor}
+\setlength{\emergencystretch}{1em}
+% --- readability layout
+\usepackage{parskip}
+\linespread{1.08}
+\usepackage{tabularx}
+\usepackage{etoolbox}
+\usepackage[most]{tcolorbox}
+\usepackage[labelfont=bf]{caption}
+\definecolor{rowblue}{RGB}{234,242,251}
+\definecolor{headgrey}{RGB}{226,226,226}
+\renewcommand{\arraystretch}{1.25}
+\setlength{\aboverulesep}{0pt}
+\setlength{\belowrulesep}{0pt}
+\AtBeginEnvironment{table}{\rowcolors{2}{white}{rowblue}}
+\setlist{itemsep=0.45em,topsep=0.5em,parsep=0pt}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\tcbset{sblock/.style={enhanced,breakable,boxrule=0pt,arc=0pt,leftrule=2.5pt,
+  left=6pt,right=6pt,top=5pt,bottom=5pt,before skip=10pt,after skip=10pt}}
+\newtcolorbox{examplebox}{sblock,colback=br3!6,colframe=br3!70}
+\DeclareMathOperator*{\argmin}{arg\,min}
+\DeclareMathOperator*{\argmax}{arg\,max}
+
+
+\theoremstyle{plain}
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{lemma}[theorem]{Lemma}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{example}[theorem]{Example}
+\newtheorem{assumption}{Assumption}
+\newtheorem{problem}{Problem}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+\definecolor{br1}{RGB}{31,119,180}
+\definecolor{br2}{RGB}{255,127,14}
+\definecolor{br3}{RGB}{44,160,44}
+\definecolor{br4}{RGB}{214,39,40}
+\definecolor{br5}{RGB}{148,103,189}
+\definecolor{br6}{RGB}{140,86,75}
+\tcolorboxenvironment{theorem}{sblock,colback=br1!5,colframe=br1!70}
+\tcolorboxenvironment{proposition}{sblock,colback=br1!5,colframe=br1!70}
+\tcolorboxenvironment{lemma}{sblock,colback=br1!5,colframe=br1!70}
+\tcolorboxenvironment{definition}{sblock,colback=black!3,colframe=black!40}
+\tcolorboxenvironment{assumption}{sblock,colback=black!3,colframe=black!40}
+\tcolorboxenvironment{example}{sblock,colback=br3!6,colframe=br3!70}
+\hypersetup{colorlinks=true,linkcolor=br1,citecolor=br3,urlcolor=br4}
+\begin{document}
+
+\title{\textbf{Solving the weekly schedule of the case study: improvements and their effects}}
+\author{L.\ Fiaschi \\ \small ETH Z\"urich \\ \small \texttt{lfiaschi@ethz.ch}}
+\date{\today}
+
+\maketitle
+\tableofcontents
+
+\section{Purpose}
+
+This report records each change to the model or to the solve of the weekly instance of the case study.
+For each change, it gives the problem, the principle behind the fix, the change itself and its effect.
+Each effect is a number measured in a run.
+The runs are Euler jobs, recorded in \texttt{EULER.md}, section ``Runs''.
+
+\paragraph{Terms.}
+\begin{itemize}
+\item \textbf{MILP} (mixed-integer linear program): an optimisation problem with linear rows, where some variables must be integer.
+\item \textbf{LP relaxation}: the MILP with the integer requirement dropped. Its optimal cost is a lower bound on the cost of every schedule.
+\item \textbf{Root node}: the first LP relaxation that branch and bound solves.
+\item \textbf{Branch and bound}: the search that splits the problem on one integer variable at a time and discards parts whose bound is too high.
+\item \textbf{Gap}: (best schedule $-$ lower bound) / best schedule.
+\item \textbf{Big-M constant}: a constant $M$ in a row of the form $x \le M y$ with $y$ binary. It switches the row on or off. A large $M$ makes the LP relaxation weak.
+\item \textbf{Warm start}: a schedule given to the solver before the search, as the first candidate.
+\end{itemize}
+
+\section{The instance}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{lY}
+\rowcolor{headgrey} \textbf{Item} & \textbf{Value} \\
+Fleet & 65 battery-electric buses of the VBZ garage Hardau: 15 HESS lighTram 10, 22 MAN 12 E, 28 MAN 18 E \\
+Lines & 8 \\
+Demand & 61 buses every week, so 4 buses are free each week \\
+Periods & weekly; 13 transitory weeks and 52 operating weeks \\
+Components per bus & 5: battery, inverter, three tire positions \\
+Cycles & battery and inverter: 10 cycles of the operating year \\
+Risk level & $\varepsilon = 10^{-3}$ \\
+Model size & 291,096 variables (132,080 binary); 599,001 linear rows (685,932 with the rows V1--V3) \\
+Solver & Gurobi 13.0 on 32 cores of the ETH Euler cluster \\
+\end{tabularx}
+\caption{The weekly instance.}
+\end{table}
+
+Costs are in EUR per week. The objective mode is the operating average.
+
+\section{The runs}
+
+\begin{table}[H]
+\centering
+\footnotesize
+\begin{tabularx}{\textwidth}{@{}l l Y l Y Y r@{}}
+\rowcolor{headgrey} \textbf{Job} & \textbf{Instance} & \textbf{Model and settings} & \textbf{Time limit} & \textbf{Root LP or bound (EUR/week)} & \textbf{Best schedule (EUR/week)} & \textbf{Nodes} \\
+24483964 & week65 & non-convex inverter rows, big-M $=\tau$ & 1 h & infeasible at the root & none & 1 \\
+24486013 & week65b & as before, tire start states below the cap & 1 h & 2,473 & none & 1 \\
+24495769 & week65b & as before, Gurobi option \texttt{fast}, greedy warm start & 4 h & bound 3,116 (root LP 2,473) & none & 2,465 \\
+24568474 & week65c & linear rows, damage in percent of its limit, tight big-M & 20 min & 2,684 & none & 1 \\
+24742304 & week65c & as before, symmetry handling O1 and O2 & 20 min & 2,684 & none & 1 \\
+24742306 & week65d & as before, rotation warm start, O1 and O2 & 20 min & 2,549 & 34,219 (gap 92.6 \%) & 1 \\
+24749498, 24749505 & week65d & root LP only, without and with V1--V3 & -- & 2,549 and 11,040 & -- & -- \\
+24752121 & week65d & V1--V3, rotation warm start, O1 and O2 & 20 min & 11,040 & 34,488 (gap 68.0 \%) & 1 \\
+\end{tabularx}
+\caption{The runs. Here $\tau$ is the damage limit of a component.}
+\end{table}
+
+The instances week65b, week65c and week65d differ only as the improvements below describe.
+
+\section{The improvements}
+
+\subsection{I1. Initial tire states below the cap}
+
+\begin{itemize}
+\item \textbf{Problem.} 13 buses started with tire sets above their reliability cap (0.396 of the limit at $\varepsilon = 10^{-3}$). Each needed a depot week in week 1, but only 4 buses are free. The model was infeasible at the root (job 24483964).
+\item \textbf{Principle.} A state above the cap must be removed on the first day. The depot capacity forbids it.
+\item \textbf{Change.} The generator staggers the tire start states at 0, 0.2, 0.4, 0.6 and 0.8 of the cap.
+\item \textbf{Effect.} The relaxation became feasible (job 24486013).
+\end{itemize}
+
+\subsection{I2. Linear reliability rows}
+
+\begin{itemize}
+\item \textbf{Problem.} The exact Hoeffding row of the inverter is a non-convex quadratic constraint. The model had 34,645 bilinear rows, and Gurobi reported ``Solving non-convex MIQCP to global optimality''.
+\item \textbf{Principle.} The tangent of the Hoeffding row is a Chernoff row with a fixed parameter $s$ (scoping document, Proposition ``Hoeffding tangent''). It is a valid bound. It is exact at the point where the exact row binds on a typical trajectory. The parameter is $s = 2\kappa/(\tau - \mu^*)$.
+\item \textbf{Change.} The generator gives the inverter the Chernoff row. The model became a MILP.
+\item \textbf{Effect.} 0 quadratic rows (job 24568474).
+\end{itemize}
+
+\subsection{I3. Damage in percent of its limit}
+
+\begin{itemize}
+\item \textbf{Problem.} The coefficients ranged from $1.9\times 10^{-9}$ to $18.4$ (ratio $10^{10}$). The smallest were squared supports of the Hoeffding rows. They were below the feasibility tolerance of Gurobi ($10^{-6}$), so the solver could not see them.
+\item \textbf{Principle.} The Chernoff row merges these terms into one increment. Measuring every damage in percent of its own limit makes the absolute tolerances mean the same for every component.
+\item \textbf{Change.} The units of the generator.
+\item \textbf{Effect.} The range is now $6.3\times 10^{-3}$ to $176$ (ratio $2.8\times 10^{4}$). After I5 the largest coefficient is at most 461.
+\end{itemize}
+
+\subsection{I4. Tight big-M constants (spec version 1.3)}
+
+\begin{itemize}
+\item \textbf{Problem.} The big-M constant of a mean was the limit $\tau$. The reliability row keeps the state below its cap (0.28\,$\tau$ for the battery, 0.40\,$\tau$ for the tires). A large constant lets fractional interventions relax the rows at a low cost. The old constants were also invalid where the off-mission increments are positive.
+\item \textbf{Principle.} $M_s = \max(s_0, s_{\mathrm{new}}, \bar s_{\mathrm{row}}) + {}$ the largest off-mission increment. An intervention day is a depot day, so its increment is the off-mission one.
+\item \textbf{Change.} Spec version 1.3, equation \texttt{a\_mmu}.
+\item \textbf{Effect}, together with I2 and I3. Fractional binaries at the root fell from 43,198 to 5,081. The root LP rose from 2,473 to 2,684 (jobs 24486013 and 24568474).
+\end{itemize}
+
+\subsection{I5. Independent days in the weekly inverter budget}
+
+\begin{itemize}
+\item \textbf{Problem.} The support of a week was one worst week. The Hoeffding budget of a week was too large, and the row was too conservative.
+\item \textbf{Principle.} The days of a week are independent terms (decision of the project). The budget of a week is the sum of the squared daily widths, $\rho_j b_w^2$, with $\rho_j$ between $1/7$ and $1$ (0.143 to 0.20 on our lines).
+\item \textbf{Change.} The generator (instance week65d).
+\item \textbf{Effect.} The exact bound binds at 97 \% of the limit for the HESS buses and at 92 \% for the MAN buses. Before, it bound at 92 \% and 80 \%.
+\end{itemize}
+
+\subsection{I6. A feasible schedule by construction}
+
+\begin{itemize}
+\item \textbf{Problem.} No run found a schedule. The greedy warm start broke the yearly loop at 222 cells. Fixing its binaries left an infeasible model.
+\item \textbf{Principle.} A periodic depot rotation: 4 lanes, 3 depot visits per bus per year, at most 18 weeks apart. Tires are replaced at every visit. The battery is repaired at every visit. The inverter is replaced before its cap. At most 3 articulated buses are away in any week.
+\item \textbf{Change.} The script \texttt{case\_study/scripts/instance/rotation\_start.py}.
+\item \textbf{Effect.} A feasible schedule at 34,488 EUR per week. The validators of the library accept it. It proves that the instance is feasible. Gurobi improved it to 34,219 in 20 minutes (job 24742306).
+\end{itemize}
+
+\subsection{I7. Symmetry handling, O1 and O2 (spec version 1.4)}
+
+\begin{itemize}
+\item \textbf{Problem.} The 65 buses form 15 classes of identical buses (bus type and tire start level). Every schedule has about $10^{25}$ copies with the same cost.
+\item \textbf{Principle.} O1 is the symmetry detection of Gurobi (parameter \texttt{Symmetry} $= 2$). O2 adds one ordering row per pair of neighbours $a$, $a+1$ in a class: $f(i_a) \ge f(i_{a+1})$, where $f$ is the weighted number of depot weeks. Swapping identical buses keeps the cost, so the rows remove no optimal value.
+\item \textbf{Change.} Spec version 1.4 (50 rows in the instance).
+\item \textbf{Effect.} No measurable effect on the bound or on the schedules. The search never left the root node, and symmetry handling does not act there. The root LP took 88 s instead of 294 s in one run. One run is not conclusive.
+\end{itemize}
+
+\subsection{I8. Rows V1--V3 that tighten the relaxation (spec version 1.5)}
+
+\begin{itemize}
+\item \textbf{Problem.} The relaxation paid nothing for repairs. A bus could be about 6 \% in the depot each week and count as ``6 \% repaired''. This removed all its wear at no repair cost. The bound was 2,549, against a best schedule of 34,219.
+\item \textbf{Principle.} Three valid rows. None cuts a schedule with binary values, so the optimum does not change.
+  \begin{itemize}
+  \item V1 gives the repair binary a smaller big-M constant: $(1-a)S_s$ plus the largest off-mission increment. A repair removes at most the share $1-a$ of the state.
+  \item V2, $s_k \ge a\, s_{k-1} - M_s x^r_k$, forbids a drop below the factor $a$ without a replacement.
+  \item V3, $z_k \ge \mu_{k-1} - \mu_k - M_\mu x^r_k$, charges the repair cost on any drop that no replacement explains.
+  \end{itemize}
+\item \textbf{Change.} Spec version 1.5, run option \texttt{relaxation\_rows}.
+\item \textbf{Effect.} The root LP rose from 2,549 to 11,040 (4.3 times; jobs 24749498 and 24749505). The gap of the 20-minute solve fell from 92.6 \% to 68.0 \% (job 24752121).
+\item \textbf{What is left.} The relaxation still chooses fractional replacements over repairs. Only 4 buses are free per week. A replacement removes up to 39.6 \% of the limit of a tire set per unit of depot time. A repair removes at most 7.9 \%.
+\end{itemize}
+
+\section{What remains, and the next round}
+
+\begin{itemize}
+\item In all four 20-minute runs, the search stayed at the root node (1 node). The bound is now informative. The next step is to make the search branch and to improve the start.
+\end{itemize}
+
+\paragraph{Prepared for the next round (spec version 1.6, not yet run).}
+\begin{itemize}
+\item \textbf{Branching priorities} (Gurobi attribute \texttt{BranchPriority}): replacement 30, repair 20, depot 10, mission 0.
+  \begin{itemize}
+  \item Fixing a replacement binary removes exactly the fractional replacements that keep the bound low.
+  \item Branching on mission binaries moves the bound little, because buses of one type are nearly interchangeable.
+  \item Once the depot and intervention binaries are fixed, the rest is close to a weekly assignment.
+  \end{itemize}
+\item \textbf{Partition heuristic} (attribute \texttt{Partition} by bus type or by quarter of the year, parameter \texttt{PartitionPlace}). It re-optimises one part while the others stay at the incumbent schedule.
+\item \textbf{ImproveStartTime} of Gurobi 13. It stops the root work and moves to improving the start.
+\end{itemize}
+
+\paragraph{Proposed, not decided.}
+\begin{itemize}
+\item V4: a yearly wear balance row per cell, so that the rounding cuts of Gurobi can conclude, for example, ``at least 2 replacements of this tire set per year''.
+\end{itemize}
+
+\paragraph{Longer term.}
+\begin{itemize}
+\item Decomposition: Benders, or column generation with one yearly plan per bus. Gurobi 13 has no automatic decomposition, only the callbacks to build one. The source is the file \texttt{records/gurobi13\_reading.md}.
+\end{itemize}
+
+\end{document}

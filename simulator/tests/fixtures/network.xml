@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<network>
+  <nodes>
+    <node id="n0" x="0" y="0" z="400.0"><attributes><attribute name="p">1</attribute></attributes></node>
+    <node id="n1" x="1000" y="0" z="410.0"/>
+    <node id="n2" x="1800" y="0" z="405.0"/>
+    <node id="n3" x="2300" y="0" z="405.0"/>
+    <node id="n4" x="4000" y="0"/>
+    <node id="m0" x="4000" y="100" z="390.0"/>
+    <node id="m1" x="3400" y="100" z="396.0"/>
+    <node id="m2" x="3000" y="100" z="394.0"/>
+    <node id="m3" x="2500" y="100" z="394.0"/>
+    <node id="m4" x="0" y="100" z="403.0"/>
+  </nodes>
+  <links capperiod="01:00:00">
+    <link id="l1" from="n0" to="n1" length="1000" freespeed="10" permlanes="2.0" modes="bus"><attributes><attribute name="osm:way:highway" class="java.lang.String">primary</attribute></attributes></link>
+    <link id="l2" from="n1" to="n2" length="800" freespeed="8" permlanes="1.0" modes="bus"/>
+    <link id="l3" from="n2" to="n3" length="500" freespeed="5" permlanes="0.5" modes="bus"/>
+    <link id="l4" from="n3" to="n4" length="700" freespeed="7" permlanes="1.0" modes="bus"><attributes><attribute name="speedFactor" class="java.lang.Double">0.5</attribute><attribute name="traffic_light" class="java.lang.Boolean">true</attribute></attributes></link>
+    <link id="l5" from="m0" to="m1" length="600" freespeed="10" permlanes="1.0" modes="bus"><attributes><attribute name="traffic_light" class="java.lang.Boolean">false</attribute><attribute name="speedFactor" class="java.lang.Double">1.2</attribute></attributes></link>
+    <link id="l6" from="m1" to="m2" length="400" freespeed="8" permlanes="1.0" modes="bus"/>
+    <link id="l7" from="m2" to="m3" length="500" freespeed="10" permlanes="1.0" modes="bus"/>
+    <link id="l8" from="m3" to="m4" length="900" freespeed="9" permlanes="1.0" modes="bus"/>
+    <link id="l9" from="n0" to="n1" length="100" freespeed="10" permlanes="1.0" modes="car"/>
+  </links>
+</network>

@@ -1,0 +1,10 @@
+departure_id,route_id,order,link_id,t_enter_s,t_leave_s
+d1,RA,1,L1,3600,3660
+d1,RA,2,L2,3680,3735
+d1,RA,3,L3,3735,3785
+d2,RB,1,L1,3900,3960
+d2,RB,2,L2,3980,4035
+d2,RB,3,L4,4035,4050
+d3,RA,1,L1,7300,7362
+d3,RA,2,L2,7382,7442
+d3,RA,3,L3,7442,7492
