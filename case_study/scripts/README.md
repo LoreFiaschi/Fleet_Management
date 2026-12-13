@@ -26,6 +26,12 @@ that the numbers of the dossiers can be rebuilt. The dossiers cite them under th
 | `depot_choice/assess.py` | `zurich_depot_and_lines.md`, section 8 | the mean increments per bus-day and per km of every line of the three depots, and their spread (10 Dec 2026) |
 | `depot_choice/table_rows.py` | `zurich_depot_and_lines.md`, section 8 | the rows of the scoping table of the case-study lines, from the output of `assess.py` |
 | `instance/build_instance.py` | `instance_design.md` | the input file of the case study (YAML, JSON or HDF5), its report and the checks without Gurobi: `load_config`, the greedy warm start and the structural validator (11 Dec 2026) |
+| `instance/README.md` | `instance_design.md` | the manual of the input generator, the solver script and the depot-rotation start: arguments, units, weekly mode |
+| `instance/rotation_start.py` | `instance_design.md` | a periodic depot-rotation schedule for the weekly instance, written as a warm-start source with a report; needs numpy and scipy only |
+| `instance/symmetry_classes.py` | `../../records/symmetry_options.md` | the classes of identical buses of an input (buses equal in every bus-indexed array) and the order of their symmetry group |
+| `instance/solve_case.py` | `instance_design.md` | solves one case-study input with `fleet_management` (Gurobi needed), runs the structural validator on the result, optional IIS and warm start |
+| `instance/run_case.sbatch` | `instance_design.md` | the Slurm job that runs `solve_case.py` on one input on Euler |
+| `weather/weekly_temperature.py` | `instance_design.md` | the weekly air temperature of Zurich / Fluntern from the MeteoSwiss daily means, 2016-2025 by default; its output has the form of `data/zurich_weekly_temperature.csv` |
 | `bus_types/best_buses.py` | `bus_types.md` | the electric buses in the Swiss vehicle stock file `BEST_ANDERE.txt`, with statistics of the registered empty mass per type approval |
 | `bus_types/tg_buses.py` | `bus_types.md` | the electric bus type approvals of the file `TG-Automobil.txt`: a summary row per approval and the full fields, with counts by brand |
 | `bus_types/tg_compact.py` | `bus_types.md` | a compact listing of the electric bus type approvals, from the full output of `tg_buses.py` |

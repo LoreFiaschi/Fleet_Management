@@ -47,7 +47,7 @@ import numpy as np
 import gurobipy as gp
 from gurobipy import GRB
 
-from fleet_management.config import off_profile
+from fleet_management.config import off_profile, symmetry_relabel
 
 
 # ===========================================================================
@@ -111,6 +111,7 @@ class FleetModel:
     profiles: dict                         # key -> (operating, transitory or None)
     d: np.ndarray                          # trains per mission and day (M, T), cfg.d
     cycles: Optional[np.ndarray] = None    # (F, L) int64, cycles C_il of each cell; None means 1
+    symmetry_classes: list = field(default_factory=list)   # classes of identical trains (cfg)
     # --- filled by the helpers of the builders' prepare hooks ---
     state_vars: dict = field(default_factory=dict)    # q -> {(i, l, k): Var}
     anchor_vars: dict = field(default_factory=dict)   # q -> {(i, l, k): Var}, ard1 cells
@@ -441,8 +442,12 @@ def apply_binary_warm_start(ctx: FleetModel, source: dict | None, mode: str = "s
     and for ``x``, ``m`` or ``r`` whose shape is not three axes with ``T'`` days.
     """
     _check_warm_start_mode(mode)
+    symmetric = bool((getattr(ctx, "opts", None) or {}).get("symmetry_breaking", False))
     if not source or source.get("x") is None:
-        return {"applied": False, "values": 0, "mode": None, "source_horizon": None}
+        report = {"applied": False, "values": 0, "mode": None, "source_horizon": None}
+        if symmetric:
+            report["symmetry_relabelled"] = 0
+        return report
     H1_src, H2_src = _source_horizon(source)
     _check_completion_time_limit(source)
     T_src = H1_src + H2_src
@@ -452,6 +457,11 @@ def apply_binary_warm_start(ctx: FleetModel, source: dict | None, mode: str = "s
             f"'x' of a warm-start source must have the shape (F', M'+1, {T_src}); "
             f"got {x_src.shape}."
         )
+    relabelled = 0
+    if symmetric:                       # spec, "Start, Hints and Completion"
+        days = [warm_start_day(k, ctx.H1, H1_src, H2_src) for k in range(ctx.T)]
+        source, relabelled = symmetry_relabel(source, ctx.symmetry_classes, days)
+        x_src = np.asarray(source["x"], dtype=float)
     m_src = None if source.get("m") is None else np.asarray(source["m"], dtype=float)
     r_src = None if source.get("r") is None else np.asarray(source["r"], dtype=float)
     for key, array in (("m", m_src), ("r", r_src)):
@@ -542,8 +552,11 @@ def apply_binary_warm_start(ctx: FleetModel, source: dict | None, mode: str = "s
                     set_value(ctx.nb[i, l, k], n_value)
                     values += 1
 
-    return {"applied": values > 0, "values": values, "mode": mode,
-            "source_horizon": [H1_src, H2_src]}
+    report = {"applied": values > 0, "values": values, "mode": mode,
+              "source_horizon": [H1_src, H2_src]}
+    if symmetric:
+        report["symmetry_relabelled"] = relabelled
+    return report
 
 
 def complete_binary_warm_start(
@@ -786,10 +799,10 @@ def build_context(cfg, opts: dict, model_name: str = "fleet_management") -> Flee
     for i in range(F):
         for l in range(L):
             for k in range(T):
-                mu_var[i, l, k].UB = float(cfg.tau[i, l])
+                mu_var[i, l, k].UB = float(cfg.range_mu[i, l])    # M_mu, Eq. a_mmu
             if len(extra_days[i, l]) > 0:                 # cycles 2, ..., C
                 mu_var.update(md.addVars([(i, l, k) for k in extra_days[i, l]],
-                                         lb=0.0, ub=float(cfg.tau[i, l]), name="mu"))
+                                         lb=0.0, ub=float(cfg.range_mu[i, l]), name="mu"))
 
     C_R = np.asarray(cfg.C_R, dtype=float)
     z_keys = [(i, l, k) for i in range(F) for l in range(L)
@@ -1251,6 +1264,23 @@ def add_depot_rows(ctx: FleetModel) -> None:
                              name=f"depot_{i}_{l}_{k}")
 
 
+def add_symmetry_rows(ctx: FleetModel) -> None:
+    """Order the trains of each class of identical trains by their depot days.
+
+    Eq. a_symmetry, spec "Symmetry-Breaking Rows": ``f_{i_a} >= f_{i_{a+1}}`` for the
+    consecutive members of each class, with ``f_i = sum_k (T + 1 - k) x[i, 0, k]`` over the
+    real days ``k = 1, ..., T`` (index ``k - 1`` in the code). Built only with the run option
+    ``symmetry_breaking``.
+    """
+    md, T = ctx.model, ctx.T
+    for members in ctx.symmetry_classes:
+        for a in range(len(members) - 1):
+            i, j = members[a], members[a + 1]
+            md.addConstr(gp.quicksum((T - k) * (ctx.x[i, 0, k] - ctx.x[j, 0, k])
+                                     for k in range(T)) >= 0,
+                         name=f"sym_{i}_{j}")
+
+
 def add_damage_penalty_rows(ctx: FleetModel, penalty_type: str) -> None:
     """Rows of the damage penalty ``u``, one per train and day; none if ``u`` is not built.
 
@@ -1670,6 +1700,7 @@ def build_fleet(cfg, opts: dict, model_name: str = "fleet_management") -> FleetM
         get_cell_builder(name)           # fails before any Gurobi object exists
 
     ctx = build_context(cfg, opts, model_name)
+    ctx.symmetry_classes = [list(members) for members in cfg.symmetry_classes]
 
     # per-model preparation (variables of the model's own quantities, solver flags)
     for name in present:
@@ -1684,6 +1715,8 @@ def build_fleet(cfg, opts: dict, model_name: str = "fleet_management") -> FleetM
     build_objective(ctx, cfg, opts)
     add_assignment_rows(ctx)
     add_depot_rows(ctx)
+    if opts.get("symmetry_breaking", False):
+        add_symmetry_rows(ctx)
     add_damage_penalty_rows(ctx, str(cfg.penalty_type))
 
     # per-cell blocks

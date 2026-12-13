@@ -33,9 +33,9 @@ Details: `records/project_history.md`, section "Commands".
 
 | Item | State |
 |---|---|
-| Specification | `spec/spec.tex`, version 1.0 |
+| Specification | `spec/spec.tex`, version 1.4 |
 | Scoping document | `scoping.tex`, restructured in the project-scoping layout; removed parts in `scoping_archive.tex` |
-| Case study | the VBZ garage Hardau (see above); dossiers, line tables and scripts in `case_study/` |
+| Case study | the VBZ garage Hardau (see above); dossiers, line tables and scripts in `case_study/`. A weekly instance (`case_study/scripts/instance/`, design in `case_study/instance_design.md`) has linear rows (inverter Chernoff row), damage in percent of its limit, and a rotation schedule as a feasible start; runs in `results/case_runs/` (git-ignored). The first solver solution is open (`Things to change.txt`, item "First feasible solve") |
 | Simulator for validating a schedule | planned, no code |
 | Merge of the branches `lore` and `main` | done; records in `archive/merge-2026/`, not a guide to the current code |
 
@@ -56,6 +56,6 @@ Details: `records/project_history.md`, section "Commands".
 | `spec/` | `spec.tex`, `references.bib` |
 | `case_study/` | the case study: dossiers, line tables, `scripts/` with its README |
 | `literature/` | local PDFs, git-ignored |
-| `records/` | the logs of the polish and `project_history.md` |
+| `records/` | the logs of the polish (`polish_*.md`), `project_history.md`, and `symmetry_options.md` (notes on the symmetries of the schedule, for the scoping document) |
 | `archive/merge-2026/` | records of the merge of `lore` and `main` |
 | `Things to change.txt` | the to-do list |

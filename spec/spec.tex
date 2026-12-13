@@ -30,7 +30,7 @@
 \pagestyle{fancy}
 \fancyhf{}
 \rhead{\textit{Fleet Management --- SDD}}
-\lhead{\textit{v1.2 $\cdot$ \today}}
+\lhead{\textit{v1.4 $\cdot$ \today}}
 \cfoot{\thepage}
 
 \definecolor{todo}{RGB}{180,0,0}
@@ -87,7 +87,7 @@
   \vspace{0.3cm}
   {\large Multi-Component Stochastic Degradation MILP\par}
   \vspace{1cm}
-  {\large Version 1.2 $\cdot$ \today\par}
+  {\large Version 1.4 $\cdot$ \today\par}
 \end{titlepage}
 \hypersetup{pageanchor=true}
 
@@ -579,6 +579,7 @@ An inverse Gaussian off-mission term has the same $\eta_{i\ell}$ as the mission 
 \optrow{\texttt{objective\_mode}}{string}{\texttt{total}}{\texttt{total}, \texttt{operating\_average} or \texttt{evaluation\_total} (Section~\ref{sec:objective})}
 \optrow{\texttt{evaluation\_horizon}}{integer}{none}{Evaluation horizon $E$; required if \texttt{objective\_mode} is \texttt{evaluation\_total}}
 \optrow{\texttt{progress\_interval\_seconds}}{number}{$5.0$}{Minimum time between two records of the progress report (Section~\ref{sec:output_reports})}
+\optrow{\texttt{symmetry\_breaking}}{flag}{\texttt{false}}{If \texttt{true}: the ordering rows of the classes of identical trains (Section~\ref{sec:symmetry})}
 \optrow{\texttt{relaxation\_warm\_start}}{flag}{\texttt{false}}{If \texttt{true} and no other warm start is applied, a relaxation start is computed (Section~\ref{sec:warm_starts})}
 \optrow{\texttt{relaxation\_time\_limit}}{number}{$60.0$}{Time limit of the relaxation start, in seconds}
 \optrow{\texttt{validation}}{mapping}{none}{Settings of the validators (Section~\ref{sec:validation_gamma}): \texttt{mode}, \texttt{repetitions}, \texttt{random\_seed}, \texttt{maximum\_schedule\_failure\_rate}, \texttt{confidence\_level}, \texttt{batch\_size}, \texttt{tolerance}; the key \texttt{tolerance} is the numerical tolerance of every check of the structural validator and of the Gamma validators (Section~\ref{sec:validation_tolerance}); \texttt{solve} does not read it}
@@ -658,7 +659,7 @@ A non-strict inequality $a \le b$ (or $a \ge b$) passes when it holds up to $10^
 
 \textbf{Natural ranges and replacement states.}
 \begin{itemize}[leftmargin=1.5em]
-  \item Every initial value ($\mu_0$, $v_0$, $R_0$, $K_0$) and every replacement value ($\mu^{\new}$, $v^{\new}$, $R^{\new}$, $K^{\new}$; only if \texttt{allow\_replacement} is \texttt{true}) lies in $[0, M_s]$, with the natural range $M_s$ of its state: $\tau$ for a mean; $V_{\max} = \tau^2/\bigl(\Phi^{-1}(1-\varepsilon)\bigr)^2$ for the variance at G and W cells; $\varepsilon\tau^2/(1-\varepsilon)$ at Ca cells; $\tau(\tau - 2c)/(2\kappa)$ at Be cells, with $c = \kappa b/3$ and $\kappa = \ln(1/\varepsilon)$; $2\tau^2/\kappa$ for $R$ at Ho cells; $s\tau - \kappa$ for $K$ at Ch cells (Sections~\ref{sec:dyn_gaussian} to~\ref{sec:dyn_rainflow}). Hence every starting anchor lies in its range.
+  \item Every initial value ($\mu_0$, $v_0$, $R_0$, $K_0$) and every replacement value ($\mu^{\new}$, $v^{\new}$, $R^{\new}$, $K^{\new}$; only if \texttt{allow\_replacement} is \texttt{true}) lies in $[0, \tau]$ for a mean and in $[0, \bar s_{\mathrm{row}}]$ for the other quantities (Eq.~\eqref{eq:a_mmu}): $V_{\max} = \tau^2/\bigl(\Phi^{-1}(1-\varepsilon)\bigr)^2$ for the variance at G and W cells; $\varepsilon\tau^2/(1-\varepsilon)$ at Ca cells; $\tau(\tau - 2c)/(2\kappa)$ at Be cells, with $c = \kappa b/3$ and $\kappa = \ln(1/\varepsilon)$; $2\tau^2/\kappa$ for $R$ at Ho cells; $s\tau - \kappa$ for $K$ at Ch cells (Sections~\ref{sec:dyn_gaussian} to~\ref{sec:dyn_rainflow}). Hence every starting anchor lies in its range.
   \item If \texttt{allow\_replacement} is \texttt{true}, the replacement state $(\mu^{\new}, v^{\new}, R^{\new}, K^{\new})$ of every cell satisfies every row that holds on a replacement day, in the form built at the cell: the reliability row in the form of \texttt{reliability\_impl} (for \texttt{pwl}, the cap of the segment that contains $\mu^{\new}$), its side row, and $v^{\new} \le V^{\mathrm{user}}_{\max,i\ell}$ where \texttt{v\_max\_user} is given (Sections~\ref{sec:dyn_gaussian} to~\ref{sec:dyn_rainflow} and~\ref{sec:linear_forms}).
 \end{itemize}
 
@@ -693,7 +694,7 @@ A non-strict inequality $a \le b$ (or $a \ge b$) passes when it holds up to $10^
   \item Be: $v^{\inc}_{i\ell jk} \le (b^{\inc}_{i\ell jk})^2/4$ for every mission $j$ and day $k$, $v_{0} \le (b^{0})^2/4$ and, if \texttt{allow\_replacement} is \texttt{true}, $v^{\new} \le (b^{\new})^2/4$.
   \item Be: $\tau_{i\ell} > 2\kappa\, b_{i\ell}/3$, with $\kappa = \ln(1/\varepsilon_{i\ell})$ and $b_{i\ell}$ the support constant of Section~\ref{sec:dyn_rainflow}.
   \item Be with the form \texttt{tangent}: $\texttt{tangent\_ref}\cdot\tau_{i\ell} < \sqrt{\tau_{i\ell}\,(\tau_{i\ell} - 2c_{i\ell})}$, with $c_{i\ell} = \kappa\, b_{i\ell}/3$; Be with the form \texttt{pwl}: $\tau_{i\ell}/(2P) < \sqrt{\tau_{i\ell}\,(\tau_{i\ell} - 2c_{i\ell})}$, with $P = \texttt{pwl\_points}$.
-  \item Ch: \texttt{s\_chernoff} is given and $s_{i\ell} > \ln(1/\varepsilon_{i\ell})/\tau_{i\ell}$.
+  \item Ch: \texttt{s\_chernoff} is given and $s_{i\ell} > \ln(1/\varepsilon_{i\ell})/\tau_{i\ell}$. Every CGF is at least $s$ times its mean (Jensen's inequality), up to a relative tolerance of $10^{-9}$: \texttt{cgf} $\geq s\,$\texttt{mu} and \texttt{cgf\_off} $\geq s\,$\texttt{mu\_off} at every mission and day of both phases, $K_0 \geq s\,\mu_0$, and $K^{\new} \geq s\,\mu^{\new}$ if \texttt{allow\_replacement} is \texttt{true}.
   \item Ch: $K^{\inc}_{i\ell jk} \ge s_{i\ell}\,\mu^{\inc}_{i\ell jk}$ for every mission $j$ and day $k$, $K_{0} \ge s\,\mu_{0}$, at \texttt{ard1} cells $g^{K}_{0} \ge s\,g^{\mu}_{0}$, and, if \texttt{allow\_replacement} is \texttt{true}, $K^{\new} \ge s\,\mu^{\new}$.
 \end{itemize}
 
@@ -728,7 +729,7 @@ $x^r_{i\ell k}$ & $F \times L \times T$, binary & cells with \texttt{allow\_repl
   1 if component $\ell$ of train $i$ is replaced on day $k$ \\
 $n_{i\ell k}$ & binary & cells with \texttt{encoding = "indicator"} &
   1 on a day without intervention, Eq.~\eqref{eq:a_ind_sum} \\
-$\mu_{i\ell k}$ & continuous, $[0, \tau_{i\ell}]$ & every cell &
+$\mu_{i\ell k}$ & continuous, $[0, M_\mu]$ (Eq.~\eqref{eq:a_mmu}) & every cell &
   tracked mean degradation \\
 $v_{i\ell k}$ & continuous, $[0, M_v]$ & cells whose model or bound tracks a variance &
   tracked variance \\
@@ -854,6 +855,21 @@ At a cell with \texttt{allow\_replacement = false} the row reads $x^m_{i\ell k} 
 Several components of one train may receive interventions on the same depot day; a
 component without an intervention keeps its state.
 
+\subsection{Symmetry-Breaking Rows}
+\label{sec:symmetry}
+
+Built only if the run option \texttt{symmetry\_breaking} is \texttt{true}.
+
+\textbf{Classes.} Two trains $i \neq i'$ are \emph{identical} if every input whose first index is the train has equal values at $i$ and $i'$: \texttt{eligible}, every cell value, every profile of both phases (operating, transitory, off-mission), the initial state, the replacement state, the flags and \texttt{cycles} (Section~\ref{sec:inputs}); \texttt{NaN} equals \texttt{NaN}. Identity is an equivalence; its classes with at least two trains are the \emph{classes of identical trains}. \texttt{load\_config} computes them once and stores them as lists of train indices in increasing order.
+
+\textbf{Rows.} Let $w_k = T + 1 - k$ for $k = 1, \ldots, T$, and $f_i = \sum_{k=1}^{T} w_k\, x_{i0k}$. For every class $(i_1 < i_2 < \cdots < i_n)$ and $a = 1, \ldots, n-1$:
+\begin{equation}
+  f_{i_a} \;\geq\; f_{i_{a+1}} .
+  \label{eq:a_symmetry}
+\end{equation}
+Swapping two identical trains maps a feasible schedule to a feasible schedule of equal cost, so sorting the trains of each class by $f$ keeps an optimal schedule: the rows remove no optimal value. The rows use only the depot binaries $x_{i0k}$, which the cycles of a cell share (Section~\ref{sec:cycles}).
+
+
 \subsection{Repair Laws}
 \label{sec:repair_laws}
 
@@ -964,11 +980,18 @@ cell and day, and Gurobi indicator constraints:
   \item \textbf{Reference trajectory} $\zeta$ of a schedule: the values of the rows of this section with every inequality replaced by an equality, from the initial values, the starting anchors and the replacement values. In $\zeta$ the variable $y^s$ equals $s_{H_1}$, and $y^{g,s}$ equals $g^s_{H_1}$.
 \end{itemize}
 
-\textbf{Natural ranges} $M_s$ (big-M constants): $\tau_{i\ell}$ for a mean;
-$V_{\max}$ for a Gaussian or Wiener variance; $V^{\mathrm{C}}$ or $V^{\mathrm{B}}$ for
-a rainflow variance (Cantelli or Bernstein); $2\tau^2/\kappa$ for $R$;
-$s_{i\ell}\tau - \kappa$ for $K$ (Section~\ref{sec:dyn_rainflow}). An anchor has the
-range of its quantity.
+\textbf{Natural ranges} $M_s$ (big-M constants). For every tracked quantity $s$ of a cell,
+\begin{equation}
+  M_s = \max\bigl(s_0,\; s^{\new},\; \bar s_{\mathrm{row}}\bigr) + \widehat{\delta s}^{\off},
+  \label{eq:a_mmu}
+\end{equation}
+where $s^{\new}$ counts only if \texttt{allow\_replacement} is \texttt{true}, $\widehat{\delta s}^{\off}$ is the largest off-mission increment of $s$ at the cell (both phases; $0$ without off-mission increments), and $\bar s_{\mathrm{row}}$ is the largest value of $s$ that the rows of the cell allow on a day $k \geq 1$:
+\begin{itemize}[leftmargin=1.5em, nosep]
+  \item mean: $\bar\mu$ of Eq.~\eqref{eq:ig_row} (IG); $A_1(\beta^*\tau, \varepsilon)/\beta^*$ of Eq.~\eqref{eq:gm_row} (Ga); $\varepsilon\tau$ (Mk); $\tau - \kappa/s$ (Ch, because $K_k \geq s\,\mu_k$); the bound $\bar\mu_{\mathrm{side}}$ of the side row (G, W, Ca, Ho, Be);
+  \item variance: $V_{\max}$ (G, W); $V^{\mathrm{C}}$ (Ca) or $V^{\mathrm{B}}$ (Be);
+  \item $R$: $2\tau^2/\kappa$ (Ho); $K$: $s_{i\ell}\tau - \kappa$ (Ch) (Section~\ref{sec:dyn_rainflow}).
+\end{itemize}
+An intervention day is a depot day (Eq.~\eqref{eq:a_depot}), so its increment is the off-mission increment. Hence the carry row~\eqref{eq:a_bigm_carry} is slack on every intervention day, and the repair, replacement and anchor rows are slack when their binary is off. An anchor has the range of its quantity.
 
 \subsection{Replacement}
 \label{sec:replacement}
@@ -2429,6 +2452,8 @@ A binary variable that these values fix through its defining rows (the selector 
 
 \subsection{Start, Hints and Completion}
 \label{sec:warm_start_modes}
+
+If \texttt{symmetry\_breaking} is \texttt{true}, the source is relabelled before the mapping: inside each class of identical trains (Section~\ref{sec:symmetry}), the trains of the source are sorted by $f$ of Eq.~\eqref{eq:a_symmetry}, computed on the depot binaries of the source after the day mapping (Section~\ref{sec:warm_map}), with the weights $w_k$ of the model, in non-increasing order, with ties kept in index order. All the arrays of a train move together. The report gives the number of trains that moved (\texttt{symmetry\_relabelled}).
 
 \tabstart{p{3.4cm}p{11.6cm}}{Mode & Effect}
 \rejrow{\texttt{"start"}}{sets \texttt{Start} of every mapped variable; continuous variables get no value. The completion runs if the source requests it}

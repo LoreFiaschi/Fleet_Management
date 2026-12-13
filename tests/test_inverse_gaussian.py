@@ -191,5 +191,8 @@ def test_free_schedule():
     out = base.solve_mixed(cfg)
     assert out["status"] == "optimal"
     assert (out["mu"] <= _MU_BAR + 1e-6).all()
-    for key in ("mu", "g_mu"):
-        assert (out[key][:, :, cfg.T - 1] <= out[key][:, :, cfg.H1 - 1] + 1e-6).all()
+    # Loop rows of the spec (Eqs. a_start, a_loop): s_{H1} <= y^s and s_T <= y^s, for the mean
+    # (y_mu) and, under ARD1, for its anchor (y_g_mu).
+    for key, start in (("mu", "y_mu"), ("g_mu", "y_g_mu")):
+        assert (out[key][:, :, cfg.H1 - 1] <= out[start] + 1e-6).all()
+        assert (out[key][:, :, cfg.T - 1] <= out[start] + 1e-6).all()

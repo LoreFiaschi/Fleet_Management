@@ -10,10 +10,12 @@ Usage:
         [--inverter-price-si 6600] [--inverter-price-sic 11800] [--epsilon 1e-3] [--spare-buses 0] [--no-check]
     python build_instance.py --period week --H1 13 --out instance.h5 [--cycles-long 10]    (spec version 1.2)
 
-Component order (L = 5): 0 battery (Gamma), 1 inverter (rainflow, Hoeffding), 2 tires steer, 3 tires drive 1,
+Component order (L = 5): 0 battery (Gamma), 1 inverter (rainflow, Chernoff), 2 tires steer, 3 tires drive 1,
 4 tires drive 2 (inverse Gaussian). Mission order (M = 8): lines 31, 89, 70, 67, 83, 99, 76, 42.
 Day period: day k has the day type (k - 1) mod 7: 0-4 weekday, 5 Saturday, 6 Sunday; day 1 is a Monday.
 Week period: H2 = 52; operating week h is week h of the year; transitory week t is week 52 - H1 + t of the year before.
+Units: every damage is written in percent of its own limit (tau = 100 at every cell); the inverter cells use the
+rainflow Chernoff row with a fixed parameter s per bus type (report, section "Units and the inverter row").
 
 The formulas of the grade factor and of the power-cycling life are copied from
 `scripts/inverter/sic_params.py` (nf, grade) and the grade of a line from `scripts/depot_choice/assess.py`
@@ -64,6 +66,7 @@ TYPES = [
          inv="Si", drive_tire="R", axles=2, shares=(0.30, 0.35, 0.35)),
 ]
 USABLE_SHARE = 0.65
+PCT = 100.0                                     # every damage is written in percent of its own limit (tau = 100)
 SPARE_TYPE = 2                                  # the extra buses of --spare-buses are MAN 18 E
 RESTRICTED_LINES = ("31", "83")                 # only the MAN 18 E may serve them (design s. 1)
 
@@ -145,8 +148,29 @@ def k_efc(chem, dod):
     return float(np.interp(dod, *K_EFC_NMC_POINTS))      # constant outside [0.4, 0.8]
 
 
+def _round9(x):
+    return float(f"{float(x):.9g}")
+
+
+def _round_up9(x):
+    """x rounded up to 9 significant digits."""
+    r = _round9(x)
+    if r >= x or x == 0:
+        return r
+    return float(f"{r + 10.0 ** (math.floor(math.log10(abs(x))) - 8):.9g}")      # one unit of the 9th digit
+
+
 def fnum(x):
     return float(x) if x not in ("", None, "-") else 0.0
+
+
+def rho_week(km_wd, km_sa, km_su):
+    """rho_j = (5 km_wd^2 + km_sa^2 + km_su^2) / (5 km_wd + km_sa + km_su)^2, 1/7 <= rho_j <= 1.
+
+    The seven days of a week are independent terms of the inverter damage; day d has width f m_d with m_d
+    proportional to its km per bus, so the Hoeffding budget of the week is sum_d b_d^2 = rho_j b_w^2.
+    """
+    return (5.0 * km_wd ** 2 + km_sa ** 2 + km_su ** 2) / (5.0 * km_wd + km_sa + km_su) ** 2
 
 
 def read_lines():
@@ -168,6 +192,8 @@ def read_lines():
         n_wd = max(1, out[ln]["n"][0])
         # km per bus-week K_j (design s. 8.1): the weekday buses serve the line all week
         out[ln]["K"] = (5.0 * fnum(r["veh_km_wd"]) + fnum(r["veh_km_sa"]) + fnum(r["veh_km_su"])) / n_wd
+        # the days of a week are independent terms: Hoeffding budget of the week = rho_j b_w^2
+        out[ln]["rho"] = rho_week(fnum(r["veh_km_wd"]) / n_wd, fnum(r["veh_km_sa"]) / n_wd, fnum(r["veh_km_su"]) / n_wd)
         x = G_ACC * theta_up / A_STOP
         out[ln]["x"] = x
         out[ln]["G"] = {"Si": grade(DT_REF["Si"], x, K_THICKNESS["Si"]),
@@ -350,7 +376,6 @@ def build(args):
     model, bound, rho, tau, mu0 = cell(), cell(), cell(), cell(), cell()
     c_rep, c_r, eta, gbeta, allow_rep, allow_repl, mu_off = cell(), cell(), cell(), cell(None), cell(), cell(), cell(0.0)
     gbeta_off = cell()
-    support_scale = cell()                                                # inverter support factor
     inert = np.zeros((F, L), dtype=bool)
     for i, k in enumerate(type_of):
         t = TYPES[k]
@@ -369,12 +394,11 @@ def build(args):
         allow_repl[i, BAT] = bool(args.allow_battery_replacement)
         # inverter
         model[i, INV] = "rainflow"
-        bound[i, INV] = "hoeffding"
+        bound[i, INV] = "chernoff"
         tau[i, INV] = INV_TAU[t["inv"]]
         rho[i, INV] = 1.0
         c_rep[i, INV] = args.inverter_price_si if t["inv"] == "Si" else args.inverter_price_sic
         c_r[i, INV] = 0.0
-        support_scale[i, INV] = INV_SUPPORT[t["inv"]]
         mu0[i, INV] = min(INV_MU0_MAX_SHARE * INV_TAU[t["inv"]],
                           years_weeks * weekday_mean_over_eligible(k, INV))
         allow_rep[i, INV] = False
@@ -399,15 +423,42 @@ def build(args):
             allow_rep[i, c] = True
             allow_repl[i, c] = True
 
-    # ---- profiles
+    # ---- units (change of units: every damage in percent of its own limit, tau = 100)
+    cfac = np.ones((F, L))                                                # c_il = 100 / tau_il (tau in the original units)
+    for i in range(F):
+        for c in range(L):
+            cfac[i, c] = PCT / float(tau[i, c])
+    cfac_type = {(k, c): cfac[type_of.index(k), c] for k in range(len(TYPES)) for c in range(L)}
+
+    # ---- inverter row: Chernoff with the Hoeffding-lemma CGF and a fixed s (original units first)
+    kappa = math.log(1.0 / eps)
+    inv_info = {}
+    for k, t in enumerate(TYPES):
+        i0 = type_of.index(k)
+        ok = [j for j in range(M) if elig[i0, j]]
+        m_w = tab[(k, INV)][ok][:, op_cols]                               # eligible missions x operating periods
+        b_w = m_w * INV_SUPPORT[t["inv"]]
+        rho_ok = np.array([lines[LINES[j]]["rho"] if week else 1.0 for j in ok])[:, None]
+        a = float(np.mean(rho_ok * b_w ** 2) / np.mean(m_w))              # a = mean(B_w) / mean(m_w)
+        tau_k = float(tau[i0, INV])
+        x = (-a + math.sqrt(a * a + 8.0 * a * tau_k / kappa)) / (4.0 / kappa)      # tau - mu_star
+        mu_star = tau_k - x
+        s = 2.0 * kappa / x
+        c_k = cfac_type[(k, INV)]
+        inv_info[k] = dict(a=a, mu_star=mu_star, s=s, s_pct=s * tau_k / PCT, c=c_k, tau=tau_k, kappa=kappa)
+
+    # ---- profiles (in percent units)
     def profile(cols):
         mu = np.zeros((F, L, M, len(cols)))
-        sup = np.full((F, L, M, len(cols)), np.nan)
+        cgf = np.full((F, L, M, len(cols)), np.nan)
         for i, k in enumerate(type_of):
             for c in range(L):
-                mu[i, c] = tab[(k, c)][:, cols]
-            sup[i, INV] = mu[i, INV] * INV_SUPPORT[TYPES[k]["inv"]]
-        return mu, sup
+                mu[i, c] = tab[(k, c)][:, cols] * cfac[i, c]
+            s_p = inv_info[k]["s_pct"]
+            b = mu[i, INV] * INV_SUPPORT[TYPES[k]["inv"]]                # support width in percent
+            rho = np.array([lines[ln]["rho"] if week else 1.0 for ln in LINES])[:, None]   # budget B = rho b^2
+            cgf[i, INV] = s_p * mu[i, INV] + s_p ** 2 * rho * b ** 2 / 8.0   # Hoeffding's lemma
+        return mu, cgf
 
     def demand(cols):
         """d_jk per entry: the day type of the day (day), n_j_wd every week (week)."""
@@ -415,8 +466,29 @@ def build(args):
             return np.array([[lines[ln]["n"][0]] * len(cols) for ln in LINES], dtype=int)
         return np.array([[lines[ln]["n"][dt] for dt in cols] for ln in LINES], dtype=int)
 
-    mu_op, sup_op = profile(op_cols)
+    mu_op, cgf_op = profile(op_cols)
     d_op = demand(op_cols)
+
+    # ---- cell arrays in percent units; the originals stay in `orig` for the report and the tests
+    orig = dict(tau=tau.copy(), mu0=mu0.copy(), c_r=c_r.copy(), gbeta=gbeta.copy(), gbeta_off=gbeta_off.copy())
+    s_ch, cgf0, cgf_new = cell(), cell(), cell()
+    for i, k in enumerate(type_of):
+        for c in range(L):
+            f_ = cfac[i, c]
+            mu0[i, c] = mu0[i, c] * f_
+            c_r[i, c] = c_r[i, c] / f_
+            if gbeta[i, c] is not None:
+                gbeta[i, c] = gbeta[i, c] / f_
+            if gbeta_off[i, c] is not None:
+                gbeta_off[i, c] = gbeta_off[i, c] / f_
+            mu_off[i, c] = mu_off[i, c] * f_
+            tau[i, c] = PCT
+        s_p = inv_info[k]["s_pct"]
+        s_ch[i, INV] = s_p
+        # cgf_0 = s' mu_0', rounded up at 9 digits from the rounded s' and mu_0' that the file holds, so that the
+        # check cgf_0 >= s' mu_0 of the library holds after the rounding of the writer
+        cgf0[i, INV] = _round_up9(_round9(s_p) * _round9(mu0[i, INV]))
+        cgf_new[i, INV] = s_p * 0.0                                       # replacement_mu = 0 (as new)
     cycles = None
     if week:
         # cycles: battery and inverter args.cycles_long, tires 1 (user, 11 Dec 2026)
@@ -426,7 +498,7 @@ def build(args):
         # off-mission battery profile: (F, L, 52), positive at the battery cells only
         off_op = np.zeros((F, L, WEEKS))
         for i, k in enumerate(type_of):
-            off_op[i, BAT] = off_tab[k]
+            off_op[i, BAT] = off_tab[k] * cfac[i, BAT]
 
     def clean(x):
         """numpy -> plain Python (nan -> None, floats at 9 significant digits), recursively."""
@@ -453,7 +525,7 @@ def build(args):
         "mu_0": mu0, "replacement_mu": 0.0, "replacement_as_new": False,
         "allow_repair": allow_rep, "allow_replacement": allow_repl,
         "mu": mu_op,
-        "support": sup_op,
+        "cgf": cgf_op, "s_chernoff": s_ch, "cgf_0": cgf0, "cgf_new": cgf_new,
         "mu_off": mu_off,
         "gamma_beta": gbeta, "gamma_beta_off": gbeta_off,
         "eta": eta,
@@ -465,16 +537,18 @@ def build(args):
         data["cycles"] = cycles
         data["mu_off_trans"] = off_op[:, :, tr_cols]
     if need_trans:
-        mu_tr, sup_tr = profile(tr_cols)
+        mu_tr, cgf_tr = profile(tr_cols)
         data["vehicles_per_mission_trans"] = demand(tr_cols)
         data["mu_trans"] = mu_tr
-        data["support_trans"] = sup_tr
-    # Hoeffding R_0 etc. keep their defaults (0)
+        data["cgf_trans"] = cgf_tr
+    # cgf_off and cgf_off_trans are 0 at the inverter (no off-mission increment): the defaults of the library
     data = {k: clean(v) for k, v in data.items()}
     # Inert and non-applicable entries of (F, L) arrays are already None; mu_off has 0 off the battery.
-    ctx = dict(lines=lines, tab=tab, extra=extra, type_of=type_of, elig=elig, inert=inert, mu0=mu0, tau=tau,
-               c_rep=c_rep, c_r=c_r, rho=rho, d_by_type=None, need_trans=need_trans, week=week, temps=temps,
-               off_tab=off_tab)
+    tab_pct = {key: v * cfac_type[key] for key, v in tab.items()}                  # increments in percent
+    off_pct = {k: v * cfac_type[(k, BAT)] for k, v in off_tab.items()}
+    ctx = dict(lines=lines, tab=tab_pct, tab_orig=tab, extra=extra, type_of=type_of, elig=elig, inert=inert,
+               mu0=mu0, tau=tau, c_rep=c_rep, c_r=c_r, rho=rho, d_by_type=None, need_trans=need_trans, week=week,
+               temps=temps, off_tab=off_pct, cfac_type=cfac_type, inv_info=inv_info, orig=orig, op_cols=op_cols)
     return data, ctx
 
 
@@ -560,6 +634,9 @@ def report_text(args, data, ctx):
     w("Basis: source = read in a dossier; our estimate = our own value or derivation (design, dossiers).\n")
     w("| Parameter | Value | Basis |\n|---|---|---|")
     rows = [
+        ("Units", "the file is written in percent of the limit of each cell (tau = 100); the rows below that give tau, "
+                  "increments, mu_0, gamma_beta or C_R state them in the original units (section "
+                  + ("5" if args.period == "week" else "6") + ")", "our design (user, 12 Dec 2026)"),
         ("Missions (lines, in order)", ", ".join(LINES), "source (`zurich_depot_and_lines.md` s. 8)"),
         ("Buses", "15 HESS, 22 MAN 12 E, 28 MAN 18 E" + (f", +{args.spare_buses} optional spare MAN 18 E"
                                                          if args.spare_buses else ""),
@@ -593,7 +670,8 @@ def report_text(args, data, ctx):
         ("Inverter delta_stop", f"Si {DELTA_STOP['Si']:g}; SiC {DELTA_STOP['SiC']:g}", "our computation (`types_inverter.md`)"),
         ("Inverter reference swing, k_thickness", "Si 40 K, 1; SiC 22.6 K, 0.33", "Si our estimate; SiC our estimate"),
         ("Inverter tau", "Si 0.573; SiC 0.395", "our computation"),
-        ("Inverter support / mu", "Si 1.725; SiC 1.74; bound_method hoeffding", "our computation (scoping)"),
+        ("Inverter support / mu", "Si 1.725; SiC 1.74; used for the Hoeffding-lemma CGF of the Chernoff row; "
+                                  "bound_method chernoff (s: section 6)", "our computation (scoping)"),
         ("Inverter price (EUR)", f"Si {args.inverter_price_si:g}; SiC {args.inverter_price_sic:g}", "our estimate (argument)"),
         ("Inverter mu_0", f"{YEARS_IN_SERVICE} years x 365 x mean weekday increment over eligible lines, at most 0.5 tau", "our estimate"),
         ("Inverter flags", "allow_repair false (rho 1, C_R 0); allow_replacement true", "our estimate"),
@@ -621,7 +699,8 @@ def report_text(args, data, ctx):
 
     w("## 2. Mean increment per bus-day on a weekday\n")
     w("Rows: bus type; columns: lines. An asterisk marks a line that the type may not serve (the profile is still "
-      "written; the flag `eligible` keeps the bus off the line). Units: battery and inverter, damage per day; tires, mm.\n")
+      "written; the flag `eligible` keeps the bus off the line). Units: percent of the limit tau of the cell, per day "
+      "(the file's units).\n")
     first_of = {k: type_of.index(k) for k in range(len(TYPES))}
     for c in range(len(COMPONENTS)):
         w(f"### {COMPONENTS[c]}\n")
@@ -727,7 +806,8 @@ def report_text_week(args, data, ctx, rows):
          "; NMC " + " / ".join(f"{v:g}" for v in F_CAL["NMC"]) + "; constant beyond the ends", "source (`types_battery.md` s. 2); NMC midpoints our estimate"),
         ("Cycle fade by temperature", "no factor (f = 1)", "our estimate (`types_battery.md`)"),
         ("Inverter, week", "mu = delta_stop G_j s_j K_j F(T_w); F(T) = N_f(dT_ref, 60) / N_f(dT_ref, 60 + T - T_ann)", "our estimate (no source links coolant to air)"),
-        ("Inverter support", "Si 1.725 mu; SiC 1.74 mu; bound_method hoeffding", "our computation (scoping); conservative for a week"),
+        ("Inverter support", "Si 1.725 mu; SiC 1.74 mu; used for the Hoeffding-lemma CGF of the Chernoff row; "
+                             "bound_method chernoff (s: section 5)", "our computation (scoping); conservative for a week"),
         ("Tires, week", "mu = r_a f_BEB K_j q_b,a; no season", "source r; our estimate (no seasonal source)"),
         ("C_M (EUR per depot week)", f"{args.C_M:g}", "our estimate (argument)"),
         ("Battery mu_0, inverter mu_0",
@@ -740,7 +820,7 @@ def report_text_week(args, data, ctx, rows):
 
     w(f"## 2. Weekly increments of line {ln_r}\n")
     w("Rows: bus type and component; columns: the four sample weeks of the year (winter, spring, summer, autumn). "
-      "Units: battery and inverter, damage per week; tires, mm per week.\n")
+      "Units: percent of the limit tau of the cell, per week (the file's units).\n")
     cols = [wk - 1 for wk in SAMPLE_WEEKS]
     w("| Item | " + " | ".join(f"week {wk}" for wk in SAMPLE_WEEKS) + " |\n|---|" + "---|" * len(SAMPLE_WEEKS))
     w("| Weekly mean air temperature (C) | " + " | ".join(f"{temps[wk - 1]:.2f}" for wk in SAMPLE_WEEKS) + " |")
@@ -761,9 +841,9 @@ def report_text_week(args, data, ctx, rows):
       f"F(T) Si / SiC in the four weeks: " + "; ".join(
           f"{inverter_factor(TYPES[1], temps[wk]):.3f} / {inverter_factor(TYPES[0], temps[wk]):.3f}" for wk in cols) + ".\n")
     w("Km per bus-week and weekday demand of the lines:\n")
-    w("| Line | K_j (km) | n_j_wd |\n|---|---|---|")
+    w("| Line | K_j (km) | n_j_wd | rho_j |\n|---|---|---|---|")
     for ln in LINES:
-        w(f"| {ln} | {lines[ln]['K']:.1f} | {lines[ln]['n'][0]} |")
+        w(f"| {ln} | {lines[ln]['K']:.1f} | {lines[ln]['n'][0]} | {lines[ln]['rho']:.4f} |")
     w("")
     w("## 3. Eligible buses per line\n")
     w("| Line | Eligible buses | HESS | MAN 12 E | MAN 18 E |\n|---|---|---|---|---|")
@@ -838,6 +918,75 @@ def depot_section(data, number):
         out.append(f"| {w} | {int((first <= w).sum())} | {free * w} |")
     out.append("")
     return out
+
+
+def _abs_range(arrays):
+    """(min, max) of the absolute nonzero finite entries of the given nested lists (None if there is none)."""
+    vals = np.concatenate([np.abs(_arr(a)).ravel() for a in arrays if a is not None])
+    vals = vals[np.isfinite(vals) & (vals > 0)]
+    return (float(vals.min()), float(vals.max())) if vals.size else None
+
+
+def units_lines(data, ctx):
+    """Section "Units and the inverter row": the unit rule, the Chernoff parameters per bus type, the checks.
+
+    Returns (lines of text, ok). ok is False if s' <= kappa/100 or cgf_new > s' 100 - kappa at some cell.
+    """
+    out = []
+    w = out.append
+    eps = float(data["epsilon"])
+    kappa = math.log(1.0 / eps)
+    info = ctx["inv_info"]
+    w("**Unit rule.** Every damage is written in percent of the limit of its own cell, so that tau = 100 at every cell "
+      "(inert cells too). With c = 100 / tau (tau in the original units of the cell): tau, the mean increments "
+      "(mu, mu_trans, mu_off, mu_off_trans), mu_0 and replacement_mu are multiplied by c; gamma_beta and its variants and "
+      "C_R (a cost per unit of damage) are divided by c; eta (a squared coefficient of variation), epsilon, rho, C_rep, "
+      "C_M, the flags and the cycles are kept. Every cap ratio (cap / tau) and every probability is unchanged.\n")
+    w("**Inverter row.** bound_method chernoff at the inverter cells, with a fixed s per bus type. In the original units: "
+      "m_w and b_w are the mean increment and the support width of the inverter over the eligible missions and the "
+      "operating periods; B_w is the Hoeffding budget of the period (B_w = b_w^2 in the daily mode); "
+      "a = mean(B_w) / mean(m_w); kappa = ln(1/epsilon) = "
+      f"{kappa:.4f}; mu_star is the smaller root of (2/kappa) (tau - mu)^2 = a mu; s = 2 kappa / (tau - mu_star); "
+      "in percent units s' = s tau / 100. The Chernoff row with the Hoeffding-lemma CGF is the tangent of the exact "
+      "Hoeffding row at mu_r = tau - 2 kappa / s = mu_star, so the linear row is exact where the exact row binds "
+      "along a typical trajectory. In the file: cgf = s' m' + s'^2 B'_w / 8 per mission and period (B' the budget in "
+      "percent units), cgf_off = 0 (default of the library: no off-mission increment), s_chernoff = s', cgf_0 = s' mu_0', "
+      "cgf_new = s' replacement_mu' = 0.\n")
+    if data.get("cycles") is not None:
+        w("Weekly mode: the days of a week are independent terms, so the Hoeffding budget of a week is the sum of the "
+          "squared daily widths, B_w = rho_j b_w^2 with b_w = f m_w and rho_j = (5 km_wd^2 + km_sa^2 + km_su^2) / "
+          "(5 km_wd + km_sa + km_su)^2 per line (the line table of section 2).\n")
+    w("| Bus type | inverter | a (orig. units) | mu_star / tau | s (orig. units) | s' (percent units) | "
+      "(tau - kappa/s) / tau = cap on the mean at small R, in units of tau | range of the K increments (cgf) |")
+    w("|---|---|---|---|---|---|---|---|")
+    cgf = _arr(data["cgf"])
+    ok_s = ok_new = True
+    for k, t in enumerate(TYPES):
+        r = info[k]
+        i0 = ctx["type_of"].index(k)
+        vals = cgf[i0, INV]
+        vals = vals[np.isfinite(vals) & (vals > 0)]
+        s_p = r["s_pct"]
+        w(f"| {t['short']} | {t['inv']} | {r['a']:.4g} | {r['mu_star'] / r['tau']:.4f} | {r['s']:.4g} | {s_p:.4g} | "
+          f"{1.0 - kappa / (r['s'] * r['tau']):.4f} | {vals.min():.3g} to {vals.max():.3g} |")
+        ok_s = ok_s and s_p > kappa / PCT
+        ok_new = ok_new and 0.0 <= s_p * PCT - kappa            # cgf_new = s' replacement_mu' = 0
+    w("")
+    w(f"Checks: s' > kappa / 100 = {kappa / PCT:.4g} at every type: {'ok' if ok_s else 'FAIL'}; "
+      f"cgf_new <= s' 100 - kappa at every type: {'ok' if ok_new else 'FAIL'}; "
+      f"s' 100 - kappa (the range of cgf_0 and cgf_new) per type: "
+      + ", ".join(f"{t['short']} {info[k]['s_pct'] * PCT - kappa:.4g}" for k, t in enumerate(TYPES)) + ".\n")
+    w("Smallest and largest absolute nonzero values in the file:\n")
+    w("| Group | min | max |\n|---|---|---|")
+    groups = [("increments and cgf profiles (mu, mu_trans, mu_off, mu_off_trans, cgf, cgf_trans)",
+               [data.get(key) for key in ("mu", "mu_trans", "mu_off", "mu_off_trans", "cgf", "cgf_trans")]),
+              ("tau", [data["tau"]]), ("mu_0", [data["mu_0"]]),
+              ("costs (C_rep, C_R, C_M)", [data["C_rep"], data["C_R"], [data["C_M"]]])]
+    for name, arrays in groups:
+        rng = _abs_range(arrays)
+        w(f"| {name} | " + (f"{rng[0]:.4g} | {rng[1]:.4g} |" if rng else "- | - |"))
+    w("")
+    return out, ok_s and ok_new
 
 
 def cap_check(data):
@@ -1020,13 +1169,16 @@ def main(argv=None):
     write_input(data, out_path)
     report_path = out_path.with_name(out_path.stem + "_report.md")
     week = args.period == "week"
-    text = report_text(args, data, ctx) + "\n".join(depot_section(data, 5 if week else 6)) + "\n"
+    n_units = 5 if week else 6
+    unit_lines, ok_units = units_lines(data, ctx)
+    text = (report_text(args, data, ctx) + f"## {n_units}. Units and the inverter row\n\n" + "\n".join(unit_lines)
+            + "\n" + "\n".join(depot_section(data, n_units + 1)) + "\n")
     report_path.write_text(text, encoding="utf-8", newline="\n")
     print(f"wrote {out_path} ({out_path.stat().st_size} bytes) and {report_path}")
     cap_lines, above = cap_check(data)
     for ln in cap_lines:
         print(ln)
-    ok = above == 0
+    ok = above == 0 and ok_units
     lines = list(cap_lines)
     if not args.no_check:
         try:
@@ -1039,7 +1191,7 @@ def main(argv=None):
         ok = ok and ok_checks
     if lines:
         with open(report_path, "a", encoding="utf-8", newline="\n") as f:
-            f.write(f"\n## {6 if week else 7}. Checks after writing\n\n" + "\n".join("- " + ln.strip() if not ln.startswith("  ") else "  - " + ln.strip()
+            f.write(f"\n## {n_units + 2}. Checks after writing\n\n" + "\n".join("- " + ln.strip() if not ln.startswith("  ") else "  - " + ln.strip()
                                                                    for ln in lines) + "\n")
     return 0 if (ok or args.no_check) else 1
 

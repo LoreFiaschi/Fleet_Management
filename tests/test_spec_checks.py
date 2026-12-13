@@ -1386,9 +1386,9 @@ def test_tolerance_user_variance_bound():
 
 
 def test_tolerance_Ch_cgf_at_least_s_mu():
-    """Spec 532, 592: K_inc >= s mu_inc (1.25): 1.25 - 5e-13 passes, 1.25 - 1e-10 fails."""
-    _accept(_rf("chernoff", cgf=[1.25 - 5e-13]))
-    _refuse(_rf("chernoff", cgf=[1.25 - 1e-10]), "cgf")
+    """Spec 696 (Jensen, relative tolerance 1e-9, scale max(1, 1.25)): K_inc >= s mu_inc (1.25): 1.25 - 5e-10 passes, 1.25 - 2e-9 fails."""
+    _accept(_rf("chernoff", cgf=[1.25 - 5e-10]))
+    _refuse(_rf("chernoff", cgf=[1.25 - 2e-9]), "cgf")
 
 
 def test_tolerance_Be_variance_bound():

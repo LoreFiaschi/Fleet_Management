@@ -169,3 +169,31 @@ annual mean.
 | Tires | mu = r_a f_BEB K_j q_b,a; no season | `types_tires.md`: no source gives a seasonal effect |
 | C_M | 600 EUR per depot week | our estimate, as for a day (one working day of a mechanic; the bus waits as reserve the rest of the week) |
 | Initial states | battery and inverter: 3.75 years x 52 x the mean weekly increment over the eligible lines (battery at most 0.15, inverter at most 0.5 tau); tires staggered as in section 5 | our estimate |
+
+### 8.2 Linear rows, units and big-M constants (user's decisions, 12 Dec 2026)
+
+Sections 1-8.1 hold unless this section replaces them.
+
+- **Linear rows only** (user: *"I don't want non-convex constraints for now. In particular, I want linear only,
+  possibly. Even if it is more conservative, I prefer a simpler problem to solve."*). The battery (Gamma, sharp cap)
+  and the tires (inverse Gaussian, mean cap) already have linear rows. The inverter changes from the exact Hoeffding
+  row (a nonconvex quadratic constraint) to its tangent, written as a Chernoff row: `bound_method` chernoff,
+  `cgf` = s m + s^2 b^2 / 8 per mission and period (Hoeffding's lemma, with the support b of section 4),
+  `cgf_0` = s mu_0, `cgf_new` = s mu_new, `cgf_off` 0. Reason and proof: scoping, Proposition "Hoeffding tangent".
+- **Chernoff parameter s, per cell:** a = mean(b^2) / mean(m) over the eligible lines and the 52 weeks;
+  mu* = the smaller root of (2/kappa)(tau - mu)^2 = a mu; s = 2 kappa / (tau - mu*). The row is exact at mu*, where
+  the exact Hoeffding row binds on a typical trajectory. Values (main session, 12 Dec 2026, weekly instance):
+  HESS mu* = 0.97 tau, s = 1185; MAN 12 E and 18 E mu* = 0.92 tau, s = 295-299 (with independent days, below).
+- **Units** (user: *"make the tolerance uniform"*): every damage in percent of its own limit, so tau = 100 at every
+  cell. Multiplied by 100/tau: tau, every mean increment, mu_0, replacement_mu, support. Divided by it: the Gamma
+  rates and C_R. Unchanged: eta, epsilon, rho, C_rep, C_M, K. So Gurobi's absolute tolerances (FeasibilityTol 1e-6,
+  IntFeasTol 1e-5) mean the same for every component.
+- **Big-M constants** (user: *"I approve the tightening of the M bound"*): spec version 1.3, Eq. a_mmu,
+  M_s = max(s_0, s_new, sbar_row) + the largest off-mission increment of s. For the tires M_mu is the cap,
+  0.396 tau, instead of tau.
+- **Independent days** (user, 12 Dec 2026: *"the days in a week can be assumed independent"*): the inverter
+  damage of a week is the sum of seven independent daily terms, each with width b_d = 1.725 m_d (Si) or 1.74 m_d
+  (SiC). The Hoeffding budget of a week is B_w = sum_d b_d^2 = rho_j b_w^2, with
+  rho_j = (5 km_wd^2 + km_sa^2 + km_su^2) / (5 km_wd + km_sa + km_su)^2 per line (1/7 <= rho_j <= 1), and
+  cgf = s m + s^2 B_w / 8. With one worst week as the term (b_w^2), the exact Hoeffding row bound at 80-92 % of tau,
+  against a margin of 4-9 % of tau with daily periods (scoping, table tab:cs_inv_bounds).

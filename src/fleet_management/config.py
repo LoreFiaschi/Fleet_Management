@@ -64,6 +64,7 @@ RUN_OPTION_DEFAULTS = {
     "progress_interval_seconds": 5.0,
     "relaxation_warm_start": False,
     "relaxation_time_limit": 60.0,
+    "symmetry_breaking": False,
     "validation": None,
 }
 
@@ -247,6 +248,9 @@ class FleetConfig:
     range_v: Optional[np.ndarray] = None
     range_R: Optional[np.ndarray] = None
     range_K: Optional[np.ndarray] = None
+    # classes of identical trains (spec "Symmetry-Breaking Rows"), set by load_config:
+    # lists of train indices in increasing order, only classes with at least two trains
+    symmetry_classes: list = field(default_factory=list)
 
     @property
     def models(self) -> list:
@@ -418,7 +422,7 @@ def _run_options(data: dict, H1: int) -> dict:
         options[key] = _number(options[key], key)
         if not options[key] > 0:
             fail(key, "a number > 0")
-    for key in ("fast", "relaxation_warm_start"):
+    for key in ("fast", "relaxation_warm_start", "symmetry_breaking"):
         options[key] = _flag(options[key], key)
     for key in ("gurobi_params", "validation"):
         if options[key] is not None and not isinstance(options[key], dict):
@@ -672,16 +676,18 @@ def _off_profile(data: dict, key: str, F: int, L: int, Hs: int,
 # Consistency checks
 # ---------------------------------------------------------------------------
 _TOL = 1e-12
+_JENSEN_TOL = 1e-9          # relative tolerance of the Chernoff checks cgf >= s*mu (Jensen)
 
 
-def _le(a, b) -> np.ndarray:
-    """``a <= b`` up to ``1e-12 * max(1, |a|, |b|)`` (spec "Consistency Checks").
+def _le(a, b, tol: float = _TOL) -> np.ndarray:
+    """``a <= b`` up to ``tol * max(1, |a|, |b|)`` (spec "Consistency Checks"), ``tol = 1e-12``.
 
     Every non-strict inequality uses it, also against a constant such as 0 or 1;
-    strict inequalities and equalities are exact.
+    strict inequalities and equalities are exact. Only the Jensen checks of the Chernoff
+    cells pass ``tol = 1e-9``.
     """
     a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
-    return a <= b + _TOL * np.maximum(1.0, np.maximum(np.abs(a), np.abs(b)))
+    return a <= b + tol * np.maximum(1.0, np.maximum(np.abs(a), np.abs(b)))
 
 
 def _require(cfg: FleetConfig, ok: np.ndarray, key: str, rule: str) -> None:
@@ -860,8 +866,10 @@ def _check_increments(cfg: FleetConfig) -> None:
                 check(m["bernstein"], _le(v, lookup("support") ** 2 / 4.0), "v",
                       "must satisfy v <= support^2/4 for every mission and day")
         if cfg.cgf is not None:
-            check(m["chernoff"], _le(cfg.s_chernoff[:, :, None, None] * mu, lookup("cgf")), "cgf",
-                  "must satisfy cgf >= s_chernoff*mu for every mission and day")
+            check(m["chernoff"],
+                  _le(cfg.s_chernoff[:, :, None, None] * mu, lookup("cgf"), _JENSEN_TOL), "cgf",
+                  "must satisfy cgf >= s_chernoff*mu for every mission and day "
+                  "(Jensen's inequality)")
         _check_off_profiles(cfg, m)
 
 
@@ -891,8 +899,8 @@ def _check_off_profiles(cfg: FleetConfig, m: dict) -> None:
           "must satisfy mu_off >= 3*sqrt(v_off) on every day")
     check(m["bernstein"], _le(v, b ** 2 / 4.0), "v_off",
           "must satisfy v_off <= support_off^2/4 on every day")
-    check(m["chernoff"], _le(cfg.s_chernoff[:, :, None] * mu, K), "cgf_off",
-          "must satisfy cgf_off >= s_chernoff*mu_off on every day")
+    check(m["chernoff"], _le(cfg.s_chernoff[:, :, None] * mu, K, _JENSEN_TOL), "cgf_off",
+          "must satisfy cgf_off >= s_chernoff*mu_off on every day (Jensen's inequality)")
 
 
 def _check_flags(cfg: FleetConfig) -> None:
@@ -930,7 +938,7 @@ def _check_flags(cfg: FleetConfig) -> None:
 
 
 def _derive(cfg: FleetConfig) -> None:
-    """Set the Bernstein support constant and the natural ranges of the states."""
+    """Set the Bernstein support constant and the row ranges ``sbar_row`` of the states."""
     m = _masks(cfg.model, cfg.bound_method, cfg.repair_model, cfg.reliability_impl)
     with np.errstate(divide="ignore", invalid="ignore"):
         kappa = np.log(1.0 / cfg.epsilon)
@@ -943,15 +951,24 @@ def _derive(cfg: FleetConfig) -> None:
                                    np.nan_to_num(cfg.support_new, nan=0.0), 0.0))
         b = np.maximum(b, off_profile(cfg, "support_off").max(axis=2))
         cfg.support_const = np.where(m["bernstein"], b, np.nan)
+    cfg.range_mu = cfg.tau.copy()           # the four ranges are set by set_natural_ranges
+    cfg.range_v, cfg.range_R, cfg.range_K = _row_ranges(cfg, m)
+
+
+def _row_ranges(cfg: FleetConfig, m: dict) -> tuple:
+    """``sbar_row`` of the variance, of ``R`` and of ``K`` (spec, Eq. a_mmu); NaN where not tracked."""
+    tau, eps = cfg.tau, cfg.epsilon
+    with np.errstate(divide="ignore", invalid="ignore"):
+        kappa = np.log(1.0 / eps)
+        kappa_g = -ndtri(eps)
         c = kappa * cfg.support_const / 3.0
-        tau, eps = cfg.tau, cfg.epsilon
-        cfg.range_mu = tau.copy()
-        cfg.range_v = np.select(
+        range_v = np.select(
             [m["gaussian"] | m["wiener"], m["cantelli"], m["bernstein"]],
             [tau ** 2 / kappa_g ** 2, eps * tau ** 2 / (1.0 - eps),
              tau * (tau - 2.0 * c) / (2.0 * kappa)], default=np.nan)
-        cfg.range_R = np.where(m["hoeffding"], 2.0 * tau ** 2 / kappa, np.nan)
-        cfg.range_K = np.where(m["chernoff"], cfg.s_chernoff * tau - kappa, np.nan)
+        range_R = np.where(m["hoeffding"], 2.0 * tau ** 2 / kappa, np.nan)
+        range_K = np.where(m["chernoff"], cfg.s_chernoff * tau - kappa, np.nan)
+    return range_v, range_R, range_K
 
 
 def _check_models(cfg: FleetConfig) -> None:
@@ -1002,11 +1019,12 @@ def _check_models(cfg: FleetConfig) -> None:
         check(m["bernstein"] & m["pwl"], tau / (2.0 * cfg.pwl_points) < root, "pwl_points",
               "must satisfy tau/(2*pwl_points) < sqrt(tau*(tau - 2c)) at a bernstein cell")
         check(m["chernoff"], s > kappa / tau, "s_chernoff", "must be > ln(1/epsilon)/tau")
-        check(m["chernoff"], _le(s * cfg.mu_0, cfg.cgf_0), "cgf_0", "must be >= s_chernoff*mu_0")
+        check(m["chernoff"], _le(s * cfg.mu_0, cfg.cgf_0, _JENSEN_TOL), "cgf_0",
+              "must be >= s_chernoff*mu_0 (Jensen's inequality)")
         check(m["ard1"] & m["chernoff"], _le(s * cfg.anchor_mu_0, cfg.anchor_K_0), "anchor_K_0",
               "must be >= s_chernoff*anchor_mu_0")
-        check(m["chernoff"] & R, _le(s * cfg.replacement_mu, cfg.cgf_new), "cgf_new",
-              "must be >= s_chernoff*replacement_mu")
+        check(m["chernoff"] & R, _le(s * cfg.replacement_mu, cfg.cgf_new, _JENSEN_TOL), "cgf_new",
+              "must be >= s_chernoff*replacement_mu (Jensen's inequality)")
 
 
 def _quad_coefficients(cfg: FleetConfig, m: dict) -> tuple:
@@ -1062,9 +1080,9 @@ def _check_ranges(cfg: FleetConfig) -> None:
 
     with np.errstate(divide="ignore", invalid="ignore"):
         R = cfg.allow_replacement
-        states = [("mu_0", m["all"], "range_mu"), ("v_0", m["variance"], "range_v"),
+        states = [("mu_0", m["all"], "tau"), ("v_0", m["variance"], "range_v"),
                   ("R_0", m["hoeffding"], "range_R"), ("cgf_0", m["chernoff"], "range_K"),
-                  ("replacement_mu", m["all"] & R, "range_mu"),
+                  ("replacement_mu", m["all"] & R, "tau"),
                   ("replacement_v", m["variance"] & R, "range_v"),
                   ("R_new", m["hoeffding"] & R, "range_R"),
                   ("cgf_new", m["chernoff"] & R, "range_K")]
@@ -1087,34 +1105,94 @@ def _check_ranges(cfg: FleetConfig) -> None:
               "must be <= epsilon*tau at a markov cell")
         ig = m["inverse_gaussian"] & R
         if ig.any():
-            # inverse Gaussian cap, Eq. ig_row; inverse_gaussian.py loads without Gurobi
-            from fleet_management.degradation_model.inverse_gaussian import ig_mean_cap
-            mu_bar = np.full(mu.shape, np.nan)
-            for i, l in zip(*np.nonzero(ig)):
-                mu_bar[i, l] = ig_mean_cap(float(cfg.eta[i, l]), float(cfg.tau[i, l]),
-                                           float(cfg.epsilon[i, l]))
-            check(ig, _le(mu, mu_bar), "replacement_mu",
+            check(ig, _le(mu, _ig_caps(cfg, ig)), "replacement_mu",
                   "must be <= the mean cap tau/E[Z | Z > q] at an inverse_gaussian cell")
         if m["gamma"].any():
-            # Gamma cap, Eqs. gm_betastar and gm_row; gamma.py loads without Gurobi
-            from fleet_management.degradation_model.gamma import mean_cap, smallest_rate
-            mu_inc = _lookup(cfg.mu, cfg.mu_trans, cfg.H1, cfg.H2)
-            beta_inc = _lookup(cfg.gamma_beta, cfg.gamma_beta_trans, cfg.H1, cfg.H2)
-            mu_off = off_profile(cfg, "mu_off")
-            gamma_cap = np.full(mu.shape, np.nan)
-            for i, l in np.argwhere(m["gamma"] & R):
-                # the off-mission days join the terms of Eq. gm_betastar with their rate
-                beta_star = smallest_rate(
-                    np.concatenate([mu_inc[i, l].ravel(), mu_off[i, l]]),
-                    np.concatenate([beta_inc[i, l].ravel(),
-                                    np.full(mu_off.shape[2], cfg.gamma_beta_off[i, l])]),
-                    float(cfg.mu_0[i, l]),
-                    float(cfg.gamma_beta_0[i, l]), float(mu[i, l]),
-                    float(cfg.gamma_beta_new[i, l]), True)
-                gamma_cap[i, l] = mean_cap(beta_star, float(cfg.tau[i, l]),
-                                           float(cfg.epsilon[i, l]))
-            check(m["gamma"] & R, _le(mu, gamma_cap), "replacement_mu",
+            check(m["gamma"] & R, _le(mu, _gamma_caps(cfg, m["gamma"] & R)), "replacement_mu",
                   "must be <= the Gamma cap A_1(beta_star*tau, epsilon)/beta_star at a gamma cell")
+
+
+def _ig_caps(cfg: FleetConfig, cells: np.ndarray) -> np.ndarray:
+    """The cap ``mu_bar`` of Eq. ig_row at the inverse Gaussian cells of ``cells``; NaN elsewhere.
+
+    ``inverse_gaussian.py`` loads without Gurobi.
+    """
+    from fleet_management.degradation_model.inverse_gaussian import ig_mean_cap
+    caps = np.full(cfg.tau.shape, np.nan)
+    for i, l in np.argwhere(cells):
+        caps[i, l] = ig_mean_cap(float(cfg.eta[i, l]), float(cfg.tau[i, l]),
+                                 float(cfg.epsilon[i, l]))
+    return caps
+
+
+def _gamma_caps(cfg: FleetConfig, cells: np.ndarray) -> np.ndarray:
+    """The cap ``A_1(beta* tau, epsilon)/beta*`` of Eqs. gm_betastar and gm_row at the Gamma
+    cells of ``cells``; NaN elsewhere. ``gamma.py`` loads without Gurobi.
+    """
+    from fleet_management.degradation_model.gamma import mean_cap, smallest_rate
+    mu_inc = _lookup(cfg.mu, cfg.mu_trans, cfg.H1, cfg.H2)
+    beta_inc = _lookup(cfg.gamma_beta, cfg.gamma_beta_trans, cfg.H1, cfg.H2)
+    mu_off = off_profile(cfg, "mu_off")
+    caps = np.full(cfg.tau.shape, np.nan)
+    for i, l in np.argwhere(cells):
+        # the off-mission days join the terms of Eq. gm_betastar with their rate
+        beta_star = smallest_rate(
+            np.concatenate([mu_inc[i, l].ravel(), mu_off[i, l]]),
+            np.concatenate([beta_inc[i, l].ravel(),
+                            np.full(mu_off.shape[2], cfg.gamma_beta_off[i, l])]),
+            float(cfg.mu_0[i, l]), float(cfg.gamma_beta_0[i, l]),
+            float(cfg.replacement_mu[i, l]), float(cfg.gamma_beta_new[i, l]),
+            bool(cfg.allow_replacement[i, l]))
+        caps[i, l] = mean_cap(beta_star, float(cfg.tau[i, l]), float(cfg.epsilon[i, l]))
+    return caps
+
+
+def natural_range(cfg: FleetConfig, q: str) -> np.ndarray:
+    """Natural range ``M_s`` of the tracked quantity ``q`` (``mu``, ``v``, ``R``, ``K``), (F, L) (spec, Eq. a_mmu).
+
+    ``M_s = max(s_0, s_new, sbar_row) + delta_off``: ``s_new`` counts only where
+    ``allow_replacement`` is true; ``delta_off`` is the largest off-mission increment of ``s``
+    (both phases; 0 without one); ``sbar_row`` is the largest value the rows allow on a day
+    ``k >= 1``. For the mean: the IG cap (Eq. ig_row), the Gamma cap (Eq. gm_row),
+    ``epsilon*tau`` (Markov), ``tau - kappa/s`` (Chernoff) and the side-row bound (``tau``, or
+    ``tau - c`` at a Bernstein cell) at the other cells. For ``v``, ``R`` and ``K``: the
+    ranges ``V_max``, ``V^C``, ``V^B``, ``2 tau^2/kappa`` and ``s tau - kappa``. NaN where
+    ``q`` is not tracked. This is the only place that computes it; ``set_natural_ranges``
+    stores the four results in ``cfg.range_mu``, ``range_v``, ``range_R`` and ``range_K``.
+    """
+    m = _masks(cfg.model, cfg.bound_method, cfg.repair_model, cfg.reliability_impl)
+    tau, eps = cfg.tau, cfg.epsilon
+    R = cfg.allow_replacement
+    with np.errstate(divide="ignore", invalid="ignore"):
+        if q == "mu":
+            kappa = np.log(1.0 / eps)
+            side = np.where(m["bernstein"], tau - kappa * cfg.support_const / 3.0, tau)
+            ig = _ig_caps(cfg, m["inverse_gaussian"]) if m["inverse_gaussian"].any() else side
+            ga = _gamma_caps(cfg, m["gamma"]) if m["gamma"].any() else side
+            row = np.select([m["inverse_gaussian"], m["gamma"], m["markov"], m["chernoff"]],
+                            [ig, ga, eps * tau, tau - kappa / cfg.s_chernoff], default=side)
+            start, new, off = cfg.mu_0, cfg.replacement_mu, off_profile(cfg, "mu_off")
+        else:
+            row = dict(zip("vRK", _row_ranges(cfg, m)))[q]
+            start, new = {"v": (cfg.v_0, cfg.replacement_v), "R": (cfg.R_0, cfg.R_new),
+                          "K": (cfg.cgf_0, cfg.cgf_new)}[q]
+            if q == "v":
+                off = np.where(m["wiener"][:, :, None], 0.0, off_profile(cfg, "v_off"))
+            elif q == "R":
+                off = off_profile(cfg, "support_off") ** 2      # the increment of R is b^2
+            else:
+                off = off_profile(cfg, "cgf_off")
+        new = np.where(R, np.nan_to_num(new, nan=0.0), 0.0)
+        out = np.maximum.reduce([np.nan_to_num(start, nan=0.0), new, row]) + off.max(axis=2)
+    return np.where(np.isnan(row), np.nan, out)
+
+
+def set_natural_ranges(cfg: FleetConfig) -> None:
+    """Set ``range_mu``, ``range_v``, ``range_R`` and ``range_K`` to ``natural_range`` (Eq. a_mmu)."""
+    cfg.range_mu = natural_range(cfg, "mu")
+    cfg.range_v = natural_range(cfg, "v")
+    cfg.range_R = natural_range(cfg, "R")
+    cfg.range_K = natural_range(cfg, "K")
 
 
 # ---------------------------------------------------------------------------
@@ -1247,7 +1325,96 @@ def load_config(data: dict) -> FleetConfig:
     _derive(cfg)
     _check_models(cfg)
     _check_ranges(cfg)
+    set_natural_ranges(cfg)
+    cfg.symmetry_classes = symmetry_classes(cfg)
     return cfg
+
+
+# Every FleetConfig attribute whose first axis is the train (spec "Symmetry-Breaking Rows").
+_TRAIN_ARRAYS = (
+    "eligible", "model", "repair_model", "bound_method", "reliability_impl", "encoding",
+    "tau", "epsilon", "tangent_ref", "rho", "anchor_mu_0", "anchor_v_0", "anchor_R_0",
+    "anchor_K_0", "mu_0", "v_0", "support_0", "R_0", "cgf_0", "replacement_mu",
+    "replacement_v", "support_new", "R_new", "cgf_new", "s_chernoff", "sigma", "eta",
+    "v_max_user", "gamma_beta_0", "gamma_beta_new", "gamma_beta_off", "allow_repair",
+    "allow_replacement", "cycles", "C_R", "C_rep",
+    "mu", "v", "support", "cgf", "gamma_beta",
+    "mu_trans", "v_trans", "support_trans", "cgf_trans", "gamma_beta_trans",
+    "mu_off", "v_off", "support_off", "cgf_off",
+    "mu_off_trans", "v_off_trans", "support_off_trans", "cgf_off_trans",
+    "support_const", "range_mu", "range_v", "range_R", "range_K",
+)
+
+
+def symmetry_classes(cfg) -> list:
+    """The classes of identical trains: lists of train indices in increasing order.
+
+    Trains i and i' are identical if every array of ``_TRAIN_ARRAYS`` has equal values at
+    i and i', NaN equal to NaN (an absent array, None, is equal to itself).  Only the
+    classes with at least two trains are returned, ordered by their first train.
+    """
+    def key(array, i):
+        row = np.asarray(array[i])
+        if row.dtype.kind in "fc":
+            row = row.astype(float)
+            nan = np.isnan(row)
+            return (row.shape, (np.where(nan, 0.0, row) + 0.0).tobytes(), nan.tobytes())
+        return (row.shape, row.dtype.kind, tuple(row.ravel().tolist()))
+
+    groups = {}
+    for i in range(cfg.F):
+        signature = tuple(None if getattr(cfg, name) is None else key(getattr(cfg, name), i)
+                          for name in _TRAIN_ARRAYS)
+        groups.setdefault(signature, []).append(i)
+    return sorted((members for members in groups.values() if len(members) > 1),
+                  key=lambda members: members[0])
+
+
+def symmetry_relabel(source: dict, classes, days=None) -> tuple[dict, int]:
+    """Relabel a warm-start source inside each class of identical trains.
+
+    Spec, "Start, Hints and Completion". Inside each class (the members below the number of
+    trains ``F'`` of the source), the trains are sorted by ``f = sum_k w_k x[i, 0, days[k]]``
+    in non-increasing order; ties keep the index order. ``days[k]`` is the source day of the
+    day ``k`` of the model (the day mapping of the warm start), so ``f`` is computed on the
+    depot binaries mapped to the model, with the weights ``w_k = T - k`` of the model
+    (``T = len(days)``, code day ``k = 0, ..., T - 1``). Without ``days``, the source is read
+    on its own days (``days[k] = k``, ``T = T'``). Every array of the source with at least two
+    axes and ``F'`` as first axis (``x``, ``m``, ``r``, ``r_cycles`` and the others) moves
+    with its train; the permutation commutes with the day mapping.
+    Returns a new source and the number of trains that moved; the input is not changed.
+    """
+    if not source or source.get("x") is None:
+        return source, 0
+    x = np.asarray(source["x"], dtype=float)
+    if x.ndim != 3:
+        return source, 0                     # the shape check of the mapping reports it
+    F_src, T_src = x.shape[0], x.shape[2]
+    days = np.arange(T_src) if days is None else np.asarray(days, dtype=int)
+    T = len(days)
+    f = np.rint(x[:, 0, days]) @ (T - np.arange(T))
+    perm = np.arange(F_src)
+    moved = 0
+    for members in classes:
+        members = [i for i in members if i < F_src]
+        order = sorted(members, key=lambda i: (-f[i], i))
+        for a, i in enumerate(members):
+            perm[i] = order[a]
+            moved += int(order[a] != i)
+    if moved == 0:
+        return source, 0
+    out = dict(source)
+    for key, value in source.items():
+        if (key != "d" and isinstance(value, np.ndarray) and value.ndim >= 2
+                and value.shape[0] == F_src):
+            out[key] = value[perm]
+    for key in ("x", "m", "r", "r_cycles"):          # lists and other array-likes
+        value = source.get(key)
+        if value is not None and not isinstance(value, np.ndarray):
+            array = np.asarray(value)
+            if array.ndim >= 2 and array.shape[0] == F_src:
+                out[key] = array[perm]
+    return out, moved
 
 
 # ---------------------------------------------------------------------------

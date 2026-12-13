@@ -218,3 +218,21 @@ The steps of the spec section "Cell-Builder Interface":
 | `remote_smoke_test.py` | the smoke test (see Commands) |
 | `EULER.md` | in the working copy of the project only (not in this branch): the user's guide to the Euler cluster |
 | `archive/merge-2026/` | the kept records of the merge of `lore` and `main` (see its `README.md`). The working records of the merge, and `ASSESSMENT.md` (a gap analysis from July 2026), are in git history at commit 18c8a64 (branch `lore`) |
+
+---
+
+## Moved from CLAUDE.md on 13 Dec 2026
+
+Passages of the overview that were no longer true, copied verbatim. The overview states the current facts.
+
+Row "Specification" of the table "Current state":
+
+| Specification | `spec/spec.tex`, version 1.0 |
+
+Row "Case study" of the table "Current state":
+
+| Case study | the VBZ garage Hardau (see above); dossiers, line tables and scripts in `case_study/` |
+
+Row "records/" of the table "Folders and files":
+
+| `records/` | the logs of the polish and `project_history.md` |

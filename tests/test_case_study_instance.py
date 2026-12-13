@@ -64,8 +64,55 @@ def _check_inert_cells(cfg):
     assert not cfg.allow_repair[two_axle, DRIVE2].any()
     assert not cfg.allow_replacement[two_axle, DRIVE2].any()
     assert np.all(cfg.C_rep[two_axle, DRIVE2] == 0.0) and np.all(cfg.C_R[two_axle, DRIVE2] == 0.0)
-    assert np.all(cfg.tau[two_axle, DRIVE2] == 1.0)
+    assert np.all(cfg.tau[two_axle, DRIVE2] == 100.0)      # percent units: tau = 100 also at the inert cell
     assert cfg.mu[~two_axle, DRIVE2].max() > 0.0          # the second drive axle of the MAN 18 E wears
+
+
+def _check_units_and_inverter_row(module, cfg, argv):
+    """Change of units (tau = 100, cap ratios unchanged) and the Chernoff row of the inverter cells."""
+    import math
+
+    from fleet_management.degradation_model.gamma import sharp_cap
+    from fleet_management.degradation_model.inverse_gaussian import ig_mean_cap
+
+    eps = float(cfg.epsilon[0, 0])
+    kappa = math.log(1.0 / eps)
+    assert np.all(cfg.tau == 100.0)
+    # bound_method is chernoff exactly at the inverter cells
+    is_chernoff = np.array([[b == "chernoff" for b in row] for row in cfg.bound_method])
+    assert np.array_equal(is_chernoff, np.arange(cfg.L)[None, :].repeat(cfg.F, 0) == INV)
+    s = cfg.s_chernoff[:, INV]
+    assert np.all(s > math.log(1000.0) / 100.0)
+    # Jensen: cgf >= s mu at every mission and period, and cgf_0 >= s mu_0, cgf_new >= s replacement_mu = 0
+    mu_inv, cgf_inv = cfg.mu[:, INV], cfg.cgf[:, INV]
+    assert np.all(cgf_inv >= s[:, None, None] * mu_inv)
+    assert np.all(cfg.cgf_0[:, INV] >= s * cfg.mu_0[:, INV])
+    assert np.all(cfg.cgf_new[:, INV] >= 0.0) and np.all(cfg.cgf_new[:, INV] <= s * 100.0 - kappa)
+    assert not np.isfinite(cfg.cgf[:, [BAT, STEER, DRIVE1, DRIVE2]]).any()
+    # tightness at mu_star, in one cell per bus type: s' mu*' + s'^2 R* / 8 = s' 100 - kappa, R* = a' mu*'
+    data, ctx = module.build(module.parse_args(argv))
+    for k, t in enumerate(module.TYPES):
+        r = ctx["inv_info"][k]
+        c = 100.0 / r["tau"]
+        mu_star_p, a_p, s_p = r["mu_star"] * c, r["a"] * c, r["s_pct"]
+        lhs = s_p * mu_star_p + s_p ** 2 * (a_p * mu_star_p) / 8.0
+        assert lhs == pytest.approx(s_p * 100.0 - kappa, rel=1e-9)
+        i0 = ctx["type_of"].index(k)
+        assert cfg.s_chernoff[i0, INV] == pytest.approx(s_p, rel=1e-8)
+    # cap ratios of the tires and the battery equal those of the original units
+    for i in range(cfg.F):
+        for l in (STEER, DRIVE1, DRIVE2):
+            if l == DRIVE2 and i < 15 + 22:
+                continue
+            kind = module.tire_kind(module.TYPES[ctx["type_of"][i]], l)
+            ratio_old = ig_mean_cap(module.TIRE_ETA, module.TIRE_TAU[kind], eps) / module.TIRE_TAU[kind]
+            ratio_new = ig_mean_cap(cfg.eta[i, l], cfg.tau[i, l], cfg.epsilon[i, l]) / cfg.tau[i, l]
+            assert ratio_new == pytest.approx(ratio_old, rel=1e-9)
+    ratio_old = sharp_cap(module.GAMMA_BETA * module.BAT_TAU, eps) / module.GAMMA_BETA / module.BAT_TAU
+    for i in range(cfg.F):
+        beta, tau = cfg.gamma_beta[i, BAT, 0, 0], cfg.tau[i, BAT]
+        assert sharp_cap(beta * tau, eps) / beta / tau == pytest.approx(ratio_old, rel=1e-9)
+        assert beta * tau == pytest.approx(module.GAMMA_BETA * module.BAT_TAU, rel=1e-9)   # beta tau has no unit
 
 
 def test_inert_cells_have_zero_increments(generated):
@@ -156,3 +203,91 @@ def test_week_depot_capacity_and_cap_check(generated_week):
     assert above == 0
     cap = module.depot_capacity(data)
     assert cap["free"] == 4 and (cap["first"] <= 1).sum() <= cap["free"]
+
+
+def test_week_units_and_inverter_chernoff_row(generated_week):
+    module, path, cfg = generated_week
+    _check_units_and_inverter_row(module, cfg, ["--period", "week", "--H1", "13", "--out", str(path)])
+    report = path.with_name("week_report.md").read_text(encoding="utf-8")
+    assert "Units and the inverter row" in report
+
+
+def test_rho_week_function():
+    spec = importlib.util.spec_from_file_location("build_instance_rho", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.rho_week(30.0, 30.0, 30.0) == pytest.approx(1.0 / 7.0, rel=1e-12)
+    assert 1.0 / 7.0 < module.rho_week(40.0, 20.0, 10.0) < 1.0
+    assert module.rho_week(40.0, 0.0, 0.0) == pytest.approx(1.0 / 5.0, rel=1e-12)
+
+
+def test_week_rho_per_line_and_budget(generated_week):
+    module, path, cfg = generated_week
+    lines = module.read_lines()
+    for ln in module.LINES:
+        assert 1.0 / 7.0 - 1e-12 <= lines[ln]["rho"] <= 1.0
+    # new budget <= old budget: s' mu <= cgf <= s' mu + s'^2 b'^2 / 8, b' = f mu'
+    s = cfg.s_chernoff[:, INV]
+    mu = cfg.mu[:, INV]
+    f = np.array([module.INV_SUPPORT[module.TYPES[k]["inv"]]
+                  for k, t in enumerate(module.TYPES) for _ in range(t["n"])])
+    cgf = cfg.cgf[:, INV]
+    old = s[:, None, None] * mu + (s[:, None, None] * f[:, None, None] * mu) ** 2 / 8.0
+    assert np.all(cgf >= s[:, None, None] * mu - 1e-12)
+    assert np.all(cgf <= old + 1e-9)
+    assert np.all(cgf < old)                                 # rho_j < 1 on every line
+    report = path.with_name("week_report.md").read_text(encoding="utf-8")
+    assert "rho_j" in report
+
+
+ROTATION = ROOT / "case_study" / "scripts" / "instance" / "rotation_start.py"
+
+
+@pytest.fixture(scope="module")
+def rotation(generated_week):
+    """The depot-rotation construction on the weekly instance of the generator (no Gurobi, a few seconds)."""
+    spec = importlib.util.spec_from_file_location("rotation_start", ROTATION)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    _, _, cfg = generated_week
+    sched, info, runs, notes = module.build_rotation(cfg)
+    return module, cfg, sched, info, runs
+
+
+def test_rotation_every_week_has_the_demand_and_at_most_four_buses_in_the_depot(rotation):
+    module, cfg, sched, info, _ = rotation
+    x = sched.x
+    assert np.all(x[:, 1:, :].sum(axis=0) == cfg.d)                    # demand of every mission, every week
+    assert np.all(x.sum(axis=1) <= 1)                                  # one activity per bus and week
+    assert x[:, 0, :].sum(axis=0).max() <= cfg.F - int(cfg.d[:, 0].sum()) == 4
+    assert np.all(x[:, 1:, :] <= cfg.eligible[:, :, None])
+    check = module.structure_checks(cfg, sched, info)
+    assert check["max_cyclic_gap"] <= 18 and check["min_visits_per_year"] == 3
+
+
+def test_rotation_respects_the_caps_and_the_structural_validator(rotation):
+    from fleet_management.greedy_warm_start import _profiles
+    from fleet_management.validation.validator import check_result
+    module, cfg, sched, info, runs = rotation
+    for l in range(cfg.L):
+        assert all(runs[(i, l)]["converged"] for i in range(cfg.F))
+        assert all(runs[(i, l)]["ratio"] <= 1.0 + 1e-9 for i in range(cfg.F) if not np.isnan(runs[(i, l)]["ratio"]))
+    result = module.result_from_schedule(cfg, sched, _profiles(cfg), runs)
+    assert check_result(cfg, result)["passed"]
+    source = sched.source()
+    assert source["x"].shape == (cfg.F, cfg.M + 1, cfg.T) and source["r_cycles"].shape[3] == cfg.H2
+
+
+def test_units_and_inverter_chernoff_row(generated):
+    module, path, cfg = generated
+    _check_units_and_inverter_row(module, cfg, ["--H1", "7", "--H2", "7", "--out", str(path)])
+    report = path.with_name("case_report.md").read_text(encoding="utf-8")
+    assert "Units and the inverter row" in report
+
+
+def test_week_classes_of_identical_trains(generated_week):
+    _, _, cfg = generated_week
+    sizes = sorted((len(c) for c in cfg.symmetry_classes), reverse=True)
+    assert sizes == [6, 6, 6, 5, 5, 5, 5, 4, 4, 4, 3, 3, 3, 3, 3]
+    assert sum(sizes) == cfg.F == 65
+    assert sum(n - 1 for n in sizes) == 50              # rows of Eq. a_symmetry

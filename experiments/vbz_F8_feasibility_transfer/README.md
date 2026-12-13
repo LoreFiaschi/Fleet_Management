@@ -29,7 +29,7 @@ schedule after a formulation change.
 - `starts/`: the feasible F6 result obtained with `main`'s formulation before the merge (November 2026);
 - `run_f8_feasibility_transfer.py`: experiment-only runner;
 - `vbz_F8_feasibility_transfer.sbatch`: Euler job;
-- `runs/`: per-job evidence and a downloadable archive.
+- `runs/`: per-job evidence and a downloadable archive (`runs/.gitkeep` keeps the folder in git).
 
 ## Preflight on Euler
 

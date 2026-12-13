@@ -182,7 +182,7 @@ An input is one mapping from key names to values. The formats are YAML (`.yaml`,
 | Model constants | `sigma` (Wiener), `eta` (inverse Gaussian), `s_chernoff` (Chernoff), `v_max_user`, `gamma_beta_0`, `gamma_beta_new` |
 | Cycles | `cycles` (1, per cell) |
 | Costs | `C_M`, `C_R`, `C_rep`, `C_D`, `penalty_type` (`inf_norm` or `quadratic`) |
-| Run options | `verbose` (1), `mip_gap` (0.1), `time_limit` (3600 s), `fast` (false), `gurobi_params`, `objective_mode` (`total`), `evaluation_horizon`, `progress_interval_seconds` (5.0), `relaxation_warm_start` (false), `relaxation_time_limit` (60.0), `validation` |
+| Run options | `verbose` (1), `mip_gap` (0.1), `time_limit` (3600 s), `fast` (false), `gurobi_params`, `objective_mode` (`total`), `evaluation_horizon`, `progress_interval_seconds` (5.0), `relaxation_warm_start` (false), `relaxation_time_limit` (60.0), `symmetry_breaking` (false), `validation` |
 
 Which keys a cell needs depends on its model and bound. The full rules are in the spec:
 
@@ -272,7 +272,7 @@ feasible set at binary points.
 
 | Encoding | Meaning |
 |---|---|
-| `bigm` (default) | one-sided big-M rows; the constant of each quantity is its natural range |
+| `bigm` (default) | one-sided big-M rows; the constant of each quantity is its natural range `M_s = max(s_0, s_new, sbar_row) + delta_off` (spec Eq. a_mmu): `s_new` counts only where replacement is allowed, `delta_off` is the largest off-mission increment of the quantity, and `sbar_row` is the largest value the rows allow on a day (for a mean: the inverse Gaussian cap, the Gamma cap, `epsilon tau` at Markov, `tau - ln(1/epsilon)/s` at Chernoff, otherwise the side-row bound; `config.natural_range` computes it). A mean is no longer limited to `tau` as a variable; an initial or replacement mean must still lie in `[0, tau]`. At a Chernoff cell, `cgf`, `cgf_off`, `cgf_0` and `cgf_new` must be at least `s_chernoff` times their mean (Jensen), up to a relative tolerance of 1e-9 |
 | `indicator` | one extra binary per cell and day, and Gurobi indicator constraints |
 
 **Forms of the quadratic reliability rows** (`reliability_impl`; spec section Linear Forms of the
@@ -374,6 +374,10 @@ cycles, chained: a repair is put on a free day and acts in every cycle, a replac
 cycle on one free day, and the loop excess compares day `T` of the last cycle with day `H1`. The
 source then also has `r_cycles` (`F x L x C_max x H2`). The result keys `warm_start` and `relaxation_warm_start` report what each
 mechanism did.
+The run option `symmetry_breaking` adds, for each class of identical trains, rows that order the trains
+of the class by their depot days (spec section **Symmetry-Breaking Rows**). `load_config` computes the
+classes (`cfg.symmetry_classes`). With the option, a warm-start source is relabelled first inside each class,
+and the report `warm_start` has the key `symmetry_relabelled`.
 The spec section **Warm Starts** has the rules.
 
 ## Project structure

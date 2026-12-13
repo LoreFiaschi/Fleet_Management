@@ -1,6 +1,7 @@
 """Solve one case-study input with fleet_management and check the result.
 
-Usage: python solve_case.py INPUT [--time-limit SECONDS] [--threads N] [--iis] [--fast] [--greedy-start]
+Usage: python solve_case.py INPUT [--time-limit SECONDS] [--threads N] [--iis] [--fast] [--greedy-start] [--start PATH]
+       [--symmetry-breaking] [--gurobi-symmetry N]
 
 The result file is written beside the input, with the suffix _result.h5. The script runs
 the structural validator on it and prints the summary. It needs Gurobi to solve.
@@ -159,6 +160,34 @@ def compute_iis(data, time_limit, threads, ilp_path):
     model.dispose()
 
 
+def load_source(path):
+    """A warm-start source (spec, Warm Starts) from a .npz or .h5 file: the keys H1, H2, x, m, r, r_cycles, ..."""
+    import numpy as np
+
+    path = Path(path)
+    if path.suffix == ".npz":
+        with np.load(path) as f:
+            raw = {key: f[key] for key in f.files}
+    elif path.suffix in (".h5", ".hdf5"):
+        import h5py
+        with h5py.File(path, "r") as f:
+            raw = {key: f[key][()] for key in f.keys() if isinstance(f[key], h5py.Dataset)}
+    else:
+        raise ValueError(f"the start file must be .npz or .h5: {path}")
+    source = {}
+    for key, value in raw.items():
+        value = np.asarray(value)
+        if key in ("H1", "H2"):
+            source[key] = int(value)
+        elif key == "complete_binary_start":
+            source[key] = bool(value)
+        elif key == "completion_time_limit":
+            source[key] = float(value)
+        else:
+            source[key] = value
+    return source
+
+
 def main():
     parser = argparse.ArgumentParser(description="Solve one case-study input and validate the result.")
     parser.add_argument("input", help="input file (.yaml, .json, .h5)")
@@ -171,7 +200,16 @@ def main():
                         help="set the run option fast = true (MIPFocus 1, Heuristics 0.5, ImproveStartGap 0.5, NoRelHeurTime)")
     parser.add_argument("--greedy-start", action="store_true",
                         help="build the greedy warm start from the input and pass it as a start (warm_start_mode start)")
+    parser.add_argument("--start", metavar="PATH", default=None,
+                        help="load a warm-start source (.npz or .h5, for example the output of rotation_start.py) "
+                             "and pass it as a start (warm_start_mode start)")
+    parser.add_argument("--symmetry-breaking", action="store_true",
+                        help="set the run option symmetry_breaking = true (ordering rows of the classes of identical trains)")
+    parser.add_argument("--gurobi-symmetry", type=int, default=None, metavar="N",
+                        help="set the Gurobi parameter Symmetry to N (-1 automatic, 0 off, 1 conservative, 2 aggressive)")
     args = parser.parse_args()
+    if args.start and args.greedy_start:
+        parser.error("--start and --greedy-start are exclusive")
 
     from fleet_management.config import read_input
     from fleet_management.solver import solve_mapping
@@ -187,16 +225,26 @@ def main():
         data["time_limit"] = float(args.time_limit)
         data["mip_gap"] = 0.05
         data["verbose"] = 1
-        data["gurobi_params"] = {"Threads": threads}
+        gurobi_params = dict(data.get("gurobi_params") or {})
+        gurobi_params["Threads"] = threads
+        if args.gurobi_symmetry is not None:
+            gurobi_params["Symmetry"] = args.gurobi_symmetry
+        data["gurobi_params"] = gurobi_params
         if args.fast:
             data["fast"] = True
+        if args.symmetry_breaking:
+            data["symmetry_breaking"] = True
         return data
 
     data = settings(read_input(input_path))
 
     print(f"input={input_path} time_limit={args.time_limit} threads={threads} "
-          f"fast={args.fast} greedy_start={args.greedy_start}", flush=True)
+          f"fast={args.fast} greedy_start={args.greedy_start} "
+          f"symmetry_breaking={args.symmetry_breaking} gurobi_symmetry={args.gurobi_symmetry}", flush=True)
     warm_start, greedy = None, None
+    if args.start:
+        warm_start = load_source(args.start)
+        print(f"start source {args.start}: keys {sorted(warm_start)}", flush=True)
     if args.greedy_start:
         from fleet_management.config import load_config
         from fleet_management.greedy_warm_start import build_greedy_warm_start
@@ -212,6 +260,7 @@ def main():
 
     performance = result.get("performance") or {}
     print("---- summary ----")
+    print(f"symmetry     : symmetry_breaking {args.symmetry_breaking}, Gurobi Symmetry {args.gurobi_symmetry}")
     print(f"status       : {result.get('status')}")
     print(f"objective    : {result.get('objective')}")
     print(f"mip_gap      : {result.get('mip_gap')}")
@@ -226,6 +275,8 @@ def main():
               f"repeatability feasible {greedy.repeatability_feasible} "
               f"(failures {greedy.repeatability_failures}, "
               f"maximum excess {greedy.maximum_repeatability_excess})")
+        print(f"warm start   : {result.get('warm_start')}")
+    elif args.start:
         print(f"warm start   : {result.get('warm_start')}")
     print(f"result file  : {result_path}")
 

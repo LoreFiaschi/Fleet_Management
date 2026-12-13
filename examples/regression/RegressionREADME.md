@@ -139,7 +139,7 @@ python .\examples\regression\plot_optimization_progress.py `
 | `mixed_gamma_ard1_public.yaml` | Mixed Gamma and rainflow fleet with `ard1` repair; input of `check_gamma_replay_validator.py`. |
 | `matched_mixed_ardinf.yaml` | Controlled mixed numerical case with `ardinf` for both components. |
 | `matched_mixed_ard1.yaml` | Companion case with identical data and `ard1` repair. |
-| `vbz_progressive/vbz_00_reference.yaml` to `vbz_05_oberes_glattal.yaml` | Feasibility ladder of the VBZ case, from a small reference (4 trains, 1 mission, 2 components, `H = [4, 12]`) to 16 trains, 5 missions, 4 components and `H = [4, 48]`; input of `run_progressive_vbz_feasibility.py`. |
+| `vbz_progressive/vbz_00_reference.yaml`, `vbz_01_full_horizon.yaml`, `vbz_02_four_components.yaml`, `vbz_03_regional_fleet.yaml`, `vbz_04_three_missions.yaml`, `vbz_05_oberes_glattal.yaml` | Feasibility ladder of the VBZ case, from a small reference (4 trains, 1 mission, 2 components, `H = [4, 12]`) to 16 trains, 5 missions, 4 components and `H = [4, 48]`; input of `run_progressive_vbz_feasibility.py`. |
 
 The two matched files are meant for numerical tables. The Gamma cells use
 `replacement_mu = 0.001` and `replacement_as_new: false`; the rainflow cells use

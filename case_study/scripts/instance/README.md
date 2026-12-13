@@ -45,6 +45,35 @@ and the line grade from `scripts/depot_choice/assess.py` (both scripts run on im
 The fleet is the VBZ battery-bus fleet of 65 buses: HESS i = 1..15, MAN 12 E i = 16..37, MAN 18 E i = 38..65. The
 weekday demand is 61 buses, so `F = 65 > max_k sum_j d_jk` and the input check of the library passes without a spare.
 
+## Units and the inverter row (both modes)
+
+- **Units.** Every damage is written in percent of the limit of its own cell: `tau = 100` at every cell (the inert
+  cell too). With `c = 100 / tau` (`tau` in the original units of the cell): `tau`, the mean increments (`mu`,
+  `mu_trans`, `mu_off`, `mu_off_trans`), `mu_0` and `replacement_mu` are multiplied by `c`; `gamma_beta` and its
+  variants and `C_R` (a cost per unit of damage) are divided by `c`; `eta` (a squared coefficient of variation),
+  `epsilon`, `rho`, `C_rep`, `C_M`, the flags and the cycles are kept. Every cap ratio (cap / tau) and every probability
+  is unchanged. The constants at the top of the script are still in the original units (mm for the tires).
+- **Inverter row.** `bound_method` is `chernoff` at the inverter cells (the rainflow Chernoff row, linear in the
+  mean and the CGF state), with a fixed `s` per bus type. In the original units: `m_w` and `b_w` are the mean
+  increment and the support width (`1.725 m_w` for Si, `1.74 m_w` for SiC) over the eligible missions and the
+  operating periods; `a = mean(B_w) / mean(m_w)` (`B_w = b_w^2` in the daily mode; in the weekly mode the days of a
+  week are independent terms, so the Hoeffding budget of a week is the sum of the squared daily widths,
+  `B_w = rho_j b_w^2`, `rho_j = (5 km_wd^2 + km_sa^2 + km_su^2) / (5 km_wd + km_sa + km_su)^2`, in the line table);
+  `kappa = ln(1/epsilon)`; `mu_star` is the smaller root of
+  `(2/kappa) (tau - mu)^2 = a mu`; `s = 2 kappa / (tau - mu_star)`; in percent units `s' = s tau / 100`. The Chernoff
+  row with the Hoeffding-lemma CGF is the tangent of the exact Hoeffding row at `mu_r = tau - 2 kappa / s = mu_star`, so
+  the linear row is exact where the exact row binds along a typical trajectory.
+- **Keys written at the inverter cells** (percent units): `cgf = s' m' + s'^2 B'_w / 8` per mission and period
+  (`cgf_trans` likewise); `s_chernoff = s'`; `cgf_0 = s' mu_0'` (rounded up at the 9th digit, so that the library's check
+  `cgf_0 >= s mu_0` holds after the writer's rounding); `cgf_new = s' replacement_mu' = 0`. `cgf_off` is not written: it
+  is 0 (the default of the library), since the inverter has no off-mission increment. The keys `support`,
+  `support_trans`, `R_0`, `support_0`, `R_new` and `support_new` are no longer written: no cell uses `hoeffding` or
+  `bernstein`, and `load_config` does not require them.
+- **Report.** The section "Units and the inverter row" has, per bus type, `a`, `mu_star / tau`, `s`, `s'`,
+  `(tau - kappa/s) / tau` (the cap on the mean at small `R`, in units of `tau`) and the range of the `cgf` increments;
+  the checks `s' > kappa/100` and `cgf_new <= 100 s' - kappa`; and the smallest and largest absolute nonzero values of the
+  increment and `cgf` profiles, of `tau`, `mu_0` and the costs. The tables of increments in the report are in percent.
+
 ## Weekly mode (`--period week`, design section 8.1, spec version 1.2)
 
 - The period is one week; `H2 = 52`; operating week `h` is week `h` of the year and transitory week `t` is week
@@ -84,8 +113,42 @@ PYTHONPATH=src python case_study/scripts/instance/build_instance.py --H1 7 --H2 
 PYTHONPATH=src python case_study/scripts/instance/build_instance.py --period week --H1 13 --out week.h5
 ```
 
-`solve_case.py INPUT [--time-limit S] [--threads N] [--iis]` solves an input (Gurobi needed). With `--iis`, an
-infeasible status is followed by an irreducible infeasible subsystem, written to `<input stem>_iis.ilp` beside the
-input, with a summary by row-name prefix, cell and day.
+`solve_case.py INPUT [--time-limit S] [--threads N] [--iis] [--greedy-start] [--start PATH]` solves an input (Gurobi
+needed). With `--iis`, an infeasible status is followed by an irreducible infeasible subsystem, written to
+`<input stem>_iis.ilp` beside the input, with a summary by row-name prefix, cell and day. With `--start PATH` the
+script loads a warm-start source (`.npz` or `.h5`; keys `H1`, `H2`, `x`, `m`, `r`, `r_cycles`, ...) and passes it as a
+start (`warm_start_mode "start"`); it cannot be combined with `--greedy-start`.
 
-The test `tests/test_case_study_instance.py` runs the generator with `--H1 7 --H2 7` and with `--period week --H1 13`.
+- `--start PATH`: warm-start source (`.npz` or `.h5`), passed as a start; not with `--greedy-start`.
+- `--symmetry-breaking`: run option `symmetry_breaking = true`: one ordering row per consecutive pair of identical trains;
+  a warm-start source is relabelled inside each class, with `f` computed on the depot binaries mapped to the days of the model.
+- `--gurobi-symmetry N`: Gurobi parameter `Symmetry` (-1 automatic, 0 off, 1 conservative, 2 aggressive).
+
+`run_case.sbatch` is the Slurm job that runs `solve_case.py` on one input on Euler: `sbatch --time=<limit+30 min>
+run_case.sbatch INPUT [TIME_LIMIT_SECONDS] [EXTRA_OPTIONS]` (32 cores, 2 GB per core, default limit 3600 s, log in
+`logs/case_<jobid>.out`). It is run from `/cluster/scratch/lfiaschi/fleet_management`, which holds `src/` and `logs/`.
+
+## Depot-rotation start (`rotation_start.py`)
+
+`python rotation_start.py INPUT [--out SOURCE.npz] [--report REPORT.md] [--no-gamma-tail]` builds a periodic schedule
+for a weekly instance and writes it as a warm-start source, with a report. It needs numpy and scipy only (no Gurobi).
+It shows that a feasible schedule exists (checked on the reference trajectory of the library) and gives Gurobi a start.
+
+1. Lanes: the free slots of a week (`F` minus the demand) are lanes of 52 weeks; the bus at place `b` of a lane visits
+   at the weeks `b`, `b + 17`, `b + 34`, so every cyclic gap is 17 or 18 weeks. The buses are ranked by time to cap
+   (the most urgent first); a week whose buses away cannot cover the demand (too many articulated buses) is repaired
+   by swapping two places.
+2. Missions: a minimum-cost assignment per week (`scipy.optimize.linear_sum_assignment`): 0 to keep the line, 1 to
+   change, plus a penalty on the projected tire state at the next visit.
+3. Interventions: tires replaced at every visit; battery repaired at every visit; replacements of the cycles
+   (inverter) at the last visit before the cap, found by simulating the chained cycles.
+4. Checks: the library's `_reference_trajectory` (the operating phase is run from the start `y` of the repetitions,
+   the fixed point `y >= s_H1`, `s_T <= y` of the spec's Loop Constraint), the largest state / cap per component, the
+   structural validator `check_result` (with `y_mu`, `y_K`) and the Gamma replay validator (the exact tail validator
+   runs unless `--no-gamma-tail`).
+
+Then `python solve_case.py INPUT --start SOURCE.npz`. The test runs the construction on the weekly instance of the
+generator (demand met every week, at most 4 buses in the depot, gaps, caps, validator).
+
+The test `tests/test_case_study_instance.py` runs the generator with `--H1 7 --H2 7` and with `--period week --H1 13`; it
+also checks `tau = 100`, the Chernoff row of the inverter (tight at `mu_star`) and the unchanged cap ratios.

@@ -510,7 +510,11 @@ def test_derived_fields():
     np.testing.assert_allclose(cfg.range_v[2, 0], 0.20048057428495922, **close)
     np.testing.assert_allclose(cfg.range_K[2, 1], 2.697414907005954, **close)
     assert np.isnan(cfg.range_R).all() and np.isnan(cfg.range_v[0, 1])
-    assert (cfg.range_mu == cfg.tau).all()
+    # M_mu (Eq. a_mmu), no off-mission increments: max(mu_0, mu_new, mubar_row), kappa = ln 10
+    assert cfg.range_mu[0, 0] == 1.0 and cfg.range_mu[1, 0] == 1.0       # G, W: tau
+    np.testing.assert_allclose(cfg.range_mu[2, 0], 1.0 - np.log(10.0) * 0.05 / 3.0, **close)  # Be: tau - c
+    np.testing.assert_allclose(cfg.range_mu[2, 1], 1.0 - np.log(10.0) / 5.0, **close)         # Ch: tau - kappa/s
+    assert (cfg.range_mu <= cfg.tau).all()     # IG and Gamma caps lie below tau here
     assert cfg.support_const[2, 0] == 0.05 and int(np.isnan(cfg.support_const).sum()) == 5
     support_trans = [[[0.06, 0.06], [0.06, 0.06]], [[None, None], [None, None]]]
     support_new = [[None, None], [None, None], [0.08, None]]

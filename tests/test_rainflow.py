@@ -105,6 +105,10 @@ def _cfg(bound, repair_model="ard1", *, reliability_impl="tangent", encoding="bi
     c = kappa * b / 3.0
     s = inputs.get("s_chernoff", _NAN)
     v_0, R_0, cgf_0 = (inputs.get(key, _NAN) for key in ("v_0", "R_0", "cgf_0"))
+    # M_mu of Eq. a_mmu, no off-mission increment: max(mu_0 = 0.2, mu_new = 0.1, mubar_row);
+    # mubar_row = eps*tau (Markov), tau - c (Bernstein), tau - kappa/s (Chernoff), tau otherwise
+    row_mu = {"markov": eps, "bernstein": 1.0 - c, "chernoff": 1.0 - kappa / s}.get(bound, 1.0)
+    range_mu = max(0.2, 0.1, row_mu)
     range_v = {"cantelli": eps / (1.0 - eps), "bernstein": (1.0 - 2.0 * c) / (2.0 * kappa)}
     cfg = dict(
         F=F, M=M, L=L, H=[H1, H2], H1=H1, H2=H2, T=H1 + H2, component_names=["Component 1"],
@@ -134,7 +138,7 @@ def _cfg(bound, repair_model="ard1", *, reliability_impl="tangent", encoding="bi
         mu=np.zeros((F, L, M, H2)), v=profile("v"), support=profile("support"),
         cgf=profile("cgf"), gamma_beta=None, mu_trans=None, v_trans=None, support_trans=None,
         cgf_trans=None, gamma_beta_trans=None,
-        support_const=cell(b), range_mu=cell(1.0), range_v=cell(range_v.get(bound, _NAN)),
+        support_const=cell(b), range_mu=cell(range_mu), range_v=cell(range_v.get(bound, _NAN)),
         range_R=cell(2.0 / kappa if bound == "hoeffding" else _NAN),
         range_K=cell(s - kappa if bound == "chernoff" else _NAN),
         options=dict(_OPTIONS),
@@ -144,6 +148,16 @@ def _cfg(bound, repair_model="ard1", *, reliability_impl="tangent", encoding="bi
     )
     cfg["mu"][0] = 0.3
     cfg.update(changes)
+    if bound == "bernstein":
+        # The Bernstein constant c = kappa * b / 3 follows the FINAL support constant of the
+        # cell, after every override (as config.natural_range does), so range_mu and range_v
+        # follow it unless the caller sets them.
+        kappa_cell = np.log(1.0 / np.asarray(cfg["epsilon"], dtype=float))
+        c_cell = np.nan_to_num(kappa_cell * np.asarray(cfg["support_const"], dtype=float) / 3.0)
+        if "range_mu" not in changes:
+            cfg["range_mu"] = np.maximum(0.2, 1.0 - c_cell)
+        if "range_v" not in changes:
+            cfg["range_v"] = (1.0 - 2.0 * c_cell) / (2.0 * kappa_cell)
     for name in ("allow_repair", "allow_replacement"):      # a flag in ``changes`` is broadcast
         cfg[name] = np.broadcast_to(np.asarray(cfg[name], dtype=bool), (F, L)).copy()
     return SimpleNamespace(**cfg)

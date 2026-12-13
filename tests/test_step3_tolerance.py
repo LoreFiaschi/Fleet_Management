@@ -16,6 +16,7 @@ import pytest
 import yaml
 
 from fleet_management.config import load_config, read_input
+from fleet_management.degradation_model.gamma import mean_cap
 from fleet_management.degradation_model.gamma_utils.gamma_replay_validator import (
     validate_gamma_replay_schedule,
 )
@@ -36,7 +37,11 @@ from fleet_management.validation.validator import check_result, validate
 
 DATA = Path(__file__).parent / "data" / "tools" / "validation"
 DEFAULTS = {"FeasibilityTol": 1e-6, "IntFeasTol": 1e-5}
-STATE_TOL = 1e-6 + 1e-5 * 1.0          # FeasibilityTol + IntFeasTol * range_mu, with tau = 1
+STATE_TOL = 1e-6 + 1e-5 * 1.0          # FeasibilityTol + IntFeasTol * M_mu, with M_mu = tau = 1
+# The Gamma pair: M_mu = max(mu_0 = 0.1, mubar_row) + 0 (no off-mission increment) with
+# mubar_row = A_1(beta* tau, eps)/beta*, beta* = 5, tau = 1, eps = 0.1 (Eqs. a_mmu, gm_row).
+GAMMA_M_MU = mean_cap(5.0, 1.0, 0.1)
+GAMMA_STATE_TOL = 1e-6 + 1e-5 * GAMMA_M_MU
 
 
 # ---------------------------------------------------------------------------
@@ -200,23 +205,23 @@ def test_validate_reads_the_block_and_the_defaults(tmp_path):
 @pytest.mark.parametrize("factor, valid", [(0.5, True), (2.0, False)])
 def test_replay_state_gap_against_the_default(tmp_path, factor, valid):
     cfg, result, _, _ = pair(tmp_path, "gamma_ardinf_input.yaml", "gamma_ardinf_result.yaml")
-    gap = factor * STATE_TOL
+    gap = factor * GAMMA_STATE_TOL
     result["mu"][0][0][0] = 0.15 - gap                          # the replayed mean is 0.15
     report = validate_gamma_replay_schedule(cfg, result)
     assert report["valid"] is valid
     assert report["maximum_errors"]["tracked_mean"] == pytest.approx(gap, rel=1e-6)
-    assert report["maximum_error_tolerances"]["tracked_mean"] == pytest.approx(STATE_TOL, rel=1e-12)
+    assert report["maximum_error_tolerances"]["tracked_mean"] == pytest.approx(GAMMA_STATE_TOL, rel=1e-12)
     assert report["tolerance"] == DEFAULTS
 
 
 def test_replay_gurobi_params_change_the_defaults(tmp_path):
     cfg, result, _, _ = pair(tmp_path, "gamma_ardinf_input.yaml", "gamma_ardinf_result.yaml",
                              gurobi_params={"FeasibilityTol": 1e-7, "IntFeasTol": 1e-6})
-    result["mu"][0][0][0] = 0.15 - 0.5 * STATE_TOL              # passes at 1.1e-5, fails at 1.1e-6
+    result["mu"][0][0][0] = 0.15 - 0.5 * GAMMA_STATE_TOL              # passes at the default tolerance, fails at 1e-7 + 1e-6 M_mu
     report = validate_gamma_replay_schedule(cfg, result)
     assert report["valid"] is False
     assert report["tolerance"] == {"FeasibilityTol": 1e-7, "IntFeasTol": 1e-6}
-    assert report["maximum_error_tolerances"]["tracked_mean"] == pytest.approx(1.1e-6, rel=1e-12)
+    assert report["maximum_error_tolerances"]["tracked_mean"] == pytest.approx(1e-7 + 1e-6 * GAMMA_M_MU, rel=1e-12)
 
 
 def test_replay_explicit_argument_and_block(tmp_path):
@@ -262,7 +267,7 @@ def test_exact_validator_per_check_tolerances(tmp_path):
     assert report["tolerance"] == DEFAULTS
     tolerances = report["maximum_error_tolerances"]
     assert tolerances["reliability"] == 1e-6                    # a probability: FeasibilityTol
-    assert tolerances["tracked_mean"] == pytest.approx(STATE_TOL, rel=1e-12)
+    assert tolerances["tracked_mean"] == pytest.approx(GAMMA_STATE_TOL, rel=1e-12)
     report = validate_gamma_tail_bound_schedule(cfg, result, tolerance=0.01)
     assert report["tolerance"] == 0.01
     assert set(report["maximum_error_tolerances"].values()) == {0.01}
