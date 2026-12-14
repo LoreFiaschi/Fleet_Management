@@ -1123,6 +1123,23 @@ def add_quantity_rows(ctx: FleetModel, i: int, l: int, q: str, increments,
         s_base = _cell_value(ctx.base_range[q], i, l, f"base range {q}")   # S_s
         m_repair = (1.0 - a) * s_base + (big_m - s_base)                   # M^m_s, Eq. a_v1
 
+    v3_drop = ctx.opts.get("v3_form", "plus") == "drop"       # Eq. a_v3drop: no r_k
+
+    # Removal form of the mean (spec, "Removal form of the mean"): at a cell with repair and z
+    mean_removal = (q == "mu" and ctx.opts.get("mean_dynamics", "rows") == "removal"
+                    and can_repair and not repair_keeps_state)
+    if mean_removal:
+        if any((i, l, k) in ctx.z_var for k in range(T)):
+            if indicator:
+                raise ValueError(
+                    f"mean_dynamics = 'removal' is not supported with the indicator encoding "
+                    f"(cell i={i}, l={l})")
+            s_base_rm = _cell_value(ctx.base_range[q], i, l, f"base range {q}")
+            m_repair_rm = (1.0 - a) * s_base_rm + (big_m - s_base_rm)      # M^m_mu, Eq. a_v1
+            removal_cache = ctx.extras.setdefault("removal", {})
+        else:
+            mean_removal = False
+
     # Start rows: y >= the state (and the anchor) on day H1 (1-based; index H1 - 1)
     md.addConstr(y >= S[i, l, H1 - 1], name=f"start_{q}_{i}_{l}")
     if anchored:
@@ -1141,14 +1158,32 @@ def add_quantity_rows(ctx: FleetModel, i: int, l: int, q: str, increments,
         else:
             psi = a * s_prev                           # Eq. a_psi, ardinf
 
+        removal_day = mean_removal and (i, l, k) in ctx.z_var
         if not indicator:
             if repair_keeps_state:
                 # Eq. w_vrow
                 md.addConstr(s >= s_prev + increments[k] - big_m * xr,
                              name=f"{q}_carry_{i}_{l}_{k}")
+            elif removal_day:
+                # Eqs. a_rm_state, a_rm_bounds (the cost row is built with z)
+                w = md.addVar(lb=0.0, name=f"rmw[{i},{l},{k}]")
+                v_k = md.addVar(lb=0.0, name=f"rmv[{i},{l},{k}]") if can_replace else 0.0
+                g_rm = (g_prev if anchored else 0.0)
+                mu_off_k = off_increment(ctx, i, l, k, "mu")
+                removal_cache[i, l, k] = w
+                md.addConstr(s >= s_prev + increments[k] - w - v_k,
+                             name=f"rm_state_{i}_{l}_{k}")
+                md.addConstr(w <= m_repair_rm * xm, name=f"rm_wm_{i}_{l}_{k}")
+                md.addConstr(w <= rho * (s_prev - g_rm) + mu_off_k, name=f"rm_wr_{i}_{l}_{k}")
+                if can_replace:
+                    md.addConstr(v_k <= big_m * xr, name=f"rm_v_{i}_{l}_{k}")
             else:
                 # Eq. a_bigm_carry, a_bigm_repair
-                if relax and q == "mu" and (i, l, k) in ctx.z_var:
+                if relax and q == "mu" and (i, l, k) in ctx.z_var and v3_drop:
+                    # v3_form = "drop": V1 of the mean keeps the form of Eq. a_v1
+                    md.addConstr(s >= s_prev + increments[k] - m_repair * xm - big_m * xr,
+                                 name=f"v1_{q}_{i}_{l}_{k}")
+                elif relax and q == "mu" and (i, l, k) in ctx.z_var:
                     # Eq. a_v13r: V1 of the mean written in the removed degradation r_k
                     r_k = removed_var(ctx, i, l, k, s_prev)
                     md.addConstr(r_k <= m_repair * xm + big_m * xr, name=f"v1_{q}_{i}_{l}_{k}")
@@ -1176,7 +1211,7 @@ def add_quantity_rows(ctx: FleetModel, i: int, l: int, q: str, increments,
                     md.addConstr(s - g <= big_m * (1 - e), name=f"g{q}_set_ub_{i}_{l}_{k}")
                 md.addConstr(g - g_prev <= big_m * e, name=f"g{q}_keep_lb_{i}_{l}_{k}")
                 md.addConstr(g_prev - g <= big_m * e, name=f"g{q}_keep_ub_{i}_{l}_{k}")
-            if relax:
+            if relax and not removal_day:
                 # Eq. a_v2: no drop below a * s_{k-1} without a replacement
                 md.addConstr(s >= a * s_prev - big_m * xr, name=f"v2_{q}_{i}_{l}_{k}")
         else:
@@ -1256,7 +1291,22 @@ def add_repair_cost_rows(ctx: FleetModel, i: int, l: int) -> None:
             - rho * tau * (1 - ctx.m_rep[i, l, ctx.vday(k)]),
             name=f"z_{i}_{l}_{k}",
         )
-        if relax:
+        if (i, l, k) in ctx.extras.get("removal", {}):
+            # Eq. a_rm_cost: z_k >= w_k - mu^off_k x^m_k (or - the largest off-mission increment)
+            w = ctx.extras["removal"][i, l, k]
+            if ctx.opts.get("v3_offmission", "daily") == "max":
+                if mu_off_max is None:
+                    mu_off_max = max(off_increment(ctx, i, l, kk, "mu") for kk in range(ctx.Tv(i, l)))
+                md.addConstr(ctx.z_var[i, l, k] >= w - mu_off_max, name=f"rm_z_{i}_{l}_{k}")
+            else:
+                md.addConstr(ctx.z_var[i, l, k] >= w
+                             - off_increment(ctx, i, l, k, "mu") * ctx.xm(i, l, k),
+                             name=f"rm_z_{i}_{l}_{k}")
+        elif relax and ctx.opts.get("v3_form", "plus") == "drop":
+            # Eq. a_v3drop: the repair cost covers the net drop of the mean, no r_k
+            md.addConstr(ctx.z_var[i, l, k] >= mu_prev - ctx.mu_var[i, l, k]
+                         - m_mu * ctx.xr(i, l, k), name=f"v3_{i}_{l}_{k}")
+        elif relax:
             # Eq. a_v3: the repair cost covers the degradation removed with respect to the day
             # increment, except what a replacement explains
             # written in r_k = mu_{k-1} + delta_mu_k - mu_k (Eq. a_rdef, a_v13r)

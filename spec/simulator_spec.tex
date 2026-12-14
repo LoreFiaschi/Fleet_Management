@@ -22,7 +22,7 @@
 \pagestyle{fancy}
 \fancyhf{}
 \rhead{\textit{Fleet Management --- Simulator SDD}}
-\lhead{\textit{v0.11 $\cdot$ \today}}
+\lhead{\textit{v0.12 $\cdot$ \today}}
 \cfoot{\thepage}
 
 \lstset{basicstyle=\ttfamily\small, breaklines=true, frame=single, backgroundcolor=\color{gray!8}, rulecolor=\color{gray!40}}
@@ -46,7 +46,7 @@
   \vspace{0.3cm}
   {\large Bus-days, drive cycles, energy and component damage from the Zurich digital twin\par}
   \vspace{1cm}
-  {\large Version 0.11 $\cdot$ \today\par}
+  {\large Version 0.12 $\cdot$ \today\par}
 \end{titlepage}
 \hypersetup{pageanchor=true}
 
@@ -227,6 +227,9 @@ The state of charge is a share of the usable energy $E^u_v$ of the instance (\te
 \end{equation}
 where the deadhead energy is taken at the start and at the end of the block. $P^{\mathrm{ch}}_t$ is the terminus charging power \texttt{terminus\_charge\_kw} of the line while the bus stands at a terminus, or \texttt{depot\_charge\_kw} during a stay in the depot between trips, while $\mathrm{SOC}_t < 1$, and $0$ otherwise; a line without a terminus entry has no terminus charging. In the depot, the bus charges at \texttt{depot\_charge\_kw} back to \texttt{soc\_start}; the charging time is $E^u_v (\texttt{soc\_start} - \mathrm{SOC}_{\mathrm{end}}) / (\eta_{\mathrm{ch}}\, \texttt{depot\_charge\_kw})$. A block is flagged when $\min_t \mathrm{SOC}_t < \texttt{soc\_min}$, and when its charging time exceeds the time from its return to the depot to its next start (the same block on the next day). Output \texttt{energy.csv}: block, type, week, km, $E_b$, $e_b$, minimum and final SOC, charging time, flags.
 
+\blockhead{Blocks longer than the range}
+Before the series of steps 5 to 7 are written, each block of step~1 is split for each bus type, at the coldest of the 52 weekly temperatures and with seed~1: its trips are taken in order, with the depot returns of step~5 and their charging, and the block is cut before the first trip after which the state of charge, less the energy of the deadhead run from that trip's last stop to the depot, would fall below \texttt{soc\_min}. The bus returns to the depot after the previous trip; the trips from the cut on form a new block, which starts from the depot with \texttt{soc\_start} and may be cut again. The parts are named \texttt{<block>.1}, \texttt{<block>.2}, and so on (a block that needs no cut keeps its name), and every later step treats a part as a block. The cuts are the same for every week and seed. A single trip that the range cannot cover is kept as one part and flagged. \texttt{blocks\_split.csv} lists, per type, each part with its trips; the report gives the number of cuts per type.
+
 \section{Step 7: damage of the components}
 \label{sec:damage}
 
@@ -404,7 +407,8 @@ The values of the dynamics, the dwell and the signals and their sources are in \
   sumo/  nodes.nod.xml  edges.edg.xml  connections.con.xml  net.net.xml
          routes.rou.xml  stops.add.xml  tls.tll.xml  speeds.add.xml  fcd.xml.gz
   check.csv  check.md  report.md
-  loads.csv  blocks_km.csv  energy.csv  damage.csv  check57.csv  check57.md
+  loads.csv  blocks_split.csv  blocks_km.csv  energy.csv  damage.csv
+  check57.csv  check57.md
   blockseries/  <block>_<type>_s<seed>.csv.gz
   series/       <block>_<type>_w<week>.csv.gz
   sumo/seed<s>/ fcd.xml.gz and the outputs of each SUMO run

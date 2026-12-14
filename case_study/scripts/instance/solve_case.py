@@ -461,6 +461,12 @@ def main():
     parser.add_argument("--v3-offmission", choices=("daily", "max"), default=None,
                         help="set the run option v3_offmission: the off-mission term of row V3 is the daily increment "
                              "(default) or the largest one of the cell, a constant (spec Eq. a_v3max)")
+    parser.add_argument("--v3-form", choices=("plus", "drop"), default=None,
+                        help="set the run option v3_form: row V3 against the day increment (default) or against "
+                             "the net drop of the mean only (spec Eq. a_v3drop; not with --mean-dynamics removal)")
+    parser.add_argument("--mean-dynamics", choices=("rows", "removal"), default=None,
+                        help="set the run option mean_dynamics: the rows of the mean with the relaxation rows "
+                             "(default) or the removal form (spec, section Removal form of the mean)")
     parser.add_argument("--presolve-first", action="store_true",
                         help="with --lp-only: presolve the MIP first (Model.presolve), then relax the presolved model "
                              "and solve it, so the LP is the root LP of the MIP; print the presolved sizes")
@@ -527,6 +533,10 @@ def main():
             data["relaxation_rows"] = True
         if args.v3_offmission is not None:
             data["v3_offmission"] = args.v3_offmission
+        if args.v3_form is not None:
+            data["v3_form"] = args.v3_form
+        if args.mean_dynamics is not None:
+            data["mean_dynamics"] = args.mean_dynamics
         if args.branch_priority is not None:
             data["branch_priority"] = branch_priority
         if args.partition is not None:

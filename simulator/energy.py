@@ -289,7 +289,8 @@ def block_energy(series, vparams, temp_c, cfg, t):
     SOC < 1 it charges at terminus_charge_kw with the efficiency charge_eff; during a stay in the depot (series
     column `depot`) it has no auxiliary or HVAC power and charges at depot_charge_kw. The rows of a run to or from
     the depot (column `dh_km`, km per row) carry the energy dh_km * e_bar, and their km are added to km.
-    Returns dict: pb (kW per row), soc (per row), E_kwh, km, e_kwh_per_km, soc_min, soc_end, charge_h, flags.
+    Returns dict: pb (kW per row), soc (per row), E_kwh, km, e_kwh_per_km, soc_min, soc_end, charge_h, flags, e_bar
+    (the block's mean kWh per km over its trip rows).
     """
     aux = config.need(vparams, "aux_kw", "the vehicle parameters")
     eta = config.need(cfg, "charge_eff")
@@ -342,7 +343,7 @@ def block_energy(series, vparams, temp_c, cfg, t):
             flags.append("depot_time")
     return {"pb": pb, "soc": soc, "E_kwh": e_total, "km": km,
             "e_kwh_per_km": e_total / km if km > 0 else float("nan"), "soc_min": soc_min,
-            "soc_end": float(soc_end), "charge_h": float(charge_h), "flags": flags}
+            "soc_end": float(soc_end), "charge_h": float(charge_h), "flags": flags, "e_bar": e_bar}
 
 
 # ---------------------------------------------------------------------------------- the steps
@@ -359,11 +360,12 @@ def _read_line_tables(cfg):
     return out
 
 
-def build_block_series(cfg, tables=None, lookup=None, fcd=None, seed=1, factors=None):
-    """Base series (before forces) of every block of the line for one SUMO seed: dict bus -> DataFrame
-    (BASE_COLUMNS). fcd: the floating car data of that seed (default: read sumo/seed<seed>/fcd.xml.gz).
-    The loads of a departure are multiplied by its load factor (spec 0.10, `loads.load_factor`, sigma =
-    load_spread_sigma); factors: a list that receives one dict (FACTOR_COLUMNS) per departure."""
+def build_trip_frames(cfg, tables=None, lookup=None, fcd=None, seed=1, factors=None):
+    """Base rows of every trip of the line for one SUMO seed: dict bus -> list of (departure id, DataFrame) in the
+    order of the block (BASE rows of `trip_frame`: t, v, a, theta, x, y, n, terminus). fcd: the floating car data of
+    that seed (default: read sumo/seed<seed>/fcd.xml.gz). The loads of a departure are multiplied by its load factor
+    (spec 0.10, `loads.load_factor`, sigma = load_spread_sigma); factors: a list that receives one dict
+    (FACTOR_COLUMNS) per departure."""
     sigma = config.load_spread_sigma(cfg)
     tb = tables or _read_line_tables(cfg)
     trips, seg, stops, blocks = tb["trips"], tb["segments"], tb["stops"], tb["blocks"]
@@ -390,7 +392,7 @@ def build_block_series(cfg, tables=None, lookup=None, fcd=None, seed=1, factors=
     by_dep = {str(k): g.sort_values("t") for k, g in fcd.groupby("vehicle", sort=False)}
     out = {}
     for bus, g in blocks.sort_values(["bus", "order"], kind="stable").groupby("bus", sort=True):
-        frames = []
+        items = []
         for did, route in zip(g["departure_id"].astype(str), g["route_id"].astype(str)):
             f = by_dep.get(did)
             if f is None or route not in edges:
@@ -404,11 +406,108 @@ def build_block_series(cfg, tables=None, lookup=None, fcd=None, seed=1, factors=
                 fac = loads_mod.load_factor(seed, did, nbar, sigma)
                 if factors is not None:
                     factors.append({"departure": did, "seed": seed, "nbar": nbar, "factor": fac})
-            frames.append(trip_frame(f, rd, (lambda d, r=route, h=h, k=fac: k * lookup.at_distance(r, h, d))
-                                     if route in lookup.stops else None, grade_at[route]))
-        out[int(bus)] = assemble_block(frames, period, cfg)
+            items.append((did, trip_frame(f, rd, (lambda d, r=route, h=h, k=fac: k * lookup.at_distance(r, h, d))
+                                          if route in lookup.stops else None, grade_at[route])))
+        out[int(bus)] = items
     return out
 
+
+def build_block_series(cfg, tables=None, lookup=None, fcd=None, seed=1, factors=None):
+    """Base series (before forces) of every block of the line for one SUMO seed, uncut: dict bus -> DataFrame
+    (BASE_COLUMNS). See `build_trip_frames`."""
+    period = float(cfg.get("fcd_period_s", 1.0))
+    frames = build_trip_frames(cfg, tables, lookup, fcd, seed, factors)
+    return {bus: assemble_block([f for _, f in items], period, cfg) for bus, items in frames.items()}
+
+
+# ---------------------------------------------------------------------------------- blocks longer than the range
+
+SPLIT_COLUMNS = ["type", "part", "block", "trips", "flag"]
+FLAG_SINGLE = "single_trip_over_range"
+
+
+def _first_cut(items, vp, t, cfg, temp_c):
+    """Index k of the first trip of `items` (list of (departure id, trip frame), one block in order) after which the
+    state of charge, less the deadhead run from the trip's last stop to the depot at the block's mean kWh per km,
+    falls below soc_min; None when the block fits. The walk is that of step 6 (depot returns and their charging)."""
+    period = float(cfg.get("fcd_period_s", 1.0))
+    lim = float(config.need(cfg, "soc_min"))
+    eu = laws.USABLE_SHARE * float(t["e_nom"])
+    frames = [f for _, f in items]
+    s = assemble_block(frames, period, cfg)
+    if len(s) == 0:
+        return None
+    s = add_forces(s, t, vp, cfg)
+    r = block_energy(s, vp, temp_c, cfg, t)
+    soc = np.asarray(r["soc"], dtype=float)
+    runmin = np.minimum.accumulate(soc)
+    tt = s["t"].to_numpy(float)
+    x, y = s["x"].to_numpy(float), s["y"].to_numpy(float)
+    last = -math.inf
+    for k, f in enumerate(frames):
+        if f is None or len(f) == 0:
+            continue
+        end = float(f["t"].iloc[-1])
+        if end <= last:
+            continue                          # the rows of this trip were dropped by assemble_block
+        last = end
+        i = min(int(np.searchsorted(tt, end)), len(tt) - 1)
+        back = deadhead_km(x[i], y[i], cfg) * r["e_bar"] / eu
+        if min(runmin[i], soc[i] - back) < lim:
+            return k
+    return None
+
+
+def split_block(items, vp, t, cfg, temp_c):
+    """The parts of one block for one bus type: list of (items, flagged). The block is cut before the first trip that
+    the range does not cover; the trips from the cut on form a new block that starts from the depot with soc_start and
+    may be cut again. A first trip that the range does not cover stays alone in a flagged part."""
+    parts = []
+    rest = list(items)
+    while rest:
+        k = _first_cut(rest, vp, t, cfg, temp_c)
+        if k is None:
+            parts.append((rest, False))
+            break
+        if k == 0:
+            parts.append((rest[:1], True))
+            rest = rest[1:]
+        else:
+            parts.append((rest[:k], False))
+            rest = rest[k:]
+    return parts
+
+
+def compute_splits(cfg, trip_frames, types, temp_c=None):
+    """blocks_split.csv rows (SPLIT_COLUMNS) for the bus types: every block of `trip_frames` (dict bus -> list of
+    (departure id, frame), seed 1) split at the coldest weekly temperature (or `temp_c`). A block that needs no cut
+    keeps its name (the bus number); the parts of a cut block are <block>.1, <block>.2, ..."""
+    if temp_c is None:
+        temp_c = float(min(laws.read_weekly_temperature()))
+    rows = []
+    for t in types:
+        key = laws.type_key(t)
+        vp = config.vehicle(cfg, key)
+        for bus, items in trip_frames.items():
+            items = [(d, f) for d, f in items if f is not None and len(f) > 0]
+            if not items:
+                continue
+            parts = split_block(items, vp, t, cfg, temp_c)
+            for j, (its, flagged) in enumerate(parts, start=1):
+                rows.append({"type": key, "part": str(bus) if len(parts) == 1 else "%s.%d" % (bus, j), "block": bus,
+                             "trips": ";".join(d for d, _ in its), "flag": FLAG_SINGLE if flagged else ""})
+    return pd.DataFrame(rows, columns=SPLIT_COLUMNS)
+
+
+def split_summary(df):
+    """Lines of report.md: the number of cuts and of flagged parts per bus type (DataFrame of SPLIT_COLUMNS)."""
+    if len(df) == 0:
+        return ["blocks_split.csv: no block"]
+    out = []
+    for key, g in df.groupby("type", sort=True):
+        out.append("type %s: %d blocks, %d parts, %d cuts, %d parts with a single trip over the range"
+                   % (key, g["block"].nunique(), len(g), len(g) - g["block"].nunique(), int((g["flag"].fillna("") != "").sum())))
+    return out
 
 
 KM_COLUMNS = ["block", "type", "seed", "trip_km", "deadhead_km", "depot_returns", "s_above_cap"]
@@ -436,9 +535,12 @@ def _load_lookup(cfg, tb):
 
 def iter_seed_series(cfg, tables=None, lookup=None, fcd=None):
     """Step 5, one SUMO seed at a time. Yields (seed, base series, series, km rows) for the seeds 1, ..., n_seeds:
-    base series: dict bus -> DataFrame (BASE_COLUMNS); series: list of (bus, type, DataFrame of SERIES_COLUMNS);
-    km rows: dicts of blocks_km.csv (KM_COLUMNS). The files blockseries/<block>_<type>_s<seed>.csv.gz are written
-    here. fcd: None (read sumo/seed<s>/fcd.xml.gz), a dict seed -> DataFrame, or one DataFrame for every seed."""
+    base series: dict part -> DataFrame (BASE_COLUMNS), the parts of the first bus type; series: list of
+    (part, type, DataFrame of SERIES_COLUMNS); km rows: dicts of blocks_km.csv (KM_COLUMNS). A part is a block of
+    step 1, or a piece of it when it is longer than the range of the type (`compute_splits`, Step 6 of the spec): the
+    cuts come from the trips of seed 1 and hold for every seed; blocks_split.csv is written first. The files
+    blockseries/<part>_<type>_s<seed>.csv.gz are written here. fcd: None (read sumo/seed<s>/fcd.xml.gz), a dict
+    seed -> DataFrame, or one DataFrame for every seed."""
     line = cfg["line"]
     types = laws.types_for_line(line)
     for t in types:
@@ -450,26 +552,44 @@ def iter_seed_series(cfg, tables=None, lookup=None, fcd=None):
     lookup = lookup if lookup is not None else _load_lookup(cfg, tb)
     folder = config.out_path(cfg, "blockseries")
     os.makedirs(folder, exist_ok=True)
+    period = float(cfg.get("fcd_period_s", 1.0))
     fac_rows = []
+    split = None                                  # type -> list of (part, [departure ids])
     for seed in config.seeds(cfg):
         f = fcd.get(seed) if isinstance(fcd, dict) else fcd
-        base = build_block_series(cfg, tb, lookup, f, seed, fac_rows)
+        frames = build_trip_frames(cfg, tb, lookup, f, seed, fac_rows)
+        if split is None:
+            sdf = compute_splits(cfg, frames, types)
+            sdf.to_csv(config.out_path(cfg, "blocks_split.csv"), index=False)
+            split = {}
+            for r in sdf.itertuples(index=False):
+                split.setdefault(r.type, []).append((r.part, str(r.trips).split(";")))
+        by_dep = {d: fr for items in frames.values() for d, fr in items}
         pd.DataFrame(fac_rows, columns=FACTOR_COLUMNS).to_csv(config.out_path(cfg, "load_factors.csv"), index=False)
         km_rows = []
         series = []
-        for bus, b in base.items():
-            if len(b) == 0:
-                continue
-            for t in types:
-                key = laws.type_key(t)
-                s = add_forces(b, t, config.vehicle(cfg, key), cfg)
-                s.to_csv(os.path.join(folder, "%d_%s_s%d.csv.gz" % (bus, key, seed)), index=False)
+        base = {}
+        cache = {}
+        for ti, t in enumerate(types):
+            key = laws.type_key(t)
+            vp = config.vehicle(cfg, key)
+            for part, dids in split.get(key, []):
+                ck = tuple(dids)
+                if ck not in cache:
+                    cache[ck] = assemble_block([by_dep.get(d) for d in dids], period, cfg)
+                b = cache[ck]
+                if len(b) == 0:
+                    continue
+                if ti == 0:
+                    base[part] = b
+                s = add_forces(b, t, vp, cfg)
+                s.to_csv(os.path.join(folder, "%s_%s_s%d.csv.gz" % (part, key, seed)), index=False)
                 d = (deadhead_km(s["x"].iloc[0], s["y"].iloc[0], cfg) + deadhead_km(s["x"].iloc[-1], s["y"].iloc[-1], cfg)
                      + float(s["dh_km"].sum()))
-                km_rows.append({"block": bus, "type": key, "seed": seed, "trip_km": float(s["dist_m"].iloc[-1]) / 1000.0,
+                km_rows.append({"block": part, "type": key, "seed": seed, "trip_km": float(s["dist_m"].iloc[-1]) / 1000.0,
                                 "deadhead_km": d, "depot_returns": count_depot_returns(s["depot"]),
-                                "s_above_cap": float(s["above_cap"].sum()) * float(cfg.get("fcd_period_s", 1.0))})
-                series.append((bus, t, s))
+                                "s_above_cap": float(s["above_cap"].sum()) * period})
+                series.append((part, t, s))
         yield seed, base, series, km_rows
 
 
@@ -540,8 +660,12 @@ def run(cfg):
     df = pd.DataFrame(en_rows, columns=ENERGY_COLUMNS)
     df.to_csv(config.out_path(cfg, "energy.csv"), index=False)
     flagged = df[df["flags"] != ""]
+    sp_path = config.out_path(cfg, "blocks_split.csv")
+    split_lines = split_summary(pd.read_csv(sp_path, dtype={"part": str, "block": str, "flag": str})) \
+        if os.path.isfile(sp_path) else ["blocks_split.csv: none"]
     config.append_report(cfg, "Steps 5 and 6: power, energy, state of charge", [
-        "seeds: %d; blocks with a series: %d; bus types: %s" % (len(config.seeds(cfg)), n_blocks, ", ".join(sorted(types))),
+        "blocks longer than the range, cut at the coldest weekly temperature with seed 1 (blocks_split.csv):"] + split_lines + [
+        "seeds: %d; blocks (parts) with a series: %d; bus types: %s" % (len(config.seeds(cfg)), n_blocks, ", ".join(sorted(types))),
         "rows of energy.csv: %d (blocks x types x seeds x 52 weeks)" % len(df),
         "depot returns (seed 1, all blocks, first type): %d; seconds above the traction cap (all blocks, types and seeds): %d"
         % (returns, above),

@@ -69,6 +69,8 @@ RUN_OPTION_DEFAULTS = {
     "symmetry_breaking": False,
     "relaxation_rows": False,
     "v3_offmission": "daily",
+    "v3_form": "plus",
+    "mean_dynamics": "rows",
     "validation": None,
     "branch_priority": None,
     "partition": "none",
@@ -477,6 +479,12 @@ def _run_options(data: dict, H1: int, F=None) -> dict:
         options[key] = _flag(options[key], key)
     if options["v3_offmission"] not in ("daily", "max"):
         fail("v3_offmission", "'daily' or 'max'")
+    if options["mean_dynamics"] not in ("rows", "removal"):
+        fail("mean_dynamics", "'rows' or 'removal'")
+    if options["v3_form"] not in ("plus", "drop"):
+        fail("v3_form", "'plus' or 'drop'")
+    if options["v3_form"] == "drop" and options["mean_dynamics"] == "removal":
+        raise ValueError("v3_form = 'drop' is not allowed with mean_dynamics = 'removal'.")
     for key in ("gurobi_params", "validation"):
         if options[key] is not None and not isinstance(options[key], dict):
             fail(key, "a mapping")
