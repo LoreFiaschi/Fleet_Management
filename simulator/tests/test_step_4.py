@@ -5,6 +5,7 @@ import shutil
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 import yaml
@@ -400,6 +401,7 @@ def _toy(line_dir):
 
 def test_full_run_toy(line_dir):
     cfg = _sumo_cfg()
+    cfg["n_seeds"] = 2
     if sr.find_binary("sumo", cfg) is None or sr.find_binary("netconvert", cfg) is None:
         pytest.skip("SUMO not installed")
     _toy(line_dir)
@@ -412,8 +414,10 @@ def test_full_run_toy(line_dir):
 
     sumo = line_dir / "sumo"
     for name in ("nodes.nod.xml", "edges.edg.xml", "connections.con.xml", "net.net.xml", "routes.rou.xml",
-                 "stops.add.xml", "tls.tll.xml", "fcd.xml.gz"):
+                 "stops.add.xml", "tls.tll.xml", "seed1/net.net.xml", "seed1/fcd.xml.gz",
+                 "seed2/net.net.xml", "seed2/tls.tll.xml", "seed2/fcd.xml.gz", "seed2/stops_out.xml"):
         assert (sumo / name).is_file(), name
+    assert not (sumo / "seed3").exists() and res["seeds"] == 2
     assert (sumo / "speeds.add.xml").is_file()
     assert res["unfinished"] == 0 and res["lights"] == 1 and res["congested_link_hours"] == 1
 
@@ -424,27 +428,32 @@ def test_full_run_toy(line_dir):
     assert [float(p.get("duration")) for p in logics[0].findall("phase")] == [27.0, 3.0, 30.0]
     assert any(c.get("from") == "A" and c.get("to") == "B" and c.get("tl") == "n1" for c in net.findall("connection"))
 
+    # each seed has its own light offset, drawn from the seed (one light: the first draw of the generator)
+    for sd in (1, 2):
+        lg = ET.parse(sumo / ("seed%d" % sd) / "net.net.xml").getroot().findall("tlLogic")
+        assert len(lg) == 1 and int(float(lg[0].get("offset"))) == int(np.random.default_rng(sd).integers(0, 60))
+
     # the variable speed sign of B: 400 / 50 = 8 m/s in hour 0, then the free speed
     vss = ET.parse(sumo / "speeds.add.xml").getroot().findall("variableSpeedSign")
     assert [v.get("id") for v in vss] == ["vss_B"]
     assert [(float(s.get("time")), round(float(s.get("speed")), 3)) for s in vss[0]] == [(0.0, 8.0), (3600.0, 13.89)]
 
     # floating car data: speed, acceleration, slope
-    with gzip.open(sumo / "fcd.xml.gz", "rt", encoding="utf-8") as f:
+    with gzip.open(sumo / "seed1" / "fcd.xml.gz", "rt", encoding="utf-8") as f:
         text = f.read(200000)
     part = text[text.index("<vehicle"):text.index("<vehicle") + 400]
     for attr in ("speed=", "acceleration=", "slope=", "z=", "lane=", "pos="):
         assert attr in part, attr
 
     # a bus is held at the stop: d1 stays until the twin's departure time 300 s, d2 leaves after min_dwell_s
-    info = sr.parse_stopinfo(sumo / "stops_out.xml")
+    info = sr.parse_stopinfo(sumo / "seed1" / "stops_out.xml")
     s1 = info[info["bus_stop"] == "bs_S1_B"].set_index("vehicle")
     assert s1.loc["d1", "ended"] - s1.loc["d1", "started"] > CFG["min_dwell_s"] + 10
     assert s1.loc["d1", "ended"] == pytest.approx(300.0, abs=1.5)
     assert s1.loc["d2", "ended"] - s1.loc["d2", "started"] < 3 * CFG["min_dwell_s"] + 100   # waits behind d1 only
 
     # a bus halts before the light: seen in the floating car data and counted by the check
-    fcd = sr.parse_fcd(sumo / "fcd.xml.gz")
+    fcd = sr.parse_fcd(sumo / "seed1" / "fcd.xml.gz")
     # on B the sign holds the buses below the free speed (up to the speed factor of the bus), not on C
     assert fcd.loc[fcd["edge"] == "B", "speed"].max() < 11.0
     assert fcd.loc[fcd["edge"] == "C", "speed"].max() > fcd.loc[fcd["edge"] == "B", "speed"].max()
@@ -452,13 +461,46 @@ def test_full_run_toy(line_dir):
     assert len(at_light) >= 2
     check = pd.read_csv(line_dir / "check.csv")
     assert list(check.columns) == ["departure_id", "route_id", "dep_s", "arr_twin_s", "arr_sumo_s", "diff_s",
-                                   "diff_share", "finished", "signal_stops"]
-    assert len(check) == 2 and check["finished"].all() and check["arr_sumo_s"].notna().all()
+                                   "diff_share", "finished", "signal_stops", "seed"]
+    assert len(check) == 4 and sorted(check["seed"]) == [1, 1, 2, 2]     # 2 trips x 2 seeds
+    assert check["finished"].all() and check["arr_sumo_s"].notna().all()
     assert check["signal_stops"].sum() >= 1
     assert fcd["acceleration"].notna().all() and fcd["acceleration"].max() > 0.0
 
     md = (line_dir / "check.md").read_text(encoding="utf-8")
+    assert "## Pooled over 2 seeds" in md and "## Seed 1" in md and "## Seed 2" in md
     for word in ("Late departures", "Traffic lights: 1", "Signal stops per trip", "Acceleration quantiles",
                  "Congested link-hours", "Edges with a lowered speed", "did not finish", "SUMO warnings"):
         assert word in md, word
     assert "Step 4" in (line_dir / "report.md").read_text(encoding="utf-8")
+
+
+# ---- a tagged run reads the earlier outputs from the untagged line folder ---------------------
+
+def test_tagged_step_4_build_reads_the_untagged_folder(tmp_path, line_dir):
+    paths = tmp_path / "paths.yaml"
+    paths.write_text("twin_data: '%s'\nout_dir: '%s'\n" % (tmp_path.as_posix(), tmp_path.as_posix()), encoding="utf-8")
+    base = tmp_path / "lineT"                                   # the fixture folder holds the outputs of steps 1 to 3
+    cfg = config.load("T", paths_yaml=str(paths), tag="x", overrides={"signal_red_max_s": 25})
+    assert Path(cfg["line_dir"]) == tmp_path / "lineT_x" and cfg["signal_red_max_s"] == 25
+    assert not (Path(cfg["line_dir"]) / "trips.csv").exists()
+    inp = sb.read_inputs(cfg["line_dir"], cfg)                  # falls back to lineT for every file
+    assert set(inp) == {"trips", "segments", "stops", "link_times", "dwell_times", "link_hour_times"}
+    assert len(inp["trips"]) > 0
+    # a file present in the tagged folder wins
+    pd.read_csv(base / "trips.csv").head(1).to_csv(Path(cfg["line_dir"]) / "trips.csv", index=False)
+    assert len(sb.read_inputs(cfg["line_dir"], cfg)["trips"]) == 1
+    (Path(cfg["line_dir"]) / "trips.csv").unlink()
+    netconvert = sr.find_binary("netconvert", cfg) or str(tmp_path / "no_netconvert")
+    try:
+        sb.build_static(cfg["line_dir"], cfg, netconvert)
+    except (RuntimeError, OSError):
+        pass                                                    # without SUMO the build stops at netconvert
+    tagged_sumo = Path(cfg["line_dir"]) / "sumo"
+    for name in ("nodes.nod.xml", "edges.edg.xml", "connections.con.xml"):
+        assert (tagged_sumo / name).is_file(), name             # every write goes to the tagged folder
+    assert not (base / "sumo").exists()
+    # step 3 reads segments.csv the same way
+    from simulator import times
+    assert Path(config.in_path(cfg, "segments.csv")) == base / "segments.csv"
+    assert times.config.in_path is config.in_path

@@ -193,8 +193,112 @@ def objective_parts(relaxed):
     return parts
 
 
-def lp_only(data, time_limit, threads):
-    """Build the model of `data`, relax it, solve the LP and print the LP summary. Writes no file."""
+VAR_KEY = re.compile(r"^([A-Za-z]+)\[(\d+),(\d+),(\d+)\]$")
+CAP_ROW = re.compile(r"^(?:rel|v_max_user)_(\d+)_(\d+)_(\d+)$")
+
+
+def _binary_stats(values, tol=1e-6):
+    """(count, fractional, at one, sum, median of the fractional) of the values of binaries."""
+    values = list(values)
+    frac = sorted(v for v in values if tol < v < 1.0 - tol)
+    if frac:
+        mid = len(frac) // 2
+        median = frac[mid] if len(frac) % 2 else 0.5 * (frac[mid - 1] + frac[mid])
+    else:
+        median = float("nan")
+    return len(values), len(frac), sum(1 for v in values if v >= 1.0 - tol), float(sum(values)), median
+
+
+def component_table(names, r_val, r_obj, m_val, z_val, z_obj, mu, caps, state, tol=1e-6):
+    """Per-component diagnostics of the LP solution, from plain dicts (no Gurobi).
+
+    names: component names (index l). r_val, m_val, z_val: value of x^r, x^m, z keyed (i, l, k);
+    r_obj, z_obj: their objective coefficients, same keys. mu: values of the mean keyed (i, l, k).
+    caps: (i, l) -> (state quantity, cap). state: quantity -> {(i, l, k): value}.
+    Returns one dict per component, summed over buses i, days k and cycles.
+    Damage with a replacement: the drop s_(k-1) - s_k of the mean (when positive) at the days
+    k >= 1 where x^r > tol (the day increment is not available as data).
+    """
+    rows = []
+    for l, name in enumerate(names):
+        rk = {key: v for key, v in r_val.items() if key[1] == l}
+        mk = {key: v for key, v in m_val.items() if key[1] == l}
+        zk = {key: v for key, v in z_val.items() if key[1] == l}
+        drop = 0.0
+        for (i, _, k), v in rk.items():
+            if v > tol and k >= 1 and (i, l, k - 1) in mu and (i, l, k) in mu:
+                drop += max(0.0, mu[i, l, k - 1] - mu[i, l, k])
+        ratios = []
+        for (i, ll), (q, cap) in caps.items():
+            if ll == l and cap > 0 and q in state:
+                peak = [v for (a, b, _), v in state[q].items() if a == i and b == l]
+                if peak:
+                    ratios.append(max(peak) / cap)
+        rows.append({
+            "name": name,
+            "repair_cost": sum(z_obj[key] * v for key, v in zk.items() if key in z_obj),
+            "repl_cost": sum(r_obj[key] * v for key, v in rk.items() if key in r_obj),
+            "repl": _binary_stats(rk.values(), tol),
+            "rep": _binary_stats(mk.values(), tol),
+            "z_sum": float(sum(zk.values())),
+            "drop_repl": drop,
+            "peak_ratio": max(ratios) if ratios else float("nan"),
+        })
+    return rows
+
+
+def format_component_table(rows):
+    """Lines of the fixed-width table of component_table."""
+    head = ("per component (sums over buses, days, cycles). cost_R: C_R z; cost_rep: C_rep x^r (EUR as the "
+            "objective counts); x^r and x^m: n=count, fr=fractional (1e-6..1-1e-6), one=at 1, sum, med=median "
+            "of fractional; sum_z: damage removed by repairs; drop@r: sum of max(0, s_(k-1) - s_k) of the mean "
+            "at days k>=1 with x^r>1e-6 (the day increment is not available, so the plain drop is used); "
+            "peak/cap: largest state over the horizon / cap of its row")
+    cols = (f"{'component':12s} {'cost_R':>11s} {'cost_rep':>11s} | "
+            f"{'r.n':>5s} {'r.fr':>5s} {'r.one':>5s} {'r.sum':>8s} {'r.med':>6s} | "
+            f"{'m.n':>5s} {'m.fr':>5s} {'m.one':>5s} {'m.sum':>8s} {'m.med':>6s} | "
+            f"{'sum_z':>10s} {'drop@r':>10s} {'peak/cap':>8s}")
+    lines = [head, cols]
+    for row in rows:
+        r, m = row["repl"], row["rep"]
+        lines.append(f"{str(row['name'])[:12]:12s} {row['repair_cost']:11.5g} {row['repl_cost']:11.5g} | "
+                     f"{r[0]:5d} {r[1]:5d} {r[2]:5d} {r[3]:8.4g} {r[4]:6.3f} | "
+                     f"{m[0]:5d} {m[1]:5d} {m[2]:5d} {m[3]:8.4g} {m[4]:6.3f} | "
+                     f"{row['z_sum']:10.5g} {row['drop_repl']:10.5g} {row['peak_ratio']:8.3f}")
+    return lines
+
+
+def lp_component_table(relaxed, names):
+    """Read the variables of the solved relaxed model and return component_table's rows."""
+    vals = {}
+    objs = {}
+    for var in relaxed.getVars():
+        m = VAR_KEY.match(var.VarName)
+        if m:
+            key = (int(m.group(2)), int(m.group(3)), int(m.group(4)))
+            vals.setdefault(m.group(1), {})[key] = var.X
+            objs.setdefault(m.group(1), {})[key] = var.Obj
+    caps = {}
+    constrs = relaxed.getConstrs()
+    for c, cname in zip(constrs, relaxed.getAttr("ConstrName", constrs)):
+        m = CAP_ROW.match(cname)
+        if m and c.Sense == "<":
+            row = relaxed.getRow(c)
+            if row.size() == 1:
+                vm = VAR_KEY.match(row.getVar(0).VarName)
+                if vm and row.getCoeff(0) > 0:
+                    caps[int(m.group(1)), int(m.group(2))] = (vm.group(1), c.RHS / row.getCoeff(0))
+    state = {q: vals[q] for q in ("mu", "v", "R", "K") if q in vals}
+    return component_table(names, vals.get("r", {}), objs.get("r", {}), vals.get("m", {}),
+                           vals.get("z", {}), objs.get("z", {}), vals.get("mu", {}), caps, state)
+
+
+def lp_only(data, time_limit, threads, presolve_first=False):
+    """Build the model of `data`, relax it, solve the LP and print the LP summary. Writes no file.
+
+    With `presolve_first` the MIP is presolved first (Model.presolve) and the presolved model is
+    relaxed, so the LP is the root LP of the MIP; the component table needs the original names and is
+    then left out."""
     from fleet_management.config import load_config
     from fleet_management.degradation_model import base
 
@@ -203,7 +307,16 @@ def lp_only(data, time_limit, threads):
     ctx = base.build_fleet(cfg, base.resolve_run_options(cfg))
     ctx.model.update()
     print(f"model built in {time.perf_counter() - t0:.1f} s", flush=True)
-    relaxed = ctx.model.relax()
+    source = ctx.model
+    if presolve_first:
+        t1 = time.perf_counter()
+        presolved = ctx.model.presolve()
+        presolved.update()
+        print(f"MIP rows {ctx.model.NumConstrs}, columns {ctx.model.NumVars}; presolved rows "
+              f"{presolved.NumConstrs}, columns {presolved.NumVars}, integer columns "
+              f"{presolved.NumIntVars} (presolve {time.perf_counter() - t1:.1f} s)", flush=True)
+        source = presolved
+    relaxed = source.relax()
     relaxed.Params.TimeLimit = float(time_limit)
     relaxed.Params.Threads = int(threads)
     relaxed.update()
@@ -215,6 +328,12 @@ def lp_only(data, time_limit, threads):
     print(f"rows         : {relaxed.NumConstrs}")
     print(f"columns      : {relaxed.NumVars}")
     print(f"LP solve time: {elapsed:.1f} s")
+    print(f"run time     : {relaxed.Runtime:.1f} s")
+    print(f"iterations   : IterCount {relaxed.IterCount}, BarIterCount {relaxed.BarIterCount}")
+    try:
+        print(f"Kappa        : {relaxed.Kappa:.6g} (estimated condition number of the optimal basis)")
+    except Exception:      # GurobiError or AttributeError when no basis exists
+        print("Kappa        : not available (no basis)")
     if relaxed.SolCount == 0:
         print("LP objective : none (no solution)")
         return
@@ -230,6 +349,13 @@ def lp_only(data, time_limit, threads):
         print(f"  {label:30s}: {parts[kind]:.6g}  ({100 * share:.1f} % of {total:.6g})")
     print(f"  depot share vs repair and replacement: depot {parts['depot']:.6g}, "
           f"repair + replacement {parts['repair'] + parts['replacement']:.6g}")
+    if presolve_first:
+        print("component table: not printed for the presolved model (its variables are not the named ones)")
+        return
+    names = list(cfg.component_names) or [f"component {l}" for l in range(cfg.L)]
+    print("---- component table ----")
+    for line in format_component_table(lp_component_table(relaxed, names)):
+        print(line)
 
 
 def load_source(path):
@@ -332,6 +458,12 @@ def main():
                         help="set the Gurobi parameter Symmetry to N (-1 automatic, 0 off, 1 conservative, 2 aggressive)")
     parser.add_argument("--relaxation-rows", action="store_true",
                         help="set the run option relaxation_rows = true (rows V1, V2, V3 that tighten the relaxation)")
+    parser.add_argument("--v3-offmission", choices=("daily", "max"), default=None,
+                        help="set the run option v3_offmission: the off-mission term of row V3 is the daily increment "
+                             "(default) or the largest one of the cell, a constant (spec Eq. a_v3max)")
+    parser.add_argument("--presolve-first", action="store_true",
+                        help="with --lp-only: presolve the MIP first (Model.presolve), then relax the presolved model "
+                             "and solve it, so the LP is the root LP of the MIP; print the presolved sizes")
     parser.add_argument("--lp-only", action="store_true",
                         help="build the model, relax it (Model.relax), solve the LP with the time limit and threads, "
                              "print the LP objective, solve time, rows, columns and the objective parts; "
@@ -362,6 +494,8 @@ def main():
     extra_params = dict(parse_gurobi_param(t) for t in args.gurobi_param)
     if args.start and args.greedy_start:
         parser.error("--start and --greedy-start are exclusive")
+    if args.presolve_first and not args.lp_only:
+        parser.error("--presolve-first needs --lp-only")
     if args.lp_only and (args.start or args.greedy_start or args.iis):
         parser.error("--lp-only is exclusive with --start, --greedy-start and --iis")
 
@@ -391,6 +525,8 @@ def main():
             data["symmetry_breaking"] = True
         if args.relaxation_rows:
             data["relaxation_rows"] = True
+        if args.v3_offmission is not None:
+            data["v3_offmission"] = args.v3_offmission
         if args.branch_priority is not None:
             data["branch_priority"] = branch_priority
         if args.partition is not None:
@@ -417,14 +553,15 @@ def main():
     print(f"input={input_path} time_limit={args.time_limit} threads={threads} "
           f"fast={args.fast} greedy_start={args.greedy_start} "
           f"symmetry_breaking={args.symmetry_breaking} gurobi_symmetry={args.gurobi_symmetry} "
-          f"relaxation_rows={args.relaxation_rows} lp_only={args.lp_only}", flush=True)
+          f"relaxation_rows={args.relaxation_rows} v3_offmission={args.v3_offmission} "
+          f"lp_only={args.lp_only} presolve_first={args.presolve_first}", flush=True)
     print(f"search controls: branch_priority={branch_priority} partition={args.partition} "
           f"partition_parts={args.partition_parts} partition_place={args.partition_place} "
           f"train_groups_by_type={args.train_groups_by_type} train_groups_by_class={args.train_groups_by_class}",
           flush=True)
     print(f"gurobi_params: {data['gurobi_params']}", flush=True)
     if args.lp_only:
-        lp_only(data, args.time_limit, threads)
+        lp_only(data, args.time_limit, threads, presolve_first=args.presolve_first)
         return
     warm_start, greedy = None, None
     if args.start:

@@ -22,7 +22,7 @@
 \pagestyle{fancy}
 \fancyhf{}
 \rhead{\textit{Fleet Management --- Simulator SDD}}
-\lhead{\textit{v0.5 $\cdot$ \today}}
+\lhead{\textit{v0.11 $\cdot$ \today}}
 \cfoot{\thepage}
 
 \lstset{basicstyle=\ttfamily\small, breaklines=true, frame=single, backgroundcolor=\color{gray!8}, rulecolor=\color{gray!40}}
@@ -44,9 +44,9 @@
   \vspace{0.5cm}
   {\Large Software Design Document: the Simulator\par}
   \vspace{0.3cm}
-  {\large Bus-days, segments, travel times and drive cycles from the Zurich digital twin\par}
+  {\large Bus-days, drive cycles, energy and component damage from the Zurich digital twin\par}
   \vspace{1cm}
-  {\large Version 0.5 $\cdot$ \today\par}
+  {\large Version 0.11 $\cdot$ \today\par}
 \end{titlepage}
 \hypersetup{pageanchor=true}
 
@@ -55,11 +55,15 @@
 
 \section{Overview}
 
-\textbf{Goal of version 0.1.} For one bus line and one weekday of the Zurich digital twin, compute: the blocks of the buses (step~1), the stop-to-stop segments with grades (step~2), the travel and dwell times of the calibrated twin run (step~3), and a drive cycle at one second per bus from SUMO (step~4). The steps are those of the scoping document, table ``Proposed simulation chain''. The first line is line~83.
+\textbf{Goal.} For one bus line and one weekday of the Zurich digital twin, compute: the blocks of the buses (step~1), the stop-to-stop segments with grades (step~2), the travel and dwell times of the calibrated twin run (step~3), a drive cycle at one second per bus from SUMO (step~4), the power and energy of each block (step~5), its state of charge with charging (step~6), and the damage of the battery, the tires and the inverter (step~7). Steps 5 to 7 run for every bus type that may serve the line and for each of the 52 weekly air temperatures of the case-study instance, and compare their results with the increments of the instance. The steps are those of the scoping document, table ``Proposed simulation chain''. The first line is line~83.
 
-\textbf{Non-goals of version 0.1.} Energy and power, state of charge, the ageing of the components, failures and Monte Carlo runs (steps 5 to 9); other traffic in SUMO (the twin's congestion enters as lower speeds); any day other than the twin's weekday.
+\textbf{Laws of step 7.} Step~7 uses the degradation laws and coefficients of the case-study instance, fed by the simulated operation, so the simulation tests the simplifications of the scheduling model and not its laws (scoping document, ``What the simulation can test''). The laws are the functions and constants of \texttt{case\_study/scripts/instance/build\_instance.py}, imported, not copied.
 
-\textbf{Platform.} Steps 1 to 4 run on the ETH Euler cluster (SUMO 1.22.0 module); the code must not use features of later SUMO versions. Tests with synthetic data run on the workstation as well.
+Step~8 follows each bus of a schedule over the transitory phase and the chained operating years, adds the daily damage of steps 5 to 7, applies the planned repairs and replacements, and finds the failures, with one random factor per component drawn from the laws of the instance. Step~9 repeats step~8 and compares the share of failed components in each period with the risk level of the schedule.
+
+\textbf{Non-goals.} Weekends (every day of a mission week is a weekday; user, 14 Dec 2026); weather years (the weekly mean temperatures of the instance); other traffic in SUMO (the twin's congestion enters as lower speeds); any day other than the twin's weekday; a published battery model other than the instance's law.
+
+\textbf{Platform.} Steps 1 to 7 run on the ETH Euler cluster (SUMO 1.22.0 module for step~4); the code must not use features of later SUMO versions. Tests with synthetic data run on the workstation as well.
 
 \section{Confidentiality}
 \label{sec:confidential}
@@ -67,7 +71,7 @@
 The twin's files and everything derived from them are confidential (data agreement; project file \texttt{CLAUDE.md}, rule ``Confidential data of the Zurich digital twin'').
 \begin{itemize}[nosep,leftmargin=1.5em]
   \item The code reads the twin's files in place. Their folder is given only in a git-ignored file \texttt{simulator/paths.local.yaml}; committed code and committed files hold no path to them and no value of them.
-  \item Every output of steps 1 to 4 is written under the output folder of \texttt{paths.local.yaml}: \texttt{confidential/sim/} on the workstation, a folder with mode \texttt{700} on Euler. Both are listed in \texttt{confidential/REGISTER.md}.
+  \item Every output of steps 1 to 7 is written under the output folder of \texttt{paths.local.yaml}: \texttt{confidential/sim/} on the workstation, a folder with mode \texttt{700} on Euler. Both are listed in \texttt{confidential/REGISTER.md}.
   \item Tests use synthetic files only.
 \end{itemize}
 
@@ -76,7 +80,8 @@ The twin's files and everything derived from them are confidential (data agreeme
 \begin{lstlisting}
 simulator/
   __init__.py
-  __main__.py          python -m simulator {blocks,segments,times,sumo,all} --line L
+  __main__.py          python -m simulator
+                         {blocks,segments,times,sumo,loads,energy,damage,all} --line L
   config.py            reads paths.local.yaml and sim.yaml
   twin.py              streaming readers of the twin's files
   blocks.py            step 1
@@ -84,21 +89,39 @@ simulator/
   times.py             step 3
   sumo_build.py        step 4: SUMO network, signals, routes, stops, speeds
   sumo_run.py          step 4: runs SUMO and writes the check
-  sim.yaml             committed parameters (Section 9)
+  laws.py              imports the laws and bus types of the instance generator
+  loads.py             step 5: passenger loads
+  energy.py            steps 5 and 6: series of a block, power, energy, state of charge
+  rainflow.py          four-point rainflow count
+  damage.py            step 7: battery, tires, inverter
+  compare.py           steps 5 to 7: comparison with the instance, check57.md
+  failures.py          step 8: states and failures of one realisation
+  montecarlo.py        step 9: repetitions, shares of failed units, montecarlo.md
+                         python -m simulator validate --schedule S.npz
+                         --instance I.h5 [--runs N]
+  plot.py              consistency plot of one bus and component (Section
+                         "Consistency plot"): python -m simulator plot ...
+  sim.yaml             committed parameters (Section "Parameters")
   paths.local.yaml.example   template with placeholders, committed
   euler/run_sim.sbatch       Euler job
   tests/               synthetic fixtures and tests
 \end{lstlisting}
-Each step reads the outputs of the previous steps from the output folder, so a step can be run again alone. \texttt{all} runs steps 1 to 4 in order.
+Each step reads the outputs of the previous steps from the output folder, so a step can be run again alone. \texttt{all} runs steps 1 to 7 in order; \texttt{energy} runs steps 5 and 6, \texttt{damage} step 7 and the comparison. Two options serve variants of a run: \texttt{--set KEY=VALUE} (repeatable) overrides a key of \texttt{sim.yaml}, a dotted path for a nested key (for example \texttt{vehicles.MAN\_18\_E.gear\_ratio}), with the value read as YAML; and \texttt{--tag NAME} writes the run into the line folder \texttt{line<L>\_<NAME>}, reading the outputs of earlier steps from \texttt{line<L>} when the tagged folder lacks them. With a tag, \texttt{validate} reads the damage of each line from its tagged folder (the untagged one if it has none) and writes into \texttt{validation/<name>\_<NAME>/}. The report names the overrides.
 
 \section{Inputs}
 
 \tabstart{p{4.4cm}p{10.6cm}}{Twin file (under the twin's data folder) & What the code reads}
 \rejrow{\texttt{zurich\_scenario/zurich\_network.xml.gz}}{nodes (\texttt{id}, \texttt{x}, \texttt{y}, \texttt{z}); links (\texttt{id}, \texttt{from}, \texttt{to}, \texttt{length}, \texttt{freespeed}, \texttt{permlanes}, \texttt{modes}, and the link attributes \texttt{speedFactor} and \texttt{traffic\_light})}
 \rejrow{\texttt{zurich\_scenario/zurich\_transit\_schedule.xml.gz}}{stop facilities (\texttt{id}, \texttt{x}, \texttt{y}, \texttt{linkRefId}); the transit line whose \texttt{name} is the line: its routes (\texttt{transportMode} bus; the route profile with arrival and departure offsets; the link sequence) and departures (\texttt{id}, \texttt{departureTime}, \texttt{vehicleRefId})}
-\rejrow{\texttt{zurich\_scenario/simulation\_output/output\_events.xml.zst}}{the events of the calibrated run, read as a stream through \texttt{zstd -dc}: \texttt{TransitDriverStarts} (vehicle, line, route, departure), \texttt{entered link} and \texttt{left link} (time, link, vehicle), \texttt{VehicleArrivesAtFacility} and \texttt{VehicleDepartsAtFacility} (time, facility, vehicle)}
+\rejrow{\texttt{zurich\_scenario/simulation\_output/output\_events.xml.zst}}{the events of the calibrated run, read as a stream through \texttt{zstd -dc}: \texttt{TransitDriverStarts} (vehicle, line, route, departure), \texttt{entered link} and \texttt{left link} (time, link, vehicle), \texttt{VehicleArrivesAtFacility} and \texttt{VehicleDepartsAtFacility} (time, facility, vehicle), \texttt{PersonEntersVehicle} and \texttt{PersonLeavesVehicle} (time, person, vehicle)}
+\rejrow{\texttt{zurich\_scenario/simulation\_output/output\_config.xml}}{the sample size $\sigma$ of the simulated population: parameter \texttt{sampleSize} of the module \texttt{eqasim}}
 \tabend
 Times are seconds after midnight of the twin's day and may exceed $86\,400$. A vehicle belongs to the line from its \texttt{TransitDriverStarts} event on; the reader keeps only the events of such vehicles.
+
+\blockhead{VBZ loads}\label{sec:vbz_loads}
+\texttt{case\_study/data/vbz\_stop\_hour\_loads.csv} holds, for the eight lines of the case study, the weekday mean load after each stop by direction and hour, from the VBZ passenger counts of 2025 (dataset ``Fahrgastzahlen VBZ'' of the city of Zurich, CC0 licence; file \texttt{REISENDE.csv}; source and method in \texttt{case\_study/line\_loads.md}). Columns: line, direction, stop order, stop name, hour of the trip's departure from its first stop, number of trips, mean of \texttt{Besetzung} (the load on the segment after the stop). Weekdays are the day types 14, 15 and 55. The script \texttt{case\_study/scripts/loads/stop\_hour\_loads.py} builds it.
+
+Steps 5 to 7 also read, from the repository (not confidential): the bus types, the instance's laws and the eligibility of the lines from \texttt{case\_study/scripts/instance/build\_instance.py}; the weekly air temperatures $T_w$, $w = 1, \ldots, 52$, through its function \texttt{read\_weekly\_temperature}; and the vehicle parameters of \texttt{sim.yaml}, whose values and sources are in \texttt{case\_study/vehicle\_parameters.md}.
 
 \section{Step 1: blocks}
 \label{sec:blocks}
@@ -162,7 +185,145 @@ since a bus arriving at a random moment of the cycle waits $R^2/(2C)$ on average
 Every edge has its free speed, except on congested link-hours. A link-hour is congested when the link has no light, is at least \texttt{congestion\_min\_length\_m} long, has at least \texttt{congestion\_min\_traversals} twin traversals in that hour, and its median twin driving time $\bar t_{e,h}$ exceeds both $(1 + \texttt{congestion\_rel})$ times its free-flow time and its free-flow time plus \texttt{congestion\_abs\_s}. A variable speed sign then sets, for that hour, the speed $\max(\ell_e/\bar t_{e,h}, \texttt{min\_speed\_mps})$; in the other hours the edge keeps its free speed.
 
 \blockhead{Run and outputs}
-One SUMO run (no calibration loop). Time step $1$\,s; a vehicle that cannot move for \texttt{time\_to\_teleport\_s} is teleported by SUMO, and every teleport is reported. Floating car data every second per vehicle with \texttt{x}, \texttt{y}, \texttt{z}, \texttt{speed}, \texttt{acceleration}, \texttt{slope}, \texttt{lane}, \texttt{pos} (\texttt{sumo/fcd.xml.gz}). The check \texttt{check.md} gives: per trip, the SUMO arrival at the last stop minus the twin arrival (median, 10\,\% and 90\,\% quantiles, in seconds and as a share of the trip time); the share of stop departures at which the SUMO bus arrived after the twin's departure time (late departures); the number of lights, and of signal stops per trip; the congested link-hours; the quantiles 1, 5, 50, 95 and 99\,\% of the acceleration; the edges with a lowered speed; the vehicles that did not finish; the teleports and the skipped stops; the mean departure delay; SUMO's warnings. \texttt{check.csv} holds the per-trip values.
+One SUMO run per seed $s = 1, \ldots, \texttt{n\_seeds}$ (no calibration loop): the seed sets the light offsets and SUMO's random numbers (driver imperfection), so each seed gives another trace of every block; run $s$ writes into \texttt{sumo/seed<s>/}, and steps 5 to 7 run for every seed. Time step $1$\,s; a vehicle that cannot move for \texttt{time\_to\_teleport\_s} is teleported by SUMO, and every teleport is reported. Floating car data every second per vehicle with \texttt{x}, \texttt{y}, \texttt{z}, \texttt{speed}, \texttt{acceleration}, \texttt{slope}, \texttt{lane}, \texttt{pos} (\texttt{sumo/fcd.xml.gz}). The check \texttt{check.md} gives: per trip, the SUMO arrival at the last stop minus the twin arrival (median, 10\,\% and 90\,\% quantiles, in seconds and as a share of the trip time); the share of stop departures at which the SUMO bus arrived after the twin's departure time (late departures); the number of lights, and of signal stops per trip; the congested link-hours; the quantiles 1, 5, 50, 95 and 99\,\% of the acceleration; the edges with a lowered speed; the vehicles that did not finish; the teleports and the skipped stops; the mean departure delay; SUMO's warnings. \texttt{check.csv} holds the per-trip values.
+
+\section{Step 5: power and energy}
+\label{sec:energy}
+
+Steps 5 to 7 run for each block $b$, each bus type $v$ that may serve the line (the eligibility of the instance generator), each seed of step~4, and each weekly air temperature $T = T_w$; every output table has a column for the seed. Time step $\Delta t = 1$\,s.
+
+\blockhead{Passenger load}
+For each departure, the events \texttt{PersonEntersVehicle} and \texttt{PersonLeavesVehicle} of its vehicle, without the driver (a person whose id begins with \texttt{pt\_}), give the number on board after each stop, multiplied by $1/\sigma$. The load $n_{r,s,h}$ is the mean of these numbers over the departures of route $r$ whose departure hour is $h$, after stop $s$.
+
+A line whose departures have no passenger events in the twin takes the loads of the VBZ counts instead: the table \texttt{case\_study/data/vbz\_stop\_hour\_loads.csv} (public data, Section~\ref{sec:vbz_loads}). Each route of the line is matched to the VBZ direction whose sequence of stop names has the longest common subsequence with the route's stop names; each stop of the route is matched to the stop of that direction with the same name (lower case, spaces and punctuation removed). Then $n_{r,s,h}$ is the VBZ mean load after the matched stop for trips of hour $h$ (the nearest hour with trips if $h$ has none); a stop without a match takes the load of the previous matched stop of the route ($0$ before the first). The report gives the source of the loads and the share of matched stops.
+
+On the stretch after stop $s$, a departure $d$ of seed $s'$ carries the load $f_{d,s'}\, n_{r,s,h}$ of its route and hour, at most the capacity of its bus type. The factor $f_{d,s'}$ is drawn once per departure and seed from a Gamma law with mean $1$ and squared coefficient of variation $\sigma_n^2 + 1/\bar n_d$, with $\sigma_n = \texttt{load\_spread\_sigma}$ and $\bar n_d$ the mean of $n_{r,s,h}$ over the stops of the departure ($f = 1$ if $\bar n_d = 0$ or $\sigma_n = 0$); the random generator is seeded by the seed and the departure. The day-to-day spread of a trip's load is about $0.3$ in published counts, and the term $1/\bar n_d$ gives a nearly empty bus the larger relative spread of a count (\texttt{case\_study/demand\_spread.md}). Output \texttt{loads.csv}: route, stop, hour, departures, mean, maximum, source.
+
+\blockhead{Series of a block}
+For each trip of the block, the floating car data of its SUMO vehicle: speed $v_t$, acceleration $a_t$, position $(x_t, y_t)$; the grade $\theta_t = \arctan g_e$ of the link $e$ under the bus (step~2, from the twin's node heights), found from the distance along the route; and the load $n_t$ of the stretch, from the same distance and the stop distances of step~2. SUMO's own slope is not used: on short internal lanes of the built network it reaches values far beyond any road grade. Between two trips the bus stands, $v_t = a_t = 0$, from the SUMO arrival of one trip to the departure of the next.
+
+\blockhead{Deadhead runs and depot returns}
+The runs from the depot to the first stop and from the last stop to the depot are not simulated: each has the length $d = \texttt{deadhead\_detour}$ times the straight-line distance between \texttt{depot\_xy} and the stop, and the duration $d/\texttt{deadhead\_speed\_kmh}$; it adds the energy $d\,\bar e$ and the tire wear $d\,\bar w_a$, with $\bar e$ and $\bar w_a$ the means per km of the block's trips. A gap between two trips longer than \texttt{depot\_return\_gap\_min} becomes a return to the depot when the gap exceeds the two deadhead durations: a deadhead run from the arrival terminus to the depot, a stay in the depot, and a deadhead run to the next departure terminus. During the stay the bus has no auxiliary or HVAC power and charges at \texttt{depot\_charge\_kw} (Step~6). A shorter gap is spent standing at the terminus.
+
+\blockhead{Forces and power}
+With the mass $m_t = m_v + m_p\, n_t$ ($m_v$ the empty mass of type $v$, $m_p$ the mass of a passenger):
+\begin{align}
+  F_t &= (1 + \lambda_v)\, m_t\, a_t + m_t\, g \sin\theta_t + c_{\mathrm{rr},v}\, m_t\, g \cos\theta_t + \tfrac12\, \rho\, c_{d,v} A_v\, v_t^2, \\
+  P^{w}_t &= F_t\, v_t, \\
+  P^{\mathrm{tr}}_t &= \begin{cases} \min\bigl(P^w_t,\; P^{m}_{\max,v}\bigr) / \eta_{d,v} & P^w_t \ge 0, \\ -\min\bigl(\eta_{r,v}\, |P^w_t|,\; P^{r}_{\max,v}\bigr) & P^w_t < 0, \end{cases} \\
+  P^{b}_t(T) &= P^{\mathrm{tr}}_t + P^{\mathrm{aux}}_v + P_{\mathrm{HVAC}}(T),
+\end{align}
+with $P_{\mathrm{HVAC}}$ the instance's function \texttt{p\_hvac}. A standing bus has $P^b_t = P^{\mathrm{aux}}_v + P_{\mathrm{HVAC}}(T)$ if \texttt{hvac\_standing} is true, and $P^{\mathrm{aux}}_v$ otherwise. The braking power that recuperation does not take goes to the friction brakes. $P^m_{\max,v}$ is the peak power of the type's motors: SUMO~1.22 accelerates the bus at the constant \texttt{accel} at every speed, so a few seconds demand more than the motors give; the energy keeps the cap, the trace keeps its speed, and the check reports the seconds above the cap. The energy of the block $E_b(T) = \sum_t P^b_t\, \Delta t$ plus the deadhead energy, and the energy per km $e_b(T) = E_b(T)/\text{km}_b$, with $\text{km}_b$ the trip and deadhead distance.
+
+\blockhead{Output}
+For each block and type, the series that do not depend on the temperature, in the file \texttt{blockseries/<block>\_<type>.csv.gz}, with $t$, $v_t$, $a_t$, $\theta_t$ (radians), $x_t$, $y_t$, $n_t$, $F_t$, $F^x_t$, $P^w_t$, $P^{\mathrm{tr}}_t$, the recuperated power, the distance travelled, and the flags ``standing'' and ``standing at a terminus''; \texttt{blocks\_km.csv} with the trip and deadhead distances of each block.
+
+\section{Step 6: state of charge and charging}
+\label{sec:soc}
+
+The state of charge is a share of the usable energy $E^u_v$ of the instance (\texttt{USABLE\_SHARE} times $E_{\mathrm{nom},v}$):
+\begin{equation}
+  \mathrm{SOC}_t = \mathrm{SOC}_{t-1} - \frac{P^b_t\, \Delta t}{E^u_v} + \frac{\eta_{\mathrm{ch}}\, P^{\mathrm{ch}}_t\, \Delta t}{E^u_v}, \qquad \mathrm{SOC}_0 = \texttt{soc\_start},
+\end{equation}
+where the deadhead energy is taken at the start and at the end of the block. $P^{\mathrm{ch}}_t$ is the terminus charging power \texttt{terminus\_charge\_kw} of the line while the bus stands at a terminus, or \texttt{depot\_charge\_kw} during a stay in the depot between trips, while $\mathrm{SOC}_t < 1$, and $0$ otherwise; a line without a terminus entry has no terminus charging. In the depot, the bus charges at \texttt{depot\_charge\_kw} back to \texttt{soc\_start}; the charging time is $E^u_v (\texttt{soc\_start} - \mathrm{SOC}_{\mathrm{end}}) / (\eta_{\mathrm{ch}}\, \texttt{depot\_charge\_kw})$. A block is flagged when $\min_t \mathrm{SOC}_t < \texttt{soc\_min}$, and when its charging time exceeds the time from its return to the depot to its next start (the same block on the next day). Output \texttt{energy.csv}: block, type, week, km, $E_b$, $e_b$, minimum and final SOC, charging time, flags.
+
+\section{Step 7: damage of the components}
+\label{sec:damage}
+
+\blockhead{Rainflow count}
+Both the battery and the inverter count cycles with the four-point rainflow method of ASTM E1049-85 on the turning points of a series. A full cycle has the weight $w_c = 1$, a half cycle (the residue) $w_c = 1/2$; each cycle has its range, its lowest value and its duration (from the times of its turning points).
+
+\blockhead{Battery}
+The SOC series of the block-day, closed by the depot charge back to \texttt{soc\_start}, gives cycles of depth $\mathrm{DOD}_c$ (their range). With the chemistry of type $v$ and the instance's law (\texttt{C\_CAL}, \texttt{k\_efc}):
+\begin{equation}
+  \Delta\mu^{\mathrm{cyc}}_b = \sum_c w_c\, k_{\mathrm{EFC}}(\mathrm{DOD}_c)\, \frac{\mathrm{DOD}_c\, E^u_v}{E_{\mathrm{nom},v}}, \qquad
+  \Delta\mu^{\mathrm{cal}}_b = c_{\mathrm{cal}},
+\end{equation}
+the cycle and calendar fade of a service day; as in the instance, a service day has no calendar temperature factor. With one discharge a day and no recuperation, $\Delta\mu^{\mathrm{cyc}}_b$ is the instance's daily cycle fade $k_{\mathrm{EFC}}(\mathrm{DOD})\, E_b / E_{\mathrm{nom},v}$.
+
+\blockhead{Tires}
+Each axle $a$ (steer, drive~1, drive~2) has $n_a$ tires ($2$ on the steer axle, $4$ on a drive axle with twin tires; scoping document, ``Tires'') and the load share $s_{v,a}$ of the instance, so the normal force $F^z_{a,t} = s_{v,a}\, m_t\, g$. The longitudinal force at the tires is $F^x_t = F_t - c_{\mathrm{rr},v}\, m_t\, g \cos\theta_t$. A traction force goes to the driven axles of type $v$ in proportion to their load shares. A braking force goes, for its recuperated part ($|P^{\mathrm{tr}}_t| \eta_{r,v}^{-1} / v_t$ while recuperating), to the driven axles, and for the rest to all axles in proportion to their load shares. The lateral force is $F^y_t = m_t\, v_t^2\, \kappa_t$, split by the load shares, with $\kappa_t$ the curvature of the path through the positions \texttt{curvature\_window\_m} before and after the bus. The tread lost by one tire of axle $a$ in second $t$ is
+\begin{equation}
+  \Delta w_{a,t} = k_{a}\, \frac{(F^x_{a,t})^2 + (F^y_{a,t})^2}{n_a\, F^z_{a,t}}\, v_t\, \Delta t ,
+\end{equation}
+the slip energy of the tire per distance. The constant $k_a$ makes the wear per km over the blocks of the line (the sum of the wear over the blocks divided by the sum of their km) equal to the instance's rate of the axle (\texttt{TIRE\_R}, \texttt{F\_BEB}, \texttt{axle\_q}). With one line, the mean of step~7 then equals the instance's by construction, and the step measures the spread between blocks; with all lines, $k_a$ will be set on the fleet mean (scoping document, table ``Proposed simulation chain'').
+
+\blockhead{Inverter}
+Each motor $q$ of type $v$ has one inverter, a peak torque $T_{\max,q}$, a peak power $P_{\max,q}$ and a share $s_q$ of the force at the wheels ($\sum_q s_q = 1$). The motor torque and speed follow from the wheel force through the gear ratio $G_v$, the wheel radius $r_v$ and the gear efficiency $\eta_g$:
+\begin{equation}
+  T_{q,t} = \min\Bigl(\frac{s_q\, |F^{e}_t|\, r_v}{G_v}\, \eta_g^{\mp 1},\; T_{\max,q},\; \frac{P_{\max,q}}{\omega_t}\Bigr), \qquad \omega_t = \frac{v_t\, G_v}{r_v},
+\end{equation}
+with $F^e_t$ the electric part of the wheel force: the traction force $F^x_t$ while $P^{\mathrm{tr}}_t > 0$, the recuperated braking force while recuperating, $0$ otherwise; the exponent is $-1$ in traction and $+1$ in braking. With the torque constant $k_{T,q} = T_{\max,q}\, \eta_m \sqrt3\, V_{\max} \cos\varphi / P_{\max,q}$ (the current at the base speed $\omega_{b,q} = P_{\max,q}/T_{\max,q}$ is the same by torque and by power), $V_{\max} = V_{\mathrm{dc}}/\sqrt2$, the motor efficiency $\eta_m$ and the power factor $\cos\varphi$, the amplitude of the phase current and the modulation index are
+\begin{equation}
+  \hat I_{q,t} = \sqrt2\, \max\Bigl(\frac{T_{q,t}}{k_{T,q}},\; \frac{T_{q,t}\, \omega_t / \eta_m}{\sqrt3\, V_{\max} \cos\varphi}\Bigr), \qquad M_t = 1.155 \min\bigl(1, \omega_t / \omega_{b,q}\bigr) .
+\end{equation}
+The current is set by the torque below the base speed and by the power above it. (The power at a fixed voltage, without the torque, gave 1.3 to 1.7 times the largest current of the motors; \texttt{case\_study/vehicle\_parameters.md}, section 5.2.) The losses below use $\hat I_{q,t}$ and $M_t$ of each inverter; the damage of a bus is the larger over its inverters.
+The losses of one switch and one diode are the averages over a period of sinusoidal modulation:
+\begin{align}
+  P_{T,t} &= V_{CE0}\, \hat I_t \Bigl(\frac{1}{2\pi} + \frac{M \cos\varphi}{8}\Bigr) + r_{CE}\, \hat I_t^2 \Bigl(\frac18 + \frac{M\cos\varphi}{3\pi}\Bigr) + f_{\mathrm{sw}}\, E_{\mathrm{sw}}\, \frac{\hat I_t}{\pi I_{\mathrm{ref}}} \Bigl(\frac{V_{\mathrm{dc}}}{V_{\mathrm{ref}}}\Bigr)^{K_v}, \\
+  P_{D,t} &= V_{F0}\, \hat I_t \Bigl(\frac{1}{2\pi} - \frac{M \cos\varphi}{8}\Bigr) + r_{F}\, \hat I_t^2 \Bigl(\frac18 - \frac{M\cos\varphi}{3\pi}\Bigr) + f_{\mathrm{sw}}\, E_{\mathrm{rr}}\, \frac{\hat I_t}{\pi I_{\mathrm{ref}}} \Bigl(\frac{V_{\mathrm{dc}}}{V_{\mathrm{ref}}}\Bigr)^{K_v},
+\end{align}
+with $E_{\mathrm{sw}} = E_{\mathrm{on}} + E_{\mathrm{off}}$. The junction temperature of each chip follows its Foster network $(R_i, \tau_i)$ from junction to coolant:
+\begin{equation}
+  T_{j,t} = T_{\mathrm{cool}}(T) + \sum_i \vartheta_{i,t}, \qquad \vartheta_{i,t} = \vartheta_{i,t-1}\, e^{-\Delta t/\tau_i} + R_i\, P_t\, \bigl(1 - e^{-\Delta t/\tau_i}\bigr),
+\end{equation}
+with $T_{\mathrm{cool}}(T) = T + \Delta T_{\mathrm{cool}}$, starting at $\vartheta_{i,0} = 0$. The rainflow count of $T_{j,t}$ over the block-day keeps the cycles with a range of at least \texttt{dTj\_min}; each cycle $c$ has the swing $\Delta T_c$, the lowest temperature $T_{j\min,c}$ and the heating time $t_{\mathrm{on},c}$, half its duration. The damage of the chip is the Miner sum
+\begin{equation}
+  D = \sum_c \frac{w_c}{N_f(\Delta T_c, k_v, T_{j\min,c}, t_{\mathrm{on},c})},
+\end{equation}
+with $N_f$ the instance's function \texttt{nf} (the power-cycling model of sintered chips) and $k_v$ the thickness factor of the type's technology (\texttt{K\_THICKNESS}). The damage of the inverter is the larger of the switch and the diode.
+
+\blockhead{Outputs and check}
+\texttt{damage.csv}: block, type, week, km, the battery's $\Delta\mu^{\mathrm{cyc}}$ and $\Delta\mu^{\mathrm{cal}}$, the number of battery cycles and the largest depth, the wear of each axle (mm), the inverter damage $D$ and the largest $\Delta T_c$. The series of one block (the first) at the weeks \texttt{SAMPLE\_WEEKS} of the instance: \texttt{series/} with $t$, $v_t$, $a_t$, $\theta_t$, $n_t$, $P^w_t$, $P^b_t$, $\mathrm{SOC}_t$, $T_{j,t}$. \texttt{check57.md} gives, for each type and the weeks \texttt{SAMPLE\_WEEKS}, the median and the 10\,\% and 90\,\% quantiles over the blocks, beside the instance's value for the line: the energy per km (instance: \texttt{energy\_per\_km\_week}); the battery's cycle fade per km and calendar fade per day (instance: \texttt{battery\_increment\_week}, split into its two terms); the wear per km of each axle (equal in the mean by construction); the inverter damage per km (instance: \texttt{inverter\_increment\_week} over the bus-week km $K$); the minimum SOC and the flagged blocks; the largest hourly load and its source; the number of depot returns; the seconds above the traction cap; the largest junction-temperature swing. \texttt{check57.csv} holds the same for all 52 weeks.
+
+\section{Step 8: failures of one realisation}
+\label{sec:failures}
+
+\blockhead{Inputs}
+A schedule in the format of the warm-start sources of the instance generator (\texttt{.npz} with $H_1$, $H_2$, \texttt{x}, \texttt{m}, \texttt{r}, \texttt{r\_cycles}) and its instance (\texttt{.h5}): buses and their types, lines, cells, cycles $C$, initial states, repair laws and factors, replacement values, limits $\tau$ and risk levels $\varepsilon$. The daily damage of every block, type, seed and week from step~7 (\texttt{damage.csv}) of every line of the schedule.
+
+\blockhead{Time line}
+Each bus is followed day by day: the $H_1$ transitory weeks once, then the operating year $C_{\max}$ times, $C_{\max}$ the largest number of cycles of the instance. A cell with $C$ cycles reads in repetition $c$ the replacements of cycle $((c-1) \bmod C) + 1$ (\texttt{r\_cycles}); a cell with one cycle repeats its operating year. A week whose assignment is line $j$ is a mission week: each of its 7 days draws a block of line $j$ for the bus's type and a seed, both uniformly. A depot or idle week is an off-mission week.
+
+\blockhead{Random factors}
+Each component unit gets factors drawn once, for its whole life, with the spreads the instance uses:
+\begin{itemize}[nosep,leftmargin=1.5em]
+  \item battery: a fade-rate factor $\xi \sim \mathrm{Gamma}(1/c_b^2, c_b^2)$, mean $1$, coefficient of variation $c_b = 0.29$ (the fleet spread behind the instance's $\beta = 1/(c_b^2\tau)$);
+  \item tires: one wear-rate factor per tire of the axle, $\zeta \sim \mathrm{IG}(1, 1/c_t^2)$ (inverse Gaussian, mean $1$, shape $1/c_t^2$), $c_t = 0.30$ (the instance's $\eta = c_t^2$);
+  \item inverter: a module strength $S$ in units of the Miner sum, drawn conditional on $S > D_0$ for the initial sum $D_0$, with $k = 5$ (Si) or $3$ (SiC) and
+  \begin{equation}
+    P(S \le D) = 1 - \exp\bigl(-\ln(1/0.85)\, D^k\bigr).
+  \end{equation}
+\end{itemize}
+
+\blockhead{States}
+Each cell starts at the instance's initial state. A mission day adds the daily damage of the drawn block at the week's temperature, multiplied by the unit's factor: the battery's $\xi(\Delta\mu^{\mathrm{cyc}} + \Delta\mu^{\mathrm{cal}})$, each tire's $\zeta$ times the wear of its axle, the inverter's $D$. An off-mission day adds the battery's $\xi\, c_{\mathrm{cal}} f_{\mathrm{cal}}(\max(T, 10\,^\circ\mathrm{C}))$ (the instance's off-mission law) and nothing to tires and inverter. A planned repair applies the instance's repair map of the cell to the state; a planned replacement sets the state to its replacement value and draws new factors. The planned actions of week $k$ take place at its start.
+
+\blockhead{Failures}
+A unit fails when its state reaches its limit before its next replacement: the battery when its fade reaches $\tau$; a tire when its tread loss reaches $\tau$ of its axle; the inverter when $D \ge S$. A failed unit counts as failed until its next planned replacement, which then restores it. Output \texttt{failures.csv}: bus, cell, repetition, week, day of the first failure of each unit, its state over $\tau$ at the planned actions, and the largest state over $\tau$ of each cell and repetition.
+
+\section{Step 9: Monte Carlo}
+\label{sec:montecarlo}
+
+Step~8 is repeated \texttt{n\_runs} times with independent draws of the factors, the blocks and the seeds (random generator seeded by \texttt{mc\_seed}). For each component kind (battery, inverter, each tire axle) and each week of the time line: the share $p_k$ of units, over buses and runs, that are failed at the end of week $k$, with a 95\,\% Wilson interval; the largest $p_k$ over the weeks of each repetition; and the share of units with at least one failure over the whole time line. Each $p_k$ is compared with the risk level of the cell in the instance ($\varepsilon$; for a tire, the level of one tire, $\varepsilon/n_a$; for the inverter, $\delta + \varepsilon$ with $\delta = 0.01$). Outputs \texttt{montecarlo.csv} (kind, repetition, week, $p_k$, interval, level) and \texttt{montecarlo.md} (per kind: the largest $p_k$ and its week, the level, and whether $p_k$ exceeds it; the share failed over the time line).
+
+\blockhead{Test schedule}
+The first schedule to validate is that of an instance with line~83 alone: \texttt{build\_instance.py --lines 83} with its fleet of MAN 18 E (the line's weekday demand plus \texttt{--spare-buses}), and its warm-start schedule from \texttt{rotation\_start.py}. Every bus then serves line~83 or stays in the depot.
+
+\section{Consistency plot}
+\label{sec:consistency_plot}
+
+A script draws, for one bus and one component of a schedule, the simulated state against time beside the state that the scheduling model estimates for the same schedule:
+\begin{lstlisting}
+python -m simulator plot --schedule S.npz --instance I.h5 --bus i --component C
+       [--runs N] [--tag NAME] [--out FILE.png]
+\end{lstlisting}
+\begin{itemize}[nosep,leftmargin=1.5em]
+  \item \textbf{Simulated:} the state of the unit at the end of every day of the time line of step~8 (for a tire, the most worn tire of the axle), in percent of $\tau$, for the first run, and the 10\,\%, 50\,\% and 90\,\% quantiles over \texttt{N} runs (default $200$), with the same draws as step~9 (\texttt{mc\_seed}); a vertical mark at each planned repair and replacement, and at each failure of the first run.
+  \item \textbf{Model:} the state that the model tracks for the schedule, in the same units: the mean $\mu_k$ of each week (and, where the cell's reliability row uses it, the row's quantity and its cap), from the recursion of the model's rows on the schedule (the library's reference trajectory, as the warm-start reports use it), drawn as a step function over the days of each week; a cell with $C$ cycles reads its cycle in each repetition, a one-cycle cell repeats its year.
+  \item \textbf{Limits:} the limit $\tau$ ($100$) and the cap of the reliability row.
+\end{itemize}
+The script writes the figure and a CSV of the plotted series (\texttt{day}, \texttt{week}, \texttt{repetition}, \texttt{sim\_run1}, \texttt{sim\_p10}, \texttt{sim\_p50}, \texttt{sim\_p90}, \texttt{model\_mean}, \texttt{model\_row}, \texttt{cap}) into \texttt{validation/<name>/plots/} (the tag appended as in \texttt{validate}). The axis is the time in years from the start of the transitory phase.
 
 \section{Parameters}\label{sec:sim_params}
 
@@ -185,10 +346,50 @@ One SUMO run (no calibration loop). Time step $1$\,s; a vehicle that cannot move
 \prow{\texttt{congestion\_min\_traversals}}{$10$}{least twin traversals in an hour}
 \prow{\texttt{congestion\_rel}}{$0.2$}{relative excess over the free-flow time}
 \prow{\texttt{congestion\_abs\_s}}{$5$}{absolute excess over the free-flow time}
-\prow{\texttt{seed}}{$1$}{seed of the light offsets and of SUMO}
+\prow{\texttt{seed}}{$1$}{seed of the light offsets and of SUMO for a single run}
+\prow{\texttt{n\_seeds}}{$10$}{SUMO runs per line with seeds $1, \ldots, \texttt{n\_seeds}$ (step~4)}
+\prow{\texttt{n\_runs}}{$1000$}{repetitions of step~8 (step~9)}
+\prow{\texttt{mc\_seed}}{$1$}{seed of the random generator of steps 8 and 9}
+\prow{\texttt{load\_spread\_sigma}}{$0.25$}{spread $\sigma_n$ of a departure's load factor (step~5; \texttt{case\_study/demand\_spread.md}, section 4; user, 14 Dec 2026)}
+\prow{\texttt{battery\_factor\_cv}}{$0.29$}{coefficient of variation $c_b$ of the battery's fade-rate factor (the instance's)}
+\prow{\texttt{tire\_factor\_cv}}{$0.30$}{coefficient of variation $c_t$ of a tire's wear-rate factor (the instance's)}
+\prow{\texttt{inverter\_weibull\_shape}}{Si $5$, SiC $3$}{Weibull shape $k$ of the module strength (the instance's)}
 \prow{\texttt{time\_to\_teleport\_s}}{$900$}{time a blocked vehicle waits before SUMO teleports it}
 \prow{\texttt{fcd\_period\_s}}{$1$}{period of the floating car data}
 \prow{\texttt{min\_speed\_mps}}{$0.5$}{lowest edge speed}
+\prow{\texttt{pax\_mass\_kg}}{$68$}{mass of a passenger $m_p$ (the instance's \texttt{PAX\_MASS})}
+\prow{\texttt{rho\_air}}{$1.2$}{air density (kg/m$^3$)}
+\prow{\texttt{g}}{$9.81$}{gravity (m/s$^2$; the instance's \texttt{G\_ACC})}
+\prow{\texttt{hvac\_standing}}{true}{heating and cooling run while the bus stands between trips}
+\prow{\texttt{depot\_xy}}{dossier}{position of the garage Hardau in the coordinates of the twin's network}
+\prow{\texttt{deadhead\_detour}}{$1.3$}{road distance over straight-line distance of a deadhead run (our assumption)}
+\prow{\texttt{deadhead\_speed\_kmh}}{$25$}{mean speed of a deadhead run (our assumption)}
+\prow{\texttt{depot\_return\_gap\_min}}{$60$}{shortest gap between two trips that sends the bus to the depot}
+\prow{\texttt{soc\_start}}{$1.0$}{state of charge at the start of a block, as a share of the usable energy}
+\prow{\texttt{soc\_min}}{$0.0$}{lowest state of charge before a block is flagged}
+\prow{\texttt{depot\_charge\_kw}}{$150$}{charging power in the depot (Hardau: points of 100 or 150\,kW, \texttt{case\_study/zurich\_depot\_and\_lines.md})}
+\prow{\texttt{charge\_eff}}{dossier}{charging efficiency $\eta_{\mathrm{ch}}$}
+\prow{\texttt{terminus\_charge\_kw}}{none}{terminus charging power per line; line 83 has none}
+\prow{\texttt{curvature\_window\_m}}{$10$}{distance before and after the bus for the curvature of the path}
+\prow{\texttt{dTj\_min}}{$1.0$}{smallest junction-temperature range of a counted cycle (K)}
+\tabend
+Per bus type, \texttt{sim.yaml} holds the vehicle parameters below; their values and sources are in \texttt{case\_study/vehicle\_parameters.md}. The empty mass, the nominal energy, the chemistry, the inverter technology, the axle load shares and the usable share come from the instance generator and are not repeated.
+
+\tabstart{p{4.2cm}p{10.8cm}}{Key of \texttt{sim.yaml} (per type) & Meaning}
+\rejrow{\texttt{frontal\_area\_m2}, \texttt{cd}, \texttt{crr}}{$A_v$, $c_{d,v}$, $c_{\mathrm{rr},v}$}
+\rejrow{\texttt{rot\_mass\_factor}}{$\lambda_v$, the rotating masses as a share of the mass}
+\rejrow{\texttt{eta\_drive}, \texttt{eta\_regen}, \texttt{regen\_max\_kw}}{$\eta_{d,v}$, $\eta_{r,v}$, $P^r_{\max,v}$}
+\rejrow{\texttt{traction\_max\_kw}}{$P^m_{\max,v}$, the peak power of the motors at the wheel}
+\rejrow{\texttt{aux\_kw}}{$P^{\mathrm{aux}}_v$, constant auxiliaries}
+\rejrow{\texttt{capacity\_pax}}{largest number of passengers}
+\rejrow{\texttt{driven\_axles}}{the driven axles among drive~1 and drive~2}
+\rejrow{\texttt{motors}}{per motor: \texttt{p\_max\_kw}, \texttt{t\_max\_nm}, \texttt{share} ($P_{\max,q}$, $T_{\max,q}$, $s_q$); one inverter each}
+\rejrow{\texttt{gear\_ratio}, \texttt{wheel\_radius\_m}, \texttt{eta\_gear}, \texttt{eta\_motor}}{$G_v$, $r_v$, $\eta_g$, $\eta_m$}
+\rejrow{\texttt{v\_dc}, \texttt{cos\_phi}, \texttt{f\_sw\_hz}}{$V_{\mathrm{dc}}$, $\cos\varphi$, $f_{\mathrm{sw}}$}
+\rejrow{\texttt{vce0}, \texttt{rce}, \texttt{vf0}, \texttt{rf}}{conduction parameters of switch and diode}
+\rejrow{\texttt{e\_sw\_j}, \texttt{e\_rr\_j}, \texttt{i\_ref}, \texttt{v\_ref}, \texttt{kv}}{switching energies at $I_{\mathrm{ref}}$, $V_{\mathrm{ref}}$ and their voltage exponent}
+\rejrow{\texttt{foster\_igbt}, \texttt{foster\_diode}}{pairs $(R_i, \tau_i)$ from junction to coolant}
+\rejrow{\texttt{dT\_cool}}{$\Delta T_{\mathrm{cool}}$, coolant temperature above the air}
 \tabend
 The values of the dynamics, the dwell and the signals and their sources are in \texttt{case\_study/bus\_dynamics\_sources.md}; no source gives the share of red, so $R_e$ follows from the twin's delay. The thresholds of congestion are our choice.
 
@@ -203,15 +404,21 @@ The values of the dynamics, the dwell and the signals and their sources are in \
   sumo/  nodes.nod.xml  edges.edg.xml  connections.con.xml  net.net.xml
          routes.rou.xml  stops.add.xml  tls.tll.xml  speeds.add.xml  fcd.xml.gz
   check.csv  check.md  report.md
+  loads.csv  blocks_km.csv  energy.csv  damage.csv  check57.csv  check57.md
+  blockseries/  <block>_<type>_s<seed>.csv.gz
+  series/       <block>_<type>_w<week>.csv.gz
+  sumo/seed<s>/ fcd.xml.gz and the outputs of each SUMO run
+<out_dir>/validation/<schedule name>/
+  failures.csv  montecarlo.csv  montecarlo.md  report.md
 \end{lstlisting}
 \texttt{report.md} gives the counts of each step: trips, buses, routes, links, stops, events read, link-hours, and the result of the check.
 
 \section{Euler}
 
-The job \texttt{simulator/euler/run\_sim.sbatch} sets \texttt{umask 077}, so every file it writes is readable by its owner only; it loads \texttt{stack/2024-06}, \texttt{gcc/12.2.0}, \texttt{sumo/1.22.0} and \texttt{python/3.12.8}, points \texttt{SUMO\_HOME} to the folder of SUMO's data files if the module sets it to the installation root, activates the project's virtual environment, and runs \texttt{python -m simulator all --line L}. The twin's files are copied to a folder of mode \texttt{700} in the user's scratch space, which \texttt{paths.local.yaml} on Euler names; the copy is entered in \texttt{confidential/REGISTER.md}.
+The job \texttt{simulator/euler/run\_sim.sbatch} sets \texttt{umask 077}, so every file it writes is readable by its owner only; it loads \texttt{stack/2024-06}, \texttt{gcc/12.2.0}, \texttt{sumo/1.22.0} and \texttt{python/3.12.8}, points \texttt{SUMO\_HOME} to the folder of SUMO's data files if the module sets it to the installation root, activates the project's virtual environment, and runs \texttt{python -m simulator S --line L} for the step \texttt{S} given as an argument (default \texttt{all}). The twin's files are copied to a folder of mode \texttt{700} in the user's scratch space, which \texttt{paths.local.yaml} on Euler names; the copy is entered in \texttt{confidential/REGISTER.md}.
 
 \section{Tests}
 
-In \texttt{simulator/tests/}, with synthetic files of a few nodes, links, stops and departures and a short events file: the readers; the clustering of termini and the chaining, with a hand-built answer; the grades and stop distances; the link, dwell and hourly times; the plain XML with its connections; the free speed with its speed factor, the lights at the marked links only, the red time with its yellow phase, and the congested link-hours with their speeds, with hand-computed values; the stops with \texttt{until}; and, where SUMO is installed, one run of two buses on a toy network with one light, which finishes, writes floating car data and shows a bus held at a stop and a bus stopped at the red light.
+In \texttt{simulator/tests/}, with synthetic files of a few nodes, links, stops and departures and a short events file: the readers; the clustering of termini and the chaining, with a hand-built answer; the grades and stop distances; the link, dwell and hourly times; the plain XML with its connections; the free speed with its speed factor, the lights at the marked links only, the red time with its yellow phase, and the congested link-hours with their speeds, with hand-computed values; the stops with \texttt{until}; and, where SUMO is installed, one run of two buses on a toy network with one light, which finishes, writes floating car data and shows a bus held at a stop and a bus stopped at the red light. For steps 5 to 7, with hand-computed values: the load after each stop from synthetic boarding events, without the driver and scaled by $1/\sigma$; the forces and powers of a constant speed, a constant acceleration, a slope and a braking above the recuperation limit; the state of charge with and without terminus charging, and the flags; the rainflow count of the example of ASTM E1049-85; the battery fade of one discharge a day, equal to the instance's daily formula; the axle forces of traction, recuperated and friction braking and a curve, and the scaling of $k_a$; the motor torque, the current and the modulation index below and above the base speed, with the torque and power caps of each motor and the split of the 18~E over its two motors; the losses and the junction temperature of a constant current step against the closed form of the Foster network; the Miner sum of one known cycle against \texttt{nf}. For steps 8 and 9: the sample means and coefficients of variation of the three factor laws; the Weibull probability at $D = 1$ ($0.15$) and the conditional draw above $D_0$; a hand-built schedule of one bus over two weeks with a repair and a replacement, with known daily damage, whose states and first failure are computed by hand; the reading of \texttt{r\_cycles} in later repetitions; the Wilson interval; and an end-to-end run of steps 8 and 9 on a small synthetic instance and schedule.
 
 \end{document}

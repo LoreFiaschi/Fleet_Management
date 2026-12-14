@@ -288,6 +288,51 @@ def tire_increment_week(t, line, axle):
     return TIRE_R[tire_kind(t, axle)] * F_BEB * line["K"] * axle_q(t)[axle - STEER]
 
 
+FREE_SLOTS = 4                                  # free buses per week of the full design: 65 - 61 on a mission
+
+
+def select_lines(codes):
+    """Keep only the lines `codes` as missions and set the fleet to the buses that may serve them.
+
+    Rule (--lines): F = (weekday demand of the kept lines) + FREE_SLOTS, so that, as in the full design, FREE_SLOTS
+    buses per week are free for the depot visits. If a kept line is restricted (RESTRICTED_LINES), only the MAN 18 E
+    may serve it and the fleet is MAN 18 E only; otherwise the fleet has all the types, in the proportions of the
+    full design (largest remainders). The full set of lines keeps the fleet of the full design. The module
+    constants LINES and TYPES are changed in place. Returns the text of the rule for the report.
+    """
+    global SPARE_TYPE
+    codes = list(codes)
+    full = list(LINES)
+    bad = [c for c in codes if c not in full]
+    if bad or len(set(codes)) != len(codes) or not codes:
+        raise ValueError(f"--lines: unknown or repeated lines {bad}; known: {', '.join(full)}")
+    codes = [c for c in full if c in codes]                          # keep the order of the design
+    if codes == full:
+        return "all eight lines: the fleet of the full design (15 HESS, 22 MAN 12 E, 28 MAN 18 E)"
+    rows = {r["line"]: r for r in csv.DictReader(open(FEATURES_CSV, encoding="utf-8"))}
+    demand = sum(int(fnum(rows[c]["n_j_wd"])) for c in codes)
+    total = demand + FREE_SLOTS
+    old = [dict(t) for t in TYPES]
+    if any(c in RESTRICTED_LINES for c in codes):
+        counts = [0] * len(old)
+        counts[SPARE_TYPE] = total
+    else:
+        n_old = sum(t["n"] for t in old)
+        exact = [t["n"] * total / n_old for t in old]
+        counts = [int(math.floor(x)) for x in exact]
+        for k in sorted(range(len(old)), key=lambda k: exact[k] - counts[k], reverse=True)[:total - sum(counts)]:
+            counts[k] += 1
+    keep = [k for k in range(len(old)) if counts[k] > 0]
+    spare_name = old[SPARE_TYPE]["short"]
+    TYPES[:] = [dict(old[k], n=counts[k]) for k in keep]
+    SPARE_TYPE = [t["short"] for t in TYPES].index(spare_name) if spare_name in [t["short"] for t in TYPES] else 0
+    LINES[:] = codes
+    return (f"lines {', '.join(codes)}: weekday demand {demand} + {FREE_SLOTS} free buses per week = {total} buses "
+            + ("(only MAN 18 E may serve a restricted line)" if any(c in RESTRICTED_LINES for c in codes)
+               else "(all types, in the proportions of the full design)")
+            + ": " + ", ".join(f"{t['n']} {t['short']}" for t in TYPES))
+
+
 def eligibility(types, spare):
     """(F, M) bool and the type index of every bus."""
     type_of = [k for k, t in enumerate(types) for _ in range(t["n"])] + [SPARE_TYPE] * spare
@@ -530,8 +575,20 @@ def build(args):
         "gamma_beta": gbeta, "gamma_beta_off": gbeta_off,
         "eta": eta,
         "C_M": args.C_M, "C_R": c_r, "C_rep": c_rep, "C_D": 0.0,
-        "objective_mode": "operating_average",
+        "objective_mode": args.objective_mode,
     }
+    args.evaluation_note = ""
+    if args.objective_mode == "evaluation_total":
+        if args.evaluation_years is not None:
+            n_years, args.evaluation_note = args.evaluation_years, f"given by --evaluation-years {args.evaluation_years}"
+        else:
+            c_all = cycles if cycles is not None else np.ones((F, L), dtype=int)
+            n_years = int(c_all.max())
+            comps = [COMPONENTS[l] for l in range(L) if (c_all[:, l] == n_years).any()]
+            args.evaluation_note = (f"inferred: C_max = {n_years}, the largest number of cycles of any cell "
+                                    f"(components {', '.join(comps)}; {int((c_all == n_years).sum())} of {F * L} cells)")
+        args.evaluation_years = n_years
+        data["evaluation_horizon"] = args.H1 + n_years * args.H2
     if week:
         data["mu_off"] = off_op
         data["cycles"] = cycles
@@ -638,7 +695,7 @@ def report_text(args, data, ctx):
                   "increments, mu_0, gamma_beta or C_R state them in the original units (section "
                   + ("5" if args.period == "week" else "6") + ")", "our design (user, 12 Dec 2026)"),
         ("Missions (lines, in order)", ", ".join(LINES), "source (`zurich_depot_and_lines.md` s. 8)"),
-        ("Buses", "15 HESS, 22 MAN 12 E, 28 MAN 18 E" + (f", +{args.spare_buses} optional spare MAN 18 E"
+        ("Buses", ", ".join(f"{t['n']} {t['short']}" for t in TYPES) + (f", +{args.spare_buses} optional spare MAN 18 E"
                                                          if args.spare_buses else ""),
          "source (s. 9)"),
         ("Day types", "day k has type (k - 1) mod 7; day 1 is a Monday; profile entry h of the operating phase is "
@@ -689,7 +746,10 @@ def report_text(args, data, ctx):
          "our design"),
         ("epsilon", f"{args.epsilon:g} for every component", "user decision (s. 9)"),
         ("C_M (EUR per depot day)", f"{args.C_M:g}", "our estimate (argument)"),
-        ("C_D, objective, encoding, reliability_impl", "0; operating_average; bigm; exact", "design s. 6"),
+        ("C_D, objective, encoding, reliability_impl",
+         "0; " + args.objective_mode + (f", evaluation_horizon E = H1 + {args.evaluation_years} H2 = {data['evaluation_horizon']} ({args.evaluation_note})"
+                                        if args.objective_mode == "evaluation_total" else "") + "; bigm; exact",
+         "user, 14 Dec 2026 (evaluation_total, E = H1 + C_max H2); design s. 6"),
     ]
     if ctx["week"]:
         return report_text_week(args, data, ctx, rows)
@@ -730,10 +790,10 @@ def report_text(args, data, ctx):
         w(f"| {ln} | {L_['theta']:.2f} | {L_['x']:.3f} | {L_['G']['Si']:.2f} | {L_['G']['SiC']:.2f} | {L_['s']:.2f} | {L_['v']:.1f} |")
     w("")
     w("## 3. Eligible buses per line\n")
-    w("| Line | Eligible buses | HESS | MAN 12 E | MAN 18 E |\n|---|---|---|---|---|")
+    w("| Line | Eligible buses | " + " | ".join(t["short"] for t in TYPES) + " |\n|---|---|" + "---|" * len(TYPES))
     for j, ln in enumerate(LINES):
         per = [int(sum(1 for i, k in enumerate(type_of) if k == kk and elig[i, j])) for kk in range(len(TYPES))]
-        w(f"| {ln} | {int(elig[:, j].sum())} | {per[0]} | {per[1]} | {per[2]} |")
+        w(f"| {ln} | {int(elig[:, j].sum())} | " + " | ".join(str(q) for q in per) + " |")
     w("")
     w("## 4. Demand per day type (buses per line)\n")
     w("| Line | Weekday | Saturday | Sunday | km per bus-day (wd / sa / su) |\n|---|---|---|---|---|")
@@ -778,11 +838,15 @@ def report_text_week(args, data, ctx, rows):
     out = []
     w = out.append
     ln_r = REPORT_LINE
+    if ln_r not in LINES:
+        ln_r = LINES[0]
     j_r = LINES.index(ln_r)
     w("# Case-study instance (weekly design): report of the generator\n")
     w(f"Generated by `case_study/scripts/instance/build_instance.py --period week` from `case_study/instance_design.md` "
       f"(s. 8.1). H1 = {args.H1}, H2 = {WEEKS}, F = {F}, M = {len(LINES)}, L = {len(COMPONENTS)}; "
-      f"cycles {args.cycles_long} (battery, inverter), 1 (tires); output `{Path(args.out).name}`.\n")
+      f"cycles {args.cycles_long} (battery, inverter), 1 (tires); objective mode {args.objective_mode}"
+      + (f", evaluation horizon E = {data['evaluation_horizon']} ({args.evaluation_note})" if args.objective_mode == "evaluation_total" else "")
+      + f"; output `{Path(args.out).name}`.\n")
     w("## 1. Parameters used\n")
     w("Basis: source = read in a dossier; our estimate = our own value or derivation (design s. 8.1, dossiers). "
       "The rows that the weekly design replaces come first; the other rows are those of the daily design.\n")
@@ -794,7 +858,7 @@ def report_text_week(args, data, ctx, rows):
         ("Weekly air temperature T_w", f"column mean_c of `data/zurich_weekly_temperature.csv` (Zurich-Fluntern, 2016-2025); "
                                        f"T_ann = {T_ANN} C; week 52 has 8 days", "source (`weather.md`)"),
         ("km per bus-week K_j", "(5 veh_km_wd + veh_km_sa + veh_km_su) / n_j_wd of the line table", "our design"),
-        ("Demand d_jw", "n_j_wd for every week (61 of 65 buses on a mission)", "our design"),
+        ("Demand d_jw", f"n_j_wd for every week ({sum(lines[ln]['n'][0] for ln in LINES)} of {F} buses on a mission)", "our design"),
         ("P_HVAC(T)", f"{P_HVAC} kW at T >= {T_HVAC:g} C; {P_HVAC} + {P_HVAC_WINTER_SLOPE} (10 - T) kW below (14.4 kW at -10 C)",
          "our estimate through two values of scoping"),
         ("Battery, mission week", "mu = 7 c_cal + k_EFC(DOD) K_j e_bj(T_w) / E_nom; e_bj(T) = r_b (e_0 + k_theta theta_j)(1 + w_j) "
@@ -839,21 +903,24 @@ def report_text_week(args, data, ctx, rows):
     L_ = lines[ln_r]
     w(f"Line {ln_r}: K = {L_['K']:.1f} km per bus-week, theta {L_['theta']:.2f} %, v {L_['v']:.1f} km/h, stops/km {L_['s']:.2f}; "
       f"F(T) Si / SiC in the four weeks: " + "; ".join(
-          f"{inverter_factor(TYPES[1], temps[wk]):.3f} / {inverter_factor(TYPES[0], temps[wk]):.3f}" for wk in cols) + ".\n")
+          " / ".join(f"{inverter_factor(next(t for t in TYPES if t['inv'] == inv), temps[wk]):.3f}"
+                     for inv in ("Si", "SiC") if any(t["inv"] == inv for t in TYPES)) for wk in cols) + ".\n")
     w("Km per bus-week and weekday demand of the lines:\n")
     w("| Line | K_j (km) | n_j_wd | rho_j |\n|---|---|---|---|")
     for ln in LINES:
         w(f"| {ln} | {lines[ln]['K']:.1f} | {lines[ln]['n'][0]} | {lines[ln]['rho']:.4f} |")
     w("")
     w("## 3. Eligible buses per line\n")
-    w("| Line | Eligible buses | HESS | MAN 12 E | MAN 18 E |\n|---|---|---|---|---|")
+    w("| Line | Eligible buses | " + " | ".join(t["short"] for t in TYPES) + " |\n|---|---|" + "---|" * len(TYPES))
     for j, ln in enumerate(LINES):
         per = [int(sum(1 for i, k in enumerate(type_of) if k == kk and elig[i, j])) for kk in range(len(TYPES))]
-        w(f"| {ln} | {int(elig[:, j].sum())} | {per[0]} | {per[1]} | {per[2]} |")
+        w(f"| {ln} | {int(elig[:, j].sum())} | " + " | ".join(str(q) for q in per) + " |")
     w("")
     tot = sum(lines[ln]["n"][0] for ln in LINES)
     w("## 4. Readings of the design\n")
     w(f"- **Fleet size.** F = {F}; the weekly demand is {tot} buses, so F > max_k sum_j d_jk holds.")
+    if args.fleet_rule:
+        w(f"- **Fleet rule (--lines).** {args.fleet_rule}; spare buses (--spare-buses): {args.spare_buses}.")
     w("- **Mean weekly increment of mu_0.** Read as the unweighted mean over the eligible lines and over the 52 weeks of the year.")
     w("- **F(T).** The factor k_thickness of the SiC module multiplies N_f at both temperatures and cancels in F(T).")
     w("- **Week 52** has 8 days in the weather table; its mean temperature is used for one week.")
@@ -1099,7 +1166,7 @@ def run_checks(path):
     result["objective"] = recomputed_objective(cfg, result)
     report = check_result(cfg, result)
     out.append(f"structural validator on the greedy schedule: passed = {report['passed']}, "
-               f"max violation {report['max_violation']:.3g}, objective (operating average) {report['recomputed_objective']:.6g}")
+               f"max violation {report['max_violation']:.3g}, objective ({cfg.options['objective_mode']}) {report['recomputed_objective']:.6g}")
     for c in report["checks"]:
         out.append(f"  {c['name']}: {'ok' if c['passed'] else 'FAIL'} (violation {c['violation']:.3g}, tolerance {c['tolerance']:.3g})")
     out.append(f"counts: repairs {int(m.sum())}, replacements {int(r.sum())}, depot days {int(x[:, 0, :].sum())}, "
@@ -1135,8 +1202,19 @@ def parse_args(argv=None):
     p.add_argument("--epsilon", type=float, default=DEFAULTS["epsilon"], help="reliability level of every component")
     p.add_argument("--spare-buses", type=int, default=0,
                    help="optional extra MAN 18 E buses (for experiments; the fleet of 65 buses already exceeds the weekday demand)")
+    p.add_argument("--objective-mode", choices=("evaluation_total", "operating_average", "total"),
+                   default="evaluation_total", help="objective_mode of the instance (default evaluation_total)")
+    p.add_argument("--evaluation-years", type=int, default=None,
+                   help="operating cycles of the evaluation horizon E = H1 + n * H2 (evaluation_total only; default: "
+                        "infer n = C_max, the largest number of cycles of any cell of the instance)")
+    p.add_argument("--lines", default=None,
+                   help="comma-separated lines kept as missions (default: all eight). The fleet is the buses that may "
+                        "serve them: weekday demand + 4 free buses per week (+ --spare-buses); MAN 18 E only if a "
+                        "restricted line (31, 83) is kept")
     p.add_argument("--no-check", action="store_true", help="skip the checks after writing")
     args = p.parse_args(argv)
+    if args.evaluation_years is not None and args.evaluation_years < 1:
+        p.error("--evaluation-years must be >= 1")
     if args.H1 is None:
         if args.period == "day":
             p.error("--H1 is required with --period day")
@@ -1163,6 +1241,13 @@ def parse_args(argv=None):
 
 def main(argv=None):
     args = parse_args(argv)
+    args.fleet_rule = None
+    if args.lines is not None:
+        try:
+            args.fleet_rule = select_lines([c.strip() for c in args.lines.split(",") if c.strip()])
+        except ValueError as e:
+            print(e)
+            return 2
     data, ctx = build(args)
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)

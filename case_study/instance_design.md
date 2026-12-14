@@ -98,7 +98,13 @@ silicon IGBT and silicon-carbide inverters; N and R = new and retreaded tires.
 
 - C_M, the cost of one depot day of one bus: 600 EUR (our estimate: one working day of a mechanic and the bus out of
   service; no source read gives it).
-- C_D = 0; objective `operating_average`; encoding `bigm`; reliability_impl `exact` where it applies.
+- C_D = 0; encoding `bigm`; reliability_impl `exact` where it applies.
+- Objective `evaluation_total` with E = H1 + C_max H2, where C_max is the largest number of cycles of a cell of the
+  instance, inferred from its inputs (weekly design: battery and inverter with 10 cycles, so E = 533 weeks); E covers
+  the operating years that the longest chain of cycles stands for (user, 14 Dec 2026: "Fix the objective mode to
+  evaluation_total from now on"; "do not hard code "10" but make it input-dependent"). The mode prices the
+  transitory weeks once. In `operating_average` they cost nothing, and a warm start replaced 52 batteries there at
+  no cost in the objective (6.2 million EUR at the prices of this design). EUR per week = objective / E.
 - Every value above that is "our estimate" is a command-line argument or a constant at the top of the script, so a
   run can change it.
 

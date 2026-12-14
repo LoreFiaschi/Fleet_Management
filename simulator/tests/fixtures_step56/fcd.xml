@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<fcd-export>
+    <timestep time="3600.00">
+        <vehicle id="d1" x="300.00" y="400.00" z="0.00" angle="90.00" type="bus" speed="10.00" pos="100.00" lane="L1_0" slope="0.00" acceleration="0.00"/>
+    </timestep>
+    <timestep time="3601.00">
+        <vehicle id="d1" x="300.00" y="400.00" z="0.00" angle="90.00" type="bus" speed="10.00" pos="500.00" lane="L1_0" slope="0.00" acceleration="0.00"/>
+    </timestep>
+    <timestep time="3602.00">
+        <vehicle id="d1" x="300.00" y="400.00" z="0.00" angle="90.00" type="bus" speed="10.00" pos="3.00" lane=":n1_0_0" slope="0.00" acceleration="0.00"/>
+    </timestep>
+    <timestep time="3603.00">
+        <vehicle id="d1" x="300.00" y="400.00" z="0.00" angle="90.00" type="bus" speed="10.00" pos="200.00" lane="L2_0" slope="0.00" acceleration="0.00"/>
+    </timestep>
+    <timestep time="3604.00">
+        <vehicle id="d1" x="300.00" y="400.00" z="0.00" angle="90.00" type="bus" speed="10.00" pos="500.00" lane="L2_0" slope="0.00" acceleration="0.00"/>
+    </timestep>
+    <timestep time="3610.00">
+        <vehicle id="d2" x="300.00" y="400.00" z="0.00" angle="90.00" type="bus" speed="10.00" pos="100.00" lane="L1_0" slope="0.00" acceleration="0.00"/>
+    </timestep>
+    <timestep time="3611.00">
+        <vehicle id="d2" x="300.00" y="400.00" z="0.00" angle="90.00" type="bus" speed="10.00" pos="500.00" lane="L1_0" slope="0.00" acceleration="0.00"/>
+    </timestep>
+</fcd-export>

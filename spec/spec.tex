@@ -30,7 +30,7 @@
 \pagestyle{fancy}
 \fancyhf{}
 \rhead{\textit{Fleet Management --- SDD}}
-\lhead{\textit{v1.6 $\cdot$ \today}}
+\lhead{\textit{v1.9 $\cdot$ \today}}
 \cfoot{\thepage}
 
 \definecolor{todo}{RGB}{180,0,0}
@@ -87,7 +87,7 @@
   \vspace{0.3cm}
   {\large Multi-Component Stochastic Degradation MILP\par}
   \vspace{1cm}
-  {\large Version 1.6 $\cdot$ \today\par}
+  {\large Version 1.9 $\cdot$ \today\par}
 \end{titlepage}
 \hypersetup{pageanchor=true}
 
@@ -585,6 +585,7 @@ An inverse Gaussian off-mission term has the same $\eta_{i\ell}$ as the mission 
 \optrow{\texttt{train\_groups}}{list of lists}{none}{the parts when \texttt{partition} is \texttt{trains}: train indices (0-based), each train in at most one list}
 \optrow{\texttt{partition\_place}}{integer}{none}{Gurobi \texttt{PartitionPlace} (bit vector of the moments at which the heuristic runs); none leaves Gurobi's default}
 \optrow{\texttt{relaxation\_rows}}{flag}{\texttt{false}}{If \texttt{true}: the rows V1, V2 and V3 that tighten the relaxation (Section~\ref{sec:relaxation_rows})}
+\optrow{\texttt{v3\_offmission}}{\texttt{"daily"}, \texttt{"max"}}{\texttt{"daily"}}{The off-mission term of V3: $\mu^{\off}_k x^m_k$ (Eq.~\eqref{eq:a_v13r}) or the constant $\widehat{\mu}^{\off}$ (Eq.~\eqref{eq:a_v3max})}
 \optrow{\texttt{symmetry\_breaking}}{flag}{\texttt{false}}{If \texttt{true}: the ordering rows of the classes of identical trains (Section~\ref{sec:symmetry})}
 \optrow{\texttt{relaxation\_warm\_start}}{flag}{\texttt{false}}{If \texttt{true} and no other warm start is applied, a relaxation start is computed (Section~\ref{sec:warm_starts})}
 \optrow{\texttt{relaxation\_time\_limit}}{number}{$60.0$}{Time limit of the relaxation start, in seconds}
@@ -1026,13 +1027,32 @@ For a tracked quantity $s$ of a cell with \texttt{allow\_repair = true}, with th
     s_k \;\geq\; a\, s_{k-1} - M_s\, x^r_k ;
     \label{eq:a_v2}
   \end{equation}
-  \item \textbf{V3} (both forms; the mean of a cell with $z$, Section~\ref{sec:repair_cost}): the repair cost covers the drop that no replacement explains,
+  \item \textbf{V3} (both forms; the mean of a cell with $z$, Section~\ref{sec:repair_cost}): the repair cost covers the degradation removed with respect to the day increment, except what a replacement explains,
   \begin{equation}
-    z_k \;\geq\; \mu_{k-1} - \mu_k - M_\mu\, x^r_k .
+    z_k \;\geq\; \mu_{k-1} + \delta\mu_k - \mu_k - \mu^{\off}_k\, x^m_k - M_\mu\, x^r_k ,
     \label{eq:a_v3}
   \end{equation}
+  with $\delta\mu_k$ the day increment of the cell (Section~\ref{sec:notation}, a linear expression in $x_{ijk}$ and $o_{ik}$) and $\mu^{\off}_k$ its off-mission increment.
 \end{itemize}
-The row of day $H_1 + 1$ reads $y^s$ (V3: $y^\mu$) for $s_{k-1}$, and the first day of cycle $c > 1$ reads the last day of cycle $c - 1$, as the carry row does (Section~\ref{sec:cycles}). At a cell with \texttt{allow\_repair = false} V1 and V2 are not built, and V3 is not built where $z$ is not. No row cuts a point with binary values: on a repair day the state falls by at most $(1-a)\,s_{k-1}$ plus the off-mission increment, the repair map gives $s_k \ge a\, s_{k-1}$, and $\mu_{k-1} - \mu_k$ is at most the removed degradation that Eq.~\eqref{eq:a_z} charges; on a day without an intervention $s_k \ge s_{k-1}$; a replacement relaxes V1 to V3 by $M_s \ge S_s \ge a\, s_{k-1}$. They remove from the relaxation the points where a fractional repair lowers the state by more than a repair can, or for no repair cost.
+At a cell where V3 is built, the mean has one free variable $r_k$ per day, the degradation removed on day $k$, defined by
+\begin{equation}
+  r_k \;=\; \mu_{k-1} + \delta\mu_k - \mu_k ,
+  \label{eq:a_rdef}
+\end{equation}
+and the rows V1 (big-M form) and V3 of the mean are written in $r_k$:
+\begin{equation}
+  r_k \;\leq\; M^m_\mu\, x^m_k + M_\mu\, x^r_k, \qquad z_k \;\geq\; r_k - \mu^{\off}_k\, x^m_k - M_\mu\, x^r_k .
+  \label{eq:a_v13r}
+\end{equation}
+The rows have the same solutions as Eqs.~\eqref{eq:a_v1} and~\eqref{eq:a_v3} (a substitution of Eq.~\eqref{eq:a_rdef}); the expression $\mu_{k-1} + \delta\mu_k - \mu_k$ then enters the model once per cell and day instead of twice.
+
+With the run option \texttt{v3\_offmission = "max"} (default \texttt{"daily"}), V3 reads
+\begin{equation}
+  z_k \;\geq\; r_k - \widehat{\mu}^{\off} - M_\mu\, x^r_k ,
+  \label{eq:a_v3max}
+\end{equation}
+with $\widehat{\mu}^{\off} = \max_k \mu^{\off}_k$ the largest off-mission increment of the cell. The row is valid: on a repair day its right side is $\mu_{k-1} - \mu_k - (\widehat{\mu}^{\off} - \mu^{\off}_k)$, at most the removed degradation of Eq.~\eqref{eq:a_z}; on a day without an intervention it is at most $-\widehat{\mu}^{\off} \le 0$; a replacement relaxes it as before. It is weaker than Eq.~\eqref{eq:a_v13r} by at most $\widehat{\mu}^{\off}$ per day, and it has no coefficient of the size of $\mu^{\off}_k$ on the repair binary.
+The row of day $H_1 + 1$ reads $y^s$ (V3: $y^\mu$) for $s_{k-1}$, and the first day of cycle $c > 1$ reads the last day of cycle $c - 1$, as the carry row does (Section~\ref{sec:cycles}). At a cell with \texttt{allow\_repair = false} V1 and V2 are not built, and V3 is not built where $z$ is not. No row cuts a point with binary values: on a repair day the state falls by at most $(1-a)\,s_{k-1}$ plus the off-mission increment, the repair map gives $s_k \ge a\, s_{k-1}$, and, since a repair day is a depot day ($\delta\mu_k = \mu^{\off}_k$), the right side of V3 is $\mu_{k-1} - \mu_k$, at most the removed degradation that Eq.~\eqref{eq:a_z} charges; on a day without an intervention $s_k \ge s_{k-1} + \delta s_k$, so the right side of V3 is at most $0$; a replacement relaxes V1 to V3 by $M_s \ge S_s \ge a\, s_{k-1}$. They remove from the relaxation the points where a fractional repair lowers the state by more than a repair can, or removes degradation for no repair cost, also when it only cancels part of the day increment and the mean does not fall.
 
 \subsection{Replacement}
 \label{sec:replacement}

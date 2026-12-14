@@ -1,0 +1,3 @@
+route_id,order,stop_id,link_id,dist_m,arr_offset_s,dep_offset_s
+RA,0,S1,L1,500,5,10
+RA,1,S2,L2,1000,30,35

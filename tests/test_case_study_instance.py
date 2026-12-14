@@ -162,6 +162,26 @@ def test_week_load_config_accepts_the_file(generated_week):
     assert "week 33" in report and "70" in report
 
 
+def test_week_objective_mode_and_evaluation_horizon_are_inferred_from_the_cycles(generated_week, tmp_path):
+    module, path, cfg = generated_week
+    assert cfg.options["objective_mode"] == "evaluation_total"
+    assert int(np.max(cfg.cycles)) == 10 and cfg.options["evaluation_horizon"] == cfg.H1 + 10 * cfg.H2 == 533
+    report = path.with_name("week_report.md").read_text(encoding="utf-8")
+    assert "E = 533" in report and "C_max = 10" in report
+    other = tmp_path / "week_c3.json"
+    assert module.main(["--period", "week", "--H1", "13", "--cycles-long", "3", "--out", str(other), "--no-check"]) == 0
+    from fleet_management.config import load_config, read_input
+    assert load_config(read_input(other)).options["evaluation_horizon"] == 13 + 3 * 52
+    given = tmp_path / "week_y4.json"
+    assert module.main(["--period", "week", "--H1", "13", "--evaluation-years", "4", "--out", str(given),
+                        "--no-check"]) == 0
+    assert load_config(read_input(given)).options["evaluation_horizon"] == 13 + 4 * 52
+    old = tmp_path / "week_avg.json"
+    assert module.main(["--period", "week", "--H1", "13", "--objective-mode", "operating_average", "--out", str(old),
+                        "--no-check"]) == 0
+    assert load_config(read_input(old)).options["objective_mode"] == "operating_average"
+
+
 def test_week_cycles_only_at_battery_and_inverter(generated_week):
     _, _, cfg = generated_week
     assert (cfg.cycles[:, [BAT, INV]] == 10).all()
@@ -278,6 +298,45 @@ def test_rotation_respects_the_caps_and_the_structural_validator(rotation):
     assert source["x"].shape == (cfg.F, cfg.M + 1, cfg.T) and source["r_cycles"].shape[3] == cfg.H2
 
 
+def test_rotation_default_policy_is_unchanged(rotation, generated_week):
+    """The default policy keeps the schedule of the first version of the construction (objective and arrays)."""
+    import hashlib
+    from fleet_management.greedy_warm_start import _profiles
+    module, cfg, sched, _, runs = rotation
+    h = hashlib.sha256()
+    for a in (sched.x, sched.m, sched.r, sched.rc):
+        h.update(np.ascontiguousarray(a).tobytes())
+    assert h.hexdigest()[:16] == "099986db29b10884"
+    assert (int(sched.m.sum()), int(sched.r.sum()), int(sched.rc.sum())) == (247, 653, 606)
+    result = module.result_from_schedule(cfg, sched, _profiles(cfg), runs)
+    # objective mode evaluation_total, E = H1 + 10 H2 = 533: J_init + 10 J_op in EUR over E weeks
+    assert cfg.options["objective_mode"] == "evaluation_total" and cfg.options["evaluation_horizon"] == 533
+    assert result["objective"] == pytest.approx(18603184.33809416, rel=1e-12)
+    assert result["objective"] / 533 == pytest.approx(34902.7766, rel=1e-6)
+    again = module.build_rotation(cfg, policy="default")[0]
+    assert all(np.array_equal(getattr(again, k), getattr(sched, k)) for k in ("x", "m", "r", "rc"))
+
+
+def test_rotation_repairs_as_needed_is_cheaper_and_passes_the_checks(rotation):
+    """Policy repairs-as-needed (the transitory phase is priced by the mode evaluation_total, so the free battery
+    replacement at the transitory visit is no longer a gain): same missions, the cheapest plan per tire and battery cell."""
+    from fleet_management.greedy_warm_start import _profiles
+    from fleet_management.validation.validator import check_result
+    module, cfg, base, _, base_runs = rotation
+    sched, info, runs, _ = module.build_rotation(cfg, policy="repairs-as-needed")
+    assert np.array_equal(sched.x, base.x)
+    for l in range(cfg.L):
+        assert all(runs[(i, l)]["converged"] for i in range(cfg.F))
+        assert all(runs[(i, l)]["ratio"] <= 1.0 + 1e-9 for i in range(cfg.F) if not np.isnan(runs[(i, l)]["ratio"]))
+    profiles = _profiles(cfg)
+    result = module.result_from_schedule(cfg, sched, profiles, runs)
+    assert check_result(cfg, result)["passed"]
+    default = module.result_from_schedule(cfg, base, profiles, base_runs)
+    assert result["objective"] < 0.95 * default["objective"]
+    assert sched.m[:, 0, cfg.H1:].sum() < base.m[:, 0, cfg.H1:].sum()          # fewer battery repairs
+    assert sched.rc[:, 2, 0, :].sum() < base.rc[:, 2, 0, :].sum()              # fewer steer tire replacements
+
+
 def test_units_and_inverter_chernoff_row(generated):
     module, path, cfg = generated
     _check_units_and_inverter_row(module, cfg, ["--H1", "7", "--H2", "7", "--out", str(path)])
@@ -320,3 +379,22 @@ def test_week_train_groups_by_class(generated_week):
     assert module.parse_gurobi_param("MIPFocus=1") == ("MIPFocus", 1)
     assert module.parse_gurobi_param("Heuristics=0.5") == ("Heuristics", 0.5)
     assert module.parse_gurobi_param("X=abc") == ("X", "abc")
+
+
+def test_lines_option_keeps_the_chosen_lines_and_the_default_is_unchanged(generated_week, tmp_path):
+    """--lines 83: one mission, MAN 18 E only (weekday demand + 4 free buses); the default keeps eight lines, 65 buses."""
+    from fleet_management.config import load_config, read_input
+    spec = importlib.util.spec_from_file_location("build_instance_lines", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    path = tmp_path / "line83.h5"
+    assert module.main(["--period", "week", "--lines", "83", "--out", str(path), "--no-check"]) == 0
+    cfg = load_config(read_input(path))
+    n83 = 10                                                                  # n_j_wd of line 83
+    assert (cfg.M, cfg.F) == (1, n83 + 4)
+    assert int(cfg.vehicles_per_mission.sum(axis=0).max()) == n83
+    assert cfg.eligible.all()
+    assert [t["short"] for t in module.TYPES] == ["MAN 18 E"] and module.LINES == ["83"]
+    assert (np.asarray(cfg.tau) == 100.0).all() and int(np.max(cfg.cycles)) == 10
+    _, _, cfg_all = generated_week
+    assert (cfg_all.M, cfg_all.F) == (8, 65)

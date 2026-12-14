@@ -1,0 +1,3 @@
+bus,order,departure_id,route_id,dep_s,arr_s,from_terminus,to_terminus,layover_before_s
+1,0,d1,RA,3600,3604,T1,T2,
+1,1,d2,RA,3610,3611,T2,T2,6.0

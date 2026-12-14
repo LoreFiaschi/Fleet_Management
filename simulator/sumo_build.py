@@ -7,6 +7,7 @@ acceleration of the vehicle type (speedTable, desAccelProfile) is written only f
 (see accel_profile_supported).
 """
 
+import os
 import subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -15,18 +16,22 @@ from xml.sax.saxutils import quoteattr
 import numpy as np
 import pandas as pd
 
+from . import config
+
 MIN_STOP_LENGTH_M = 0.1  # shortest bus stop that SUMO accepts
 LANE_MARGIN_M = 0.01     # a bus stop ends this far before the end of its lane in the net
 MIN_EDGE_SPEED_MPS = 1.0  # lowest free speed written to an edge (the twin has links with a lower one)
 ACCEL_PROFILE_FROM = (1, 23)   # first SUMO version with speedTable and desAccelProfile for the Krauss model
 
 
-def read_inputs(line_dir):
+def read_inputs(line_dir, cfg=None):
+    """The CSV outputs of steps 1 to 3. With `cfg`, a file missing in a tagged line folder is read from line<L>."""
     line_dir = Path(line_dir)
     names = ["trips", "segments", "stops", "link_times", "dwell_times", "link_hour_times"]
     out = {}
     for name in names:
-        out[name] = pd.read_csv(line_dir / (name + ".csv"), dtype={
+        path = config.in_path(cfg, name + ".csv") if cfg is not None else line_dir / (name + ".csv")
+        out[name] = pd.read_csv(path, dtype={
             "departure_id": str, "route_id": str, "link_id": str, "stop_id": str,
             "from_node": str, "to_node": str, "first_stop": str, "last_stop": str})
     return out
@@ -425,11 +430,14 @@ def write_routes(trips, segments, stops, dwell_times, cfg, path, with_profile=Fa
 
 # ---- network ----------------------------------------------------------------------------------
 
-def run_netconvert(netconvert, sumo_dir, tllogic=None, log_path=None):
+def run_netconvert(netconvert, sumo_dir, tllogic=None, log_path=None, src_dir=None):
+    """netconvert in sumo_dir. With src_dir, the nodes, edges and connections are read from that folder (the run
+    folder of a seed reads the shared ones of sumo/) and net.net.xml is written in sumo_dir."""
     sumo_dir = Path(sumo_dir)
+    pre = "" if src_dir is None else str(Path(src_dir).resolve()) + os.sep
     cmd = [str(netconvert),
-           "--node-files", "nodes.nod.xml", "--edge-files", "edges.edg.xml",
-           "--connection-files", "connections.con.xml", "-o", "net.net.xml",
+           "--node-files", pre + "nodes.nod.xml", "--edge-files", pre + "edges.edg.xml",
+           "--connection-files", pre + "connections.con.xml", "-o", "net.net.xml",
            "--offset.disable-normalization", "true", "--no-turnarounds", "true"]
     if tllogic is not None:
         cmd += ["--tllogic-files", str(tllogic)]
@@ -452,7 +460,7 @@ def build_static(line_dir, cfg, netconvert, with_profile=False):
     sumo_dir.mkdir(parents=True, exist_ok=True)
     if float(cfg["signal_red_max_s"]) + float(cfg["signal_yellow_s"]) >= float(cfg["signal_cycle_s"]):
         raise ValueError("signal_red_max_s + signal_yellow_s must be smaller than signal_cycle_s")
-    inp = read_inputs(line_dir)
+    inp = read_inputs(line_dir, cfg)
     seg = inp["segments"]
     delay = twin_extra_delay(inp["link_times"], inp["dwell_times"], inp["trips"], inp["stops"], seg)
     plan = edge_plan(seg, delay, cfg, inp["link_hour_times"])

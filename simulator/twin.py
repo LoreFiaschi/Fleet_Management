@@ -18,6 +18,9 @@ EVENTS_NAMES = ("output_events.xml.zst", "output_events.xml.gz", "output_events.
 EVENTS_SUBDIR = "simulation_output"
 EVENTS_CACHE = "events_line.pkl"
 CLEAR_EVERY = 50000
+DRIVER_PREFIX = "pt_"
+CACHE_VERSION = 2
+OUTPUT_CONFIG = "output_config.xml"
 
 
 # ---------------------------------------------------------------------------- files
@@ -177,7 +180,7 @@ def read_schedule(path, line_name):
     """Read the stop facilities and the transit line(s) whose name is `line_name`.
 
     Returns a dict:
-      facilities: id -> dict(x, y, link)
+      facilities: id -> dict(x, y, link, name)   (name: the attribute `name`, "" if absent)
       line_ids:   list of the ids of the matching transitLine elements
       routes:     route_id -> dict(line_id, mode, profile=[(stop_id, arr_s, dep_s)], links=[link ids])
       departures: list of dict(id, route_id, time_s, vehicle)
@@ -190,7 +193,7 @@ def read_schedule(path, line_name):
             tag = elem.tag
             if tag == "stopFacility":
                 facilities[elem.get("id")] = {"x": float(elem.get("x")), "y": float(elem.get("y")),
-                                              "link": elem.get("linkRefId")}
+                                              "link": elem.get("linkRefId"), "name": elem.get("name") or ""}
                 elem.clear()
             elif tag == "transitLine":
                 if elem.get("name") == line_name:
@@ -231,7 +234,10 @@ def read_line_events(path, line_ids, max_events=None):
       n_events:      number of events read
       n_line_events: number of events kept (of the line's vehicles, of the five types)
       deps: departure_id -> dict(route_id, vehicle, start_s, arrivals=[(facility, t)],
-                                 departs=[(facility, t)], links=[(link, t_enter, t_leave)])
+                                 departs=[(facility, t)], links=[(link, t_enter, t_leave)],
+                                 persons=[(t, +1 or -1)])
+    persons: the PersonEntersVehicle (+1) and PersonLeavesVehicle (-1) events of the vehicle, in file
+    order, without the driver (a person whose id begins with `pt_`).
     Link rows hold complete traversals only: an `entered link` followed by the `left link` of the
     same link. The first and the last link of a trip have no such pair.
     """
@@ -257,8 +263,15 @@ def read_line_events(path, line_ids, max_events=None):
                     veh_dep[a["vehicleId"]] = did
                     cur.pop(a["vehicleId"], None)
                     deps[did] = {"route_id": a.get("transitRouteId"), "vehicle": a["vehicleId"],
-                                 "start_s": float(a["time"]), "arrivals": [], "departs": [], "links": []}
+                                 "start_s": float(a["time"]), "arrivals": [], "departs": [], "links": [],
+                                 "persons": []}
                     n_kept += 1
+            elif typ in ("PersonEntersVehicle", "PersonLeavesVehicle"):
+                did = veh_dep.get(a.get("vehicle"))
+                if did is not None:
+                    n_kept += 1
+                    if not a.get("person", "").startswith(DRIVER_PREFIX):
+                        deps[did]["persons"].append((float(a["time"]), 1 if typ == "PersonEntersVehicle" else -1))
             elif typ in ("entered link", "left link", "VehicleArrivesAtFacility", "VehicleDepartsAtFacility"):
                 veh = a.get("vehicle")
                 did = veh_dep.get(veh)
@@ -296,12 +309,15 @@ def load_line_events(cfg, line_ids):
     if path is None:
         return None
     st = os.stat(path)
-    key = {"size": st.st_size, "mtime": int(st.st_mtime), "max_events": max_events,
+    key = {"version": CACHE_VERSION, "size": st.st_size, "mtime": int(st.st_mtime), "max_events": max_events,
            "line_ids": sorted(line_ids)}
     cache = os.path.join(cfg["line_dir"], EVENTS_CACHE)
-    if os.path.isfile(cache):
+    read_from = cache
+    if not os.path.isfile(read_from) and cfg.get("base_line_dir"):
+        read_from = os.path.join(cfg["base_line_dir"], EVENTS_CACHE)      # a tagged run reads the untagged cache
+    if os.path.isfile(read_from):
         try:
-            with open(cache, "rb") as f:
+            with open(read_from, "rb") as f:
                 data = pickle.load(f)
             if data.get("key") == key:
                 return data["events"]
@@ -316,3 +332,23 @@ def load_line_events(cfg, line_ids):
 def line_data(cfg):
     """The transit schedule of the line (facilities, routes, departures)."""
     return read_schedule(schedule_path(cfg), cfg["line"])
+
+
+def read_sample_size(path):
+    """The sample size sigma of the simulated population: parameter sampleSize of the module eqasim.
+
+    `path` is output_config.xml (plain or .gz). Raises a ValueError that names the file if the parameter is missing.
+    """
+    with open_binary(path) as f:
+        root = ET.parse(f).getroot()
+    for module in root.iter("module"):
+        if module.get("name") == "eqasim":
+            for param in module.iter("param"):
+                if param.get("name") == "sampleSize":
+                    return float(param.get("value"))
+    raise ValueError("No parameter sampleSize in the module eqasim of %s" % path)
+
+
+def sample_size(cfg):
+    """sigma from the twin's output_config.xml."""
+    return read_sample_size(os.path.join(cfg["twin_data"], SCENARIO, EVENTS_SUBDIR, OUTPUT_CONFIG))

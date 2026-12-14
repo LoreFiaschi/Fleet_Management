@@ -105,16 +105,16 @@ def test_v1_replaces_the_constant_on_the_repair_binary_in_the_big_m_form():
     cfg, ctx = _build(_data(relaxation_rows=True))
     assert _names(ctx, "mu_carry_") == []                           # V1 is the carry row
     assert len(_names(ctx, "v1_")) == 2 * cfg.T                     # two trains, every day
-    row = _row(ctx, "v1_mu_0_0_1")
-    assert row["m[0,0,1]"] == pytest.approx(_M_REPAIR)              # (1 - a) S + delta_off
-    assert row["r[0,0,1]"] == pytest.approx(_M_MU)                  # M_s on the replacement
-    assert row["mu[0,0,1]"] == pytest.approx(1.0) and row["mu[0,0,0]"] == pytest.approx(-1.0)
+    row = _row(ctx, "v1_mu_0_0_1")                                  # version 1.8: V1 of the mean in r_k <= ...
+    assert row["m[0,0,1]"] == pytest.approx(-_M_REPAIR)             # (1 - a) S + delta_off
+    assert row["r[0,0,1]"] == pytest.approx(-_M_MU)                 # M_s on the replacement
+    assert row["rdeg[0,0,1]"] == pytest.approx(1.0) and len(row) == 3
     ctx.model.dispose()
 
 
 def test_v1_reads_y_on_day_h1_plus_1():
     cfg, ctx = _build(_data(relaxation_rows=True))
-    row = _row(ctx, f"v1_mu_0_0_{cfg.H1}")                          # index H1 is day H1 + 1
+    row = _row(ctx, f"rdef_0_0_{cfg.H1}")                           # index H1 is day H1 + 1 (r_k is defined once)
     assert "ymu_0_0" in row and row["ymu_0_0"] == pytest.approx(-1.0)
     ctx.model.dispose()
 
@@ -130,11 +130,14 @@ def test_v2_and_v3_in_both_encodings(encoding):
     assert row["mu[0,0,2]"] == pytest.approx(-_A)
     assert row["r[0,0,3]"] == pytest.approx(_M_MU)
     assert len(row) == 3
-    row = _row(ctx, "v3_0_0_3")                                     # z_3 >= mu_2 - mu_3 - M x^r_3
-    assert row["z[0,0,3]"] == pytest.approx(1.0)
-    assert row["mu[0,0,2]"] == pytest.approx(-1.0) and row["mu[0,0,3]"] == pytest.approx(1.0)
+    row = _row(ctx, "v3_0_0_3")                                     # Eq. a_v13r (version 1.8), see test_spec_v18.py
+    assert row["z[0,0,3]"] == pytest.approx(1.0) and row["rdeg[0,0,3]"] == pytest.approx(-1.0)
     assert row["r[0,0,3]"] == pytest.approx(_M_MU)
+    assert row["m[0,0,3]"] == pytest.approx(_OFF)                   # mu^off x^m
     assert len(row) == 4
+    row = _row(ctx, "rdef_0_0_3")                                   # Eq. a_rdef: day increment 0.02 + 0.13 x
+    assert row["mu[0,0,2]"] == pytest.approx(-1.0) and row["mu[0,0,3]"] == pytest.approx(1.0)
+    assert row["x[0,1,3]"] == pytest.approx(-(0.15 - _OFF))
     ctx.model.dispose()
 
 
@@ -142,7 +145,7 @@ def test_the_start_of_the_horizon_reads_the_initial_value_and_the_loop_reads_y()
     cfg, ctx = _build(_data(relaxation_rows=True))
     row = _row(ctx, f"v2_mu_0_0_{cfg.H1}")
     assert row["ymu_0_0"] == pytest.approx(-_A)
-    row = _row(ctx, f"v3_0_0_{cfg.H1}")
+    row = _row(ctx, f"rdef_0_0_{cfg.H1}")
     assert row["ymu_0_0"] == pytest.approx(-1.0)
     row = _row(ctx, "v2_mu_0_0_0")                                  # day 1: the constant a mu_0 moves to the right side
     assert set(row) == {"mu[0,0,0]", "r[0,0,0]"}
@@ -171,14 +174,14 @@ def test_a_cycle_chains_the_relaxation_rows():
     assert f"r[0,0,{first_of_cycle_2}]" in row
     assert len(_names(ctx, "v2_mu_0_")) == cfg.T + cfg.H2
     row = _row(ctx, f"v1_mu_0_0_{first_of_cycle_2}")
-    assert row[f"m[0,0,{cfg.H1}]"] == pytest.approx(_M_REPAIR)       # x^m is shared: the real day
+    assert row[f"m[0,0,{cfg.H1}]"] == pytest.approx(-_M_REPAIR)      # x^m is shared: the real day
     ctx.model.dispose()
 
 
 def test_the_option_adds_exactly_the_v2_and_v3_rows():
     _, off = _build(_data())
     _, on = _build(_data(relaxation_rows=True))
-    assert len(on.model.getConstrs()) == len(off.model.getConstrs()) + 2 * 4 + 2 * 4   # V1 replaces the carry row
+    assert len(on.model.getConstrs()) == len(off.model.getConstrs()) + 3 * 2 * 4   # V1 replaces the carry row; V2, V3 and the definition rdef of r_k (version 1.8)
     off.model.dispose()
     on.model.dispose()
 

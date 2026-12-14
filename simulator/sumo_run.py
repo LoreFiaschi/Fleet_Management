@@ -1,6 +1,6 @@
-"""Step 4, run part: one SUMO run, the check and the report.
+"""Step 4, run part: one SUMO run per seed, the check and the report.
 
-One run, no calibration. Outputs of SUMO read here: the stop output (arrival and end of each stop of each
+One run per seed (no calibration), each in sumo/seed<s>/. Outputs of SUMO read here: the stop output (arrival and end of each stop of each
 bus), the trip information (the vehicles that finished) and the floating car data (fcd.xml.gz).
 """
 
@@ -67,13 +67,16 @@ def _normalise_warning(line):
     return re.sub(r"\d+(\.\d+)?", "N", line.strip())
 
 
-def run_sumo(sumo, sumo_dir, end_s, fcd_period_s=1.0, seed=1, time_to_teleport_s=900):
+def run_sumo(sumo, sumo_dir, end_s, fcd_period_s=1.0, seed=1, time_to_teleport_s=900, shared_dir=None):
     """One run in sumo_dir. Writes fcd_raw.xml, stops_out.xml and tripinfo.xml.
 
-    Returns (the warning lines, the text that SUMO printed). A vehicle that cannot move for
-    time_to_teleport_s is teleported by SUMO; the statistics output (--duration-log.statistics) reports the
-    teleports."""
-    base = [str(sumo), "-n", "net.net.xml", "-r", "routes.rou.xml", "-a", "stops.add.xml,speeds.add.xml",
+    net.net.xml is read from sumo_dir; the routes and the additional files from shared_dir (a path relative to
+    sumo_dir, for example ".."; None: sumo_dir). Returns (the warning lines, the text that SUMO printed). A vehicle
+    that cannot move for time_to_teleport_s is teleported by SUMO; the statistics output
+    (--duration-log.statistics) reports the teleports."""
+    pre = "" if shared_dir is None else shared_dir.rstrip("/") + "/"
+    base = [str(sumo), "-n", "net.net.xml", "-r", pre + "routes.rou.xml",
+            "-a", pre + "stops.add.xml," + pre + "speeds.add.xml",
             "--step-length", "1", "--begin", "0", "--end", str(int(end_s)), "--seed", str(seed),
             "--no-step-log", "true", "--fcd-output", "fcd_raw.xml",
             "--stop-output", "stops_out.xml", "--tripinfo-output", "tripinfo.xml",
@@ -242,7 +245,70 @@ def _q(series, qs):
 
 # ---- the step ---------------------------------------------------------------------------
 
+def _stat_lines(check, late, total, acc, teleports, skipped, depart_delay, ttt):
+    """Bullets of the check for one set of trips (one seed, or all seeds pooled)."""
+    d10, d50, d90 = _q(check["diff_s"], (0.1, 0.5, 0.9))
+    s10, s50, s90 = _q(check["diff_share"], (0.1, 0.5, 0.9))
+    late_share = late / total if total else float("nan")
+    accq = _q(pd.Series(acc), (0.01, 0.05, 0.5, 0.95, 0.99))
+    sig = check["signal_stops"]
+    unfinished = check.loc[~check["finished"]]
+    out = ["- Arrival at the last stop, SUMO minus twin, per trip (%d trips): median %.1f s, 10 %% %.1f s, 90 %% %.1f s"
+           % (len(check), d50, d10, d90),
+           "- Same as a share of the twin trip time: median %.3f, 10 %% %.3f, 90 %% %.3f" % (s50, s10, s90),
+           "- Late departures (SUMO arrival after the twin's departure time from the stop): %d of %d stop departures "
+           "with a twin time, share %.3f" % (late, total, late_share),
+           "- Signal stops per trip (halts of at least %.0f s below %.1f m/s within %.0f m before the end of an edge "
+           "with a light, outside the stops at bus stops): mean %.2f, median %.1f, largest %d"
+           % (SIGNAL_HALT_MIN_S, HALT_SPEED_MPS, SIGNAL_ZONE_M, float(sig.mean()) if len(sig) else float("nan"),
+              float(sig.median()) if len(sig) else float("nan"), int(sig.max()) if len(sig) else 0),
+           "- Teleports (a vehicle blocked for %d s): %d; skipped stops: %d" % (int(ttt), teleports, skipped),
+           "- Mean departure delay (tripinfo departDelay): %.1f s" % depart_delay,
+           "- Acceleration quantiles 1, 5, 50, 95, 99 %% (m/s^2, all samples): %s" % ", ".join("%.2f" % a for a in accq),
+           "- Vehicles that did not finish: %d of %d" % (len(unfinished), len(check))]
+    if len(unfinished):
+        ids = sorted(set(unfinished["departure_id"]))
+        out.append("  - " + ", ".join(ids[:20]) + (" ..." if len(ids) > 20 else ""))
+    return out
+
+
+def run_seed(cfg, seed, sumo, netconvert, shared, plan, trips, plan_stops, tl_links, end_s):
+    """One SUMO run with the seed `seed` in <shared>/seed<seed>/ and its check.
+
+    The nodes, edges, connections, routes, stops and speed signs are the shared files of `shared` (sumo/). The net
+    is built again in the run folder when the net has lights, with the light offsets drawn from the seed; with
+    no light the shared net is copied. Returns a dict with the check table (column seed), the late departures,
+    the acceleration samples, the teleports, the skipped stops, the mean departure delay and the warnings."""
+    shared = Path(shared)
+    sdir = shared / config.seed_folder(seed)
+    sdir.mkdir(parents=True, exist_ok=True)
+    n_lights = 0
+    if tl_links:
+        n_lights = sb.write_tllogic(tl_links, plan, dict(cfg, seed=int(seed)), sdir / "tls.tll.xml")
+    if n_lights:
+        sb.run_netconvert(netconvert, sdir, "tls.tll.xml", sdir / "netconvert.log", src_dir=shared)
+    else:
+        shutil.copyfile(shared / "net.net.xml", sdir / "net.net.xml")
+    warnings, text = run_sumo(sumo, sdir, end_s, float(cfg.get("fcd_period_s", 1)), int(seed),
+                              float(cfg.get("time_to_teleport_s", 900)), shared_dir="..")
+    teleports = parse_teleports(text)
+    skipped = count_skipped_stops(warnings)
+    depart_delay = mean_depart_delay(sdir / "tripinfo.xml")
+    gzip_fcd(sdir)
+    stopinfo = parse_stopinfo(sdir / "stops_out.xml")
+    finished = parse_finished(sdir / "tripinfo.xml")
+    fcd = parse_fcd(sdir / "fcd.xml.gz")
+    sig = signal_stops(fcd, stopinfo, plan, float(cfg.get("fcd_period_s", 1)))
+    check = trip_check(trips, plan_stops, stopinfo, finished, sig)
+    check.insert(len(check.columns), "seed", int(seed))
+    late, total = late_departures(plan_stops, stopinfo)
+    return {"seed": int(seed), "check": check, "late": late, "total": total,
+            "acc": fcd["acceleration"].dropna().to_numpy(dtype=float), "teleports": teleports, "skipped": skipped,
+            "depart_delay": depart_delay, "warnings": warnings}
+
+
 def run_step4(cfg):
+    """Step 4: the shared SUMO files once, then one run per seed 1, ..., n_seeds into sumo/seed<s>/."""
     line_dir = Path(cfg["line_dir"])
     sumo_dir = line_dir / "sumo"
     sumo = find_binary("sumo", cfg)
@@ -258,51 +324,38 @@ def run_step4(cfg):
     plan_stops = sb.stop_plan(trips, inp["stops"], inp["dwell_times"])
     last = trips["arr_s"].max() if trips["arr_s"].notna().any() else trips["dep_s"].max() + 7200
     end_s = float(last) + 3600.0
-    warnings, sumo_text = run_sumo(sumo, sumo_dir, end_s, float(cfg.get("fcd_period_s", 1)), int(cfg["seed"]),
-                                   float(cfg.get("time_to_teleport_s", 900)))
-    teleports = parse_teleports(sumo_text)
-    skipped = count_skipped_stops(warnings)
-    depart_delay = mean_depart_delay(sumo_dir / "tripinfo.xml")
-    gzip_fcd(sumo_dir)
+    tl_links = sb.read_tl_links(sumo_dir / "net.net.xml") if counts["lights"] else {}
+    seeds = config.seeds(cfg)
+    runs = []
+    for s in seeds:
+        print("  SUMO run, seed %d of %d" % (s, len(seeds)), flush=True)
+        runs.append(run_seed(cfg, s, sumo, netconvert, sumo_dir, plan, trips, plan_stops, tl_links, end_s))
 
-    stopinfo = parse_stopinfo(sumo_dir / "stops_out.xml")
-    finished = parse_finished(sumo_dir / "tripinfo.xml")
-    fcd = parse_fcd(sumo_dir / "fcd.xml.gz")
-    sig = signal_stops(fcd, stopinfo, plan, float(cfg.get("fcd_period_s", 1)))
-    check = trip_check(trips, plan_stops, stopinfo, finished, sig)
+    check = pd.concat([r["check"] for r in runs], ignore_index=True)
     check.to_csv(line_dir / "check.csv", index=False, float_format="%.4f")
-
-    d10, d50, d90 = _q(check["diff_s"], (0.1, 0.5, 0.9))
-    s10, s50, s90 = _q(check["diff_share"], (0.1, 0.5, 0.9))
-    late, total = late_departures(plan_stops, stopinfo)
-    late_share = late / total if total else float("nan")
-    acc = _q(fcd["acceleration"], (0.01, 0.05, 0.5, 0.95, 0.99))
-    unfinished = sorted(check.loc[~check["finished"], "departure_id"])
-    lowered = plan[plan["lowered"]]
-    sig_per_trip = check["signal_stops"]
+    ttt = float(cfg.get("time_to_teleport_s", 900))
+    late = sum(r["late"] for r in runs)
+    total = sum(r["total"] for r in runs)
+    acc = np.concatenate([r["acc"] for r in runs]) if runs else np.zeros(0)
+    teleports = sum(r["teleports"] for r in runs)
+    skipped = sum(r["skipped"] for r in runs)
+    delays = [r["depart_delay"] for r in runs if not np.isnan(r["depart_delay"])]
+    depart_delay = float(np.mean(delays)) if delays else float("nan")
+    warnings = [w for r in runs for w in r["warnings"]]
     wc = Counter(_normalise_warning(w) for w in warnings)
+    lowered = plan[plan["lowered"]]
+    pooled = _stat_lines(check, late, total, acc, teleports, skipped, depart_delay, ttt)
+    late_share = late / total if total else float("nan")
+    d10, d50, d90 = _q(check["diff_s"], (0.1, 0.5, 0.9))
+    unfinished = int((~check["finished"]).sum())
+    sig_per_trip = check["signal_stops"]
 
     md = ["# Step 4 check", "",
           "SUMO %s; acceleration of the vehicle type: %s." % (
               ".".join(str(x) for x in version) if version else "unknown",
               "speed-dependent profile" if with_profile else "constant accel (no speed-dependent profile in this SUMO)"),
           "",
-          "- Arrival at the last stop, SUMO minus twin, per trip (%d trips): median %.1f s, 10 %% %.1f s, 90 %% %.1f s"
-          % (len(check), d50, d10, d90),
-          "- Same as a share of the twin trip time: median %.3f, 10 %% %.3f, 90 %% %.3f" % (s50, s10, s90),
-          "- Late departures (SUMO arrival after the twin's departure time from the stop): %d of %d stop departures "
-          "with a twin time, share %.3f" % (late, total, late_share),
           "- Traffic lights: %d (requested %d)" % (counts["lights"], counts["lights_requested"]),
-          "- Signal stops per trip (halts of at least %.0f s below %.1f m/s within %.0f m before the end of an edge "
-          "with a light, outside the stops at bus stops): mean %.2f, median %.1f, largest %d"
-          % (SIGNAL_HALT_MIN_S, HALT_SPEED_MPS, SIGNAL_ZONE_M,
-             float(sig_per_trip.mean()) if len(sig_per_trip) else float("nan"),
-             float(sig_per_trip.median()) if len(sig_per_trip) else float("nan"),
-             int(sig_per_trip.max()) if len(sig_per_trip) else 0),
-          "- Teleports (a vehicle blocked for %d s): %d; skipped stops: %d" % (
-              int(cfg.get("time_to_teleport_s", 900)), teleports, skipped),
-          "- Mean departure delay (tripinfo departDelay): %.1f s" % depart_delay,
-          "- Acceleration quantiles 1, 5, 50, 95, 99 %% (m/s^2, all samples): %s" % ", ".join("%.2f" % a for a in acc),
           "- Congested link-hours (variable speed signs): %d, on %d edges" % (len(cong), len(lowered)),
           "- Edges with a lowered speed: %d of %d" % (len(lowered), len(plan))]
     free = dict(zip(plan["link_id"], plan["free_speed"]))
@@ -310,10 +363,12 @@ def run_step4(cfg):
     for r in worst.head(20).itertuples(index=False):
         md.append("  - %s, hour %d: %.2f -> %.2f m/s (median driving time %.1f s, free-flow %.1f s, %d traversals)"
                   % (r.link_id, r.hour, free[r.link_id], r.speed_mps, r.median_drive_s, r.freeflow_s, r.n))
-    md.append("- Vehicles that did not finish: %d of %d" % (len(unfinished), len(check)))
-    if unfinished:
-        md.append("  - " + ", ".join(unfinished[:20]) + (" ..." if len(unfinished) > 20 else ""))
-    md += ["", "## SUMO warnings", ""]
+    md += ["", "## Pooled over %d seeds (%s)" % (len(seeds), ", ".join(str(s) for s in seeds)), ""] + pooled
+    for r in runs:
+        md += ["", "## Seed %d" % r["seed"], ""]
+        md += _stat_lines(r["check"], r["late"], r["total"], r["acc"], r["teleports"], r["skipped"],
+                          r["depart_delay"], ttt)
+    md += ["", "## SUMO warnings (all seeds)", ""]
     if wc:
         md += ["- %s (%d times)" % (w, c) for w, c in wc.most_common(20)]
     else:
@@ -321,11 +376,12 @@ def run_step4(cfg):
     (line_dir / "check.md").write_text("\n".join(md) + "\n", encoding="utf-8")
 
     result = dict(counts)
-    result.update({"unfinished": len(unfinished), "median_diff_s": d50, "late_share": late_share,
+    result.update({"seeds": len(seeds), "unfinished": unfinished, "median_diff_s": d50, "late_share": late_share,
                    "signal_stops": int(sig_per_trip.sum()), "lowered_edges": len(lowered),
                    "congested_link_hours": len(cong), "teleports": teleports, "skipped_stops": skipped,
                    "mean_depart_delay_s": depart_delay,
-                   "accel_quantiles": acc, "profile": with_profile, "warnings": sum(wc.values())})
+                   "accel_quantiles": _q(pd.Series(acc), (0.01, 0.05, 0.5, 0.95, 0.99)), "profile": with_profile,
+                   "warnings": sum(wc.values())})
     config.append_report(cfg, "Step 4: drive cycles in SUMO", [
         "nodes %d, edges %d (with a congested hour %d), connections %d, bus stops %d, lights %d, "
         "congested link-hours %d" % (
@@ -333,6 +389,8 @@ def run_step4(cfg):
             counts["lights"], len(cong)),
         "vehicles %d (stops with until %d, without %d)" % (
             counts["vehicles"], counts["stops_with_until"], counts["stops_without_until"]),
+        "SUMO runs: %d (seeds %s, folders sumo/seed<s>/); the figures below pool the seeds" % (
+            len(seeds), ", ".join(str(s) for s in seeds)),
         "acceleration of the vehicle type: %s; a light that several light links share has the largest of their red times" % (
             "speed-dependent profile" if with_profile else "constant"),
         "arrival at the last stop, SUMO minus twin: median %.1f s (10 %% %.1f, 90 %% %.1f); late departures %.3f" % (
@@ -342,5 +400,5 @@ def run_step4(cfg):
             float(sig_per_trip.mean()) if len(sig_per_trip) else float("nan"), SIGNAL_HALT_MIN_S, HALT_SPEED_MPS,
             SIGNAL_ZONE_M),
         "teleports %d; skipped stops %d; mean departure delay %.1f s" % (teleports, skipped, depart_delay),
-        "vehicles not finished %d; SUMO warnings %d" % (len(unfinished), sum(wc.values()))])
+        "vehicles not finished %d (of %d trip runs); SUMO warnings %d" % (unfinished, len(check), sum(wc.values()))])
     return result

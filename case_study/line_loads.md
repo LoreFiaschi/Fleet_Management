@@ -1,4 +1,4 @@
-Status: done on 11 Dec 2026. Peak load per trip computed for the eight lines 31, 89, 70, 67, 83, 99, 76, 42 from the full 2025 file REISENDE.csv (counted, not sampled). Bus sizes are not yet matched to the loads. The numbers are yearly means per planned trip, so single days can be higher (section Limits).
+Status: done on 14 Dec 2026 for the table of weekday loads per stop and hour (section 7, `case_study/data/vbz_stop_hour_loads.csv`, for the simulator). Done on 11 Dec 2026 for the peak load per trip. Peak load per trip computed for the eight lines 31, 89, 70, 67, 83, 99, 76, 42 from the full 2025 file REISENDE.csv (counted, not sampled). Bus sizes are not yet matched to the loads. The numbers are yearly means per planned trip, so single days can be higher (section Limits).
 
 # Passenger load per trip of eight VBZ lines (Hardau case study)
 
@@ -530,3 +530,32 @@ line 83: 96.9 (14-E-25, 113195, dir 1, h07); 90.0 (14-A-25, 46999, dir 1, h08); 
 line 99: 16.8 (14-D-25, 102449, dir 2, h16); 16.6 (14-D-25, 102443, dir 2, h15); 16.4 (55-D-25, 104866, dir 2, h15); 15.7 (55-D-25, 104402, dir 1, h06); 15.5 (14-D-25, 102024, dir 1, h06); 14.9 (15-A-25, 58446, dir 2, h15)
 line 76: 39.0 (15-A-25, 37203, dir 1, h08); 34.1 (15-A-25, 84676, dir 1, h07); 28.3 (15-A-25, 80397, dir 1, h08); 28.0 (15-A-25, 43009, dir 1, h07); 27.2 (15-A-25, 37201, dir 1, h07); 26.7 (15-A-25, 84678, dir 1, h08)
 line 42: 19.5 (15-A-25, 76376, dir 1, h09); 17.7 (15-A-25, 9648, dir 1, h07); 16.3 (15-A-25, 80508, dir 1, h09); 15.2 (15-A-25, 80504, dir 1, h08); 15.0 (15-A-25, 4237, dir 1, h08); 14.9 (15-A-25, 84850, dir 1, h09)
+
+## 7. Loads per stop and hour (table for the simulator)
+
+Built on 14 Dec 2026 from the same four files, for the block "VBZ loads" of `spec/simulator_spec.tex`.
+
+| Item | Value |
+|---|---|
+| File | `case_study/data/vbz_stop_hour_loads.csv` (5,293 rows, 237,117 B; tracked, public data) |
+| Script | `case_study/scripts/loads/stop_hour_loads.py` (Python standard library only; `python -I stop_hour_loads.py REISENDE.csv TAGTYP.csv LINIE.csv HALTESTELLEN.csv [--out FILE]`) |
+| Test | `tests/test_case_study_loads.py` (synthetic sample of two trips and more) |
+| Lines | 31, 89, 70, 67, 83, 99, 76, 42 |
+| Weekday rule | day-type versions whose name starts with 14, 15 or 55 (`TAGTYP.csv`), as in section 2. Saturday and Sunday are not in the table |
+| Trip | (day-type version, line, `Plan_Fahrt_Id`, `Richtung`), as in section 2. A stop seen at several `Sequenz` values of one direction keeps them apart |
+
+Columns:
+
+| Column | Meaning |
+|---|---|
+| `line`, `direction` | line name and `Richtung` (1 or 2) |
+| `seq` | stop order (`Sequenz`) |
+| `stop_name` | `Haltestellenlangname` of `Haltestellen_Id` (`HALTESTELLEN.csv`) |
+| `hour` | hour of the departure of the trip from its first stop (`FZ_AB` at its lowest `Sequenz`); 24 and 25 after midnight |
+| `n_trips` | number of trips averaged in the row |
+| `mean_load` | mean of `Besetzung` over those trips: the load on the segment after the stop |
+
+A row is one (line, direction, seq, stop, hour). A row with an empty `Besetzung` is skipped. The first stop of a direction differs between trips of the same direction (short turns), so a `seq` can hold more than one stop.
+
+Sanity check: the mean over the weekday trips of the peak load per trip (the maximum `Besetzung` of the trip, recomputed per trip from the same rows) agrees with the "Weekday, all hours" mean of section 6 for every line: 41.6 (line 31, 1,876 trips), 23.7 (89, 253), 18.7 (70, 472), 15.6 (67, 269), 36.8 (83, 748), 7.1 (99, 234), 9.0 (76, 178), 9.8 (42, 42). The 748 trips of line 83 give 36.8, as in section 3. The script prints this check.
+

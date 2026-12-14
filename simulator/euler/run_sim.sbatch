@@ -7,8 +7,10 @@
 #SBATCH --output=logs/sim_%j.out
 #SBATCH --error=logs/sim_%j.err
 
-# usage: sbatch simulator/euler/run_sim.sbatch [step] [line]   (default: all 83)
-# step is one of blocks, segments, times, sumo, all. The paths of the twin's data and of the
+# usage: sbatch simulator/euler/run_sim.sbatch [step] [line] [extra arguments]   (default: all 83)
+# extra arguments go to python -m simulator, e.g. --set hvac_standing=false --tag nohvac
+# step is one of blocks, segments, times, sumo, loads, energy, damage, all, validate. The step validate needs no
+# line: give "-" as the line, then --schedule S.npz --instance I.h5 [--runs N] [--name NAME] [--lines L1,L2,...] as extra arguments. The paths of the twin's data and of the
 # output folder are in simulator/paths.local.yaml (git-ignored) in the scratch copy.
 
 set -euo pipefail
@@ -37,7 +39,9 @@ source "$VENV/bin/activate"
 
 cd "$REPO"
 mkdir -p logs
-export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
+# the repository's src/ comes first, so the library is the working copy and not the copy installed in the venv
+export PYTHONPATH="$PWD/src:$PWD${PYTHONPATH:+:$PYTHONPATH}"
+python -c "import fleet_management, sys; print('fleet_management from', fleet_management.__file__)"
 
 if [ ! -f simulator/paths.local.yaml ]; then
     echo "simulator/paths.local.yaml is missing (copy simulator/paths.local.yaml.example and fill it in)"
@@ -47,10 +51,10 @@ fi
 
 command -v sumo
 command -v netconvert
-sumo --version | head -n 1
+sumo --version | sed -n 1p   # sed reads all input: head would close the pipe early and, under pipefail, SIGPIPE could fail the job
 
 rc=0
-python -m simulator "${1:-all}" --line "${2:-83}" || rc=$?
+python -m simulator "${1:-all}" --line "${2:-83}" "${@:3}" || rc=$?   # --line - is read as no line
 
 echo "END $(date) exit=$rc"
 exit "$rc"

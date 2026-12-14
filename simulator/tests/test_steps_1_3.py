@@ -84,13 +84,14 @@ def test_config_keys_and_line_dir(cfg):
 
 def test_committed_sim_yaml_has_the_spec_parameters():
     sim = yaml.safe_load(open(config.SIM_YAML, encoding="utf-8"))
-    assert sim == {"line": "83", "terminus_radius_m": 400, "min_layover_s": 300, "bus_length_m": 12.0,
+    steps_1_4 = {"line": "83", "terminus_radius_m": 400, "min_layover_s": 300, "bus_length_m": 12.0,
                    "accel": 1.1, "accel_profile": {"kmh": [0, 25, 40, 50], "mps2": [1.1, 1.1, 0.7, 0.5]},
                    "decel": 1.3, "emergency_decel": 7.0, "sigma": 0.5, "min_dwell_s": 4,
                    "signal_cycle_s": 60, "signal_yellow_s": 3, "signal_red_max_s": 30, "signal_red_default_s": 15,
                    "congestion_min_length_m": 30, "congestion_min_traversals": 10, "congestion_rel": 0.2,
                    "congestion_abs_s": 5, "seed": 1, "time_to_teleport_s": 900,
                    "fcd_period_s": 1, "min_speed_mps": 0.5}
+    assert {k: sim[k] for k in steps_1_4} == steps_1_4      # the keys of steps 5 and 6 are tested in test_step_5_6.py
 
 
 # ---------------------------------------------------------------------------- readers

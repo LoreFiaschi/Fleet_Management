@@ -1050,6 +1050,23 @@ def add_selector_rows(ctx: FleetModel, i: int, l: int) -> None:
                      name=f"sel_{i}_{l}_{k}")
 
 
+def removed_var(ctx: FleetModel, i: int, l: int, k: int, mu_prev):
+    """Degradation removed ``r_k`` of the mean at cell ``(i, l)``, day ``k`` (Eq. a_rdef).
+
+    A free variable with the row ``rdef_i_l_k: r = mu_{k-1} + delta_mu_k - mu_k``; ``mu_prev`` is
+    the previous mean (the initial value, ``y`` on day ``H1 + 1``, or the previous day). Built on
+    the first call for the day and read by V1 and V3 (Eq. a_v13r), so both rows share it.
+    """
+    cache = ctx.extras.setdefault("removed", {})
+    if (i, l, k) not in cache:
+        md = ctx.model
+        r = md.addVar(lb=-GRB.INFINITY, name=f"rdeg[{i},{l},{k}]")
+        delta_mu = day_increment(ctx, i, l, k, "mu")
+        md.addConstr(r == mu_prev + delta_mu - ctx.mu_var[i, l, k], name=f"rdef_{i}_{l}_{k}")
+        cache[i, l, k] = r
+    return cache[i, l, k]
+
+
 def add_quantity_rows(ctx: FleetModel, i: int, l: int, q: str, increments,
                       *, repair_keeps_state: bool = False) -> None:
     """All generic rows of the tracked quantity ``q`` of cell ``(i, l)``, every day.
@@ -1131,7 +1148,11 @@ def add_quantity_rows(ctx: FleetModel, i: int, l: int, q: str, increments,
                              name=f"{q}_carry_{i}_{l}_{k}")
             else:
                 # Eq. a_bigm_carry, a_bigm_repair
-                if relax:
+                if relax and q == "mu" and (i, l, k) in ctx.z_var:
+                    # Eq. a_v13r: V1 of the mean written in the removed degradation r_k
+                    r_k = removed_var(ctx, i, l, k, s_prev)
+                    md.addConstr(r_k <= m_repair * xm + big_m * xr, name=f"v1_{q}_{i}_{l}_{k}")
+                elif relax:
                     # Eq. a_v1: the carry row with the constant M^m_s on x^m
                     md.addConstr(s >= s_prev + increments[k] - m_repair * xm - big_m * xr,
                                  name=f"v1_{q}_{i}_{l}_{k}")
@@ -1217,6 +1238,7 @@ def add_repair_cost_rows(ctx: FleetModel, i: int, l: int) -> None:
             f"start of the repetition of 'mu' missing at cell (i={i}, l={l}); "
             "call add_state_vars in prepare"
         )
+    mu_off_max = None
     for k in days:
         # day H1 + 1 (index H1) reads the start of the repetition y, not day H1
         if k == 0:
@@ -1235,9 +1257,22 @@ def add_repair_cost_rows(ctx: FleetModel, i: int, l: int) -> None:
             name=f"z_{i}_{l}_{k}",
         )
         if relax:
-            # Eq. a_v3: the repair cost covers the drop of the mean that no replacement explains
-            md.addConstr(ctx.z_var[i, l, k] >= mu_prev - ctx.mu_var[i, l, k]
-                         - m_mu * ctx.xr(i, l, k), name=f"v3_{i}_{l}_{k}")
+            # Eq. a_v3: the repair cost covers the degradation removed with respect to the day
+            # increment, except what a replacement explains
+            # written in r_k = mu_{k-1} + delta_mu_k - mu_k (Eq. a_rdef, a_v13r)
+            r_k = removed_var(ctx, i, l, k, mu_prev)
+            if ctx.opts.get("v3_offmission", "daily") == "max":
+                # Eq. a_v3max: the largest off-mission increment of the cell, a constant
+                if mu_off_max is None:
+                    mu_off_max = max(off_increment(ctx, i, l, kk, "mu") for kk in range(ctx.Tv(i, l)))
+                mu_off = mu_off_max
+                md.addConstr(ctx.z_var[i, l, k] >= r_k - mu_off - m_mu * ctx.xr(i, l, k),
+                             name=f"v3_{i}_{l}_{k}")
+                continue
+            mu_off = off_increment(ctx, i, l, k, "mu")          # off-mission increment of the day
+            md.addConstr(ctx.z_var[i, l, k] >= r_k
+                         - mu_off * ctx.xm(i, l, k) - m_mu * ctx.xr(i, l, k),
+                         name=f"v3_{i}_{l}_{k}")
 
 
 def add_upper_cap_rows(ctx: FleetModel, i: int, l: int, q: str, cap, *, name: str) -> None:

@@ -19,6 +19,134 @@ congestion_min_length_m: 30
 congestion_min_traversals: 10
 congestion_rel: 0.2
 congestion_abs_s: 5
-seed: 1
+seed: 1                    # spec, Parameters: seed of the light offsets and of SUMO for a single run
+n_seeds: 10                # spec, Step 4: SUMO runs per line with the seeds 1, ..., n_seeds (folders sumo/seed<s>/)
+# steps 8 and 9 (spec, sections "Step 8" and "Step 9", and Parameters)
+n_runs: 1000               # repetitions of step 8 (step 9)
+mc_seed: 1                 # seed of the random generator of steps 8 and 9
+battery_factor_cv: 0.29    # coefficient of variation c_b of the battery's fade-rate factor (the instance's)
+tire_factor_cv: 0.30       # coefficient of variation c_t of a tire's wear-rate factor (the instance's)
+inverter_weibull_shape: {Si: 5, SiC: 3}   # Weibull shape k of the module strength (the instance's)
 fcd_period_s: 1
 min_speed_mps: 0.5
+# steps 5 and 6 (spec, section "Parameters")
+load_spread_sigma: 0.25     # spread sigma_n of a departure's load factor (spec 0.10, Parameters; case_study/demand_spread.md); 0 = no factor
+pax_mass_kg: 68.0
+rho_air: 1.2
+g: 9.81
+hvac_standing: true
+depot_xy: [2680685, 1248457]   # vehicle_parameters.md section 2.1, P10 ([x, y] in the twin's coordinates)
+deadhead_detour: 1.3
+deadhead_speed_kmh: 25.0         # our assumption
+depot_return_gap_min: 60         # shortest gap between two trips that sends the bus to the depot
+soc_start: 1.0
+soc_min: 0.0
+depot_charge_kw: 150.0
+charge_eff: 0.86            # vehicle_parameters.md section 2.1, P9
+terminus_charge_kw: null    # none; a number, or a mapping line -> kW
+curvature_window_m: 10.0
+dTj_min: 1.0
+
+# vehicle parameters per bus type (short name of the instance's TYPES, spaces as underscores);
+# values from case_study/vehicle_parameters.md (rows named in the comments), others are main-session estimates (section 8)
+vehicles:
+  HESS:
+    frontal_area_m2: 7.6        # section 1
+    cd: 0.6                     # section 1
+    crr: 0.0055                 # section 1
+    rot_mass_factor: 0.10       # section 1
+    eta_drive: 0.85             # section 1
+    eta_regen: 0.85             # section 1
+    regen_max_kw: 230           # motor peak power, section 1 row "Motor, power"; main-session estimate (section 8)
+    traction_max_kw: 230         # the motors' peak power, case_study/vehicle_parameters.md section 1
+    aux_kw: 2.0                 # section 1 row "Constant auxiliary power"
+    capacity_pax: 82            # section 1 (register places minus the driver)
+    driven_axles: [1]           # section 1
+    motors: [{p_max_kw: 230, t_max_nm: 3000, share: 1.0}]   # section 1; one inverter each (section 5.2)
+    gear_ratio: 7.5             # main-session estimate: the middle of the approval range 5.00-10.00 (section 1)
+    wheel_radius_m: 0.47        # section 1
+    eta_gear: 0.95              # section 5.2
+    eta_motor: 0.92             # section 5.2
+    v_dc: 700                   # main-session estimate within the 500-785 V window, section 5 (section 8)
+    cos_phi: 0.90               # section 5.2
+    f_sw_hz: 8000              # section 5
+    vce0: 0.0                   # SiC MOSFET FS03MR12A6MA1B at 150 C, section 5 (P4)
+    rce: 0.00455                # section 5 (P4)
+    vf0: 0.0                    # main-session estimate: reverse conduction through the channel (section 8)
+    rf: 0.00455                 # main-session estimate: reverse conduction through the channel (section 8)
+    e_sw_j: 0.03837             # 20.16 + 18.21 mJ, section 5 (P4)
+    e_rr_j: 0.0047              # section 5 (P4)
+    i_ref: 400                  # section 5 (P4)
+    v_ref: 600                  # section 5 (P4)
+    kv: 1.0                     # section 5
+    foster_igbt: [[0.0101, 0.0053], [0.0372, 0.04], [0.036, 0.2723], [0.017, 1.1569]]   # [R_i, tau_i], junction to fluid (P4)
+    foster_diode: [[0.0101, 0.0053], [0.0372, 0.04], [0.036, 0.2723], [0.017, 1.1569]]  # same network (P4)
+    dT_cool: 49.3               # coolant 60 C + (T_w - T_ann), T_ann = 10.7 C, section 5 row "Coolant temperature in the bus"
+  MAN_12_E:
+    frontal_area_m2: 7.6        # section 1
+    cd: 0.6                     # section 1
+    crr: 0.0055                 # section 1
+    rot_mass_factor: 0.10       # section 1
+    eta_drive: 0.85             # section 1
+    eta_regen: 0.85             # section 1
+    regen_max_kw: 240           # motor peak power, section 1 row "Motor, power"; main-session estimate (section 8)
+    traction_max_kw: 240         # the motors' peak power, case_study/vehicle_parameters.md section 1
+    aux_kw: 2.2                 # section 1 row "Constant auxiliary power"
+    capacity_pax: 75            # section 1 (register places minus the driver)
+    driven_axles: [1]           # section 1
+    motors: [{p_max_kw: 240, t_max_nm: 2100, share: 1.0}]   # section 1; one inverter each (section 5.2)
+    gear_ratio: 8.17            # section 1, P1: 1:5.12 at the axle times 1:1.595 in the motor
+    wheel_radius_m: 0.465       # section 1
+    eta_gear: 0.95              # section 5.2
+    eta_motor: 0.92             # section 5.2
+    v_dc: 700                   # main-session estimate within the 500-785 V window, section 5 (section 8)
+    cos_phi: 0.90               # section 5.2
+    f_sw_hz: 4000              # section 5
+    vce0: 0.70                  # Si IGBT SKiM459GD12E4 at 150 C, section 5 (P3)
+    rce: 0.0034                 # section 5 (P3)
+    vf0: 0.90                   # section 5 (P3)
+    rf: 0.0026                  # section 5 (P3)
+    e_sw_j: 0.079               # 22 + 57 mJ, section 5 (P3)
+    e_rr_j: 0.040               # section 5 (P3)
+    i_ref: 450                  # section 5 (P3)
+    v_ref: 600                  # section 5 (P3)
+    kv: 1.0                     # section 5
+    # module: SKiM rule 0.11/0.77/0.12 x R_th(j-s), tau 1.0/0.13/0.002 s (P14 p. 19, Tab. 4-1) with R_th(j-s) 0.092 (IGBT) and 0.155 (diode) K/W (P3);
+    # cooler: R_sf 0.063 K/W per IGBT, the maker's heat sink NHC 152 at 65 C (P13 p. 3; user's choice 14 Dec 2026; 0.080 per diode, ratio 0.0150/0.0118), split 62/36/2 % at 5.3/21.1/123 s (P13 p. 3 shape, scaled to 65 C by P11); vehicle_parameters.md sections 5.1 and 8
+    foster_igbt: [[0.0110, 0.002], [0.0708, 0.13], [0.0101, 1.0], [0.0391, 5.3], [0.0227, 21.1], [0.0013, 123.0]]
+    foster_diode: [[0.0186, 0.002], [0.1194, 0.13], [0.0171, 1.0], [0.0497, 5.3], [0.0288, 21.1], [0.0016, 123.0]]
+    dT_cool: 49.3               # coolant 60 C + (T_w - T_ann), T_ann = 10.7 C, section 5
+  MAN_18_E:
+    frontal_area_m2: 7.6        # section 1
+    cd: 0.6                     # section 1
+    crr: 0.0055                 # section 1
+    rot_mass_factor: 0.10       # section 1
+    eta_drive: 0.85             # section 1
+    eta_regen: 0.85             # section 1
+    regen_max_kw: 400           # motors' peak power, section 1 row "Motor, power"; main-session estimate (section 8)
+    traction_max_kw: 320         # maker 2023, user's choice of 14 Dec 2026 (was 400), case_study/vehicle_parameters.md section 1
+    aux_kw: 3.0                 # section 1 row "Constant auxiliary power"
+    capacity_pax: 112           # section 1 (register places minus the driver)
+    driven_axles: [1, 2]        # section 1
+    motors: [{p_max_kw: 160, t_max_nm: 1400, share: 0.40}, {p_max_kw: 240, t_max_nm: 2100, share: 0.60}]   # approval A2 160 kW, A3 240 kW; force split 0.40/0.60, section 4; one inverter each (section 5.2)
+    gear_ratio: 8.17            # main-session estimate: axle 5.12 of the approval range 5.12-6.19 times the motor reduction 1.595 as in the 12 E (section 1)
+    wheel_radius_m: 0.465       # section 1
+    eta_gear: 0.95              # section 5.2
+    eta_motor: 0.92             # section 5.2
+    v_dc: 700                   # main-session estimate within the 500-785 V window, section 5 (section 8)
+    cos_phi: 0.90               # section 5.2
+    f_sw_hz: 4000              # section 5
+    vce0: 0.70                  # Si IGBT SKiM459GD12E4 at 150 C, section 5 (P3)
+    rce: 0.0034                 # section 5 (P3)
+    vf0: 0.90                   # section 5 (P3)
+    rf: 0.0026                  # section 5 (P3)
+    e_sw_j: 0.079               # 22 + 57 mJ, section 5 (P3)
+    e_rr_j: 0.040               # section 5 (P3)
+    i_ref: 450                  # section 5 (P3)
+    v_ref: 600                  # section 5 (P3)
+    kv: 1.0                     # section 5
+    # module: SKiM rule 0.11/0.77/0.12 x R_th(j-s), tau 1.0/0.13/0.002 s (P14 p. 19, Tab. 4-1) with R_th(j-s) 0.092 (IGBT) and 0.155 (diode) K/W (P3);
+    # cooler: R_sf 0.063 K/W per IGBT, the maker's heat sink NHC 152 at 65 C (P13 p. 3; user's choice 14 Dec 2026; 0.080 per diode, ratio 0.0150/0.0118), split 62/36/2 % at 5.3/21.1/123 s (P13 p. 3 shape, scaled to 65 C by P11); vehicle_parameters.md sections 5.1 and 8
+    foster_igbt: [[0.0110, 0.002], [0.0708, 0.13], [0.0101, 1.0], [0.0391, 5.3], [0.0227, 21.1], [0.0013, 123.0]]
+    foster_diode: [[0.0186, 0.002], [0.1194, 0.13], [0.0171, 1.0], [0.0497, 5.3], [0.0288, 21.1], [0.0016, 123.0]]
+    dT_cool: 49.3               # coolant 60 C + (T_w - T_ann), T_ann = 10.7 C, section 5

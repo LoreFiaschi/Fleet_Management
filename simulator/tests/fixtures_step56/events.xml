@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<events version="1.0">
+<event time="0.0" type="TransitDriverStarts" driverId="pt_d1" vehicleId="v1" transitLineId="L7" transitRouteId="RA" departureId="d1"/>
+<event time="5.0" type="VehicleArrivesAtFacility" vehicle="v1" facility="S1" delay="0.0"/>
+<event time="6.0" type="PersonEntersVehicle" person="pt_v1_L7" vehicle="v1"/>
+<event time="7.0" type="PersonEntersVehicle" person="p1" vehicle="v1"/>
+<event time="8.0" type="PersonEntersVehicle" person="p2" vehicle="v1"/>
+<event time="10.0" type="VehicleDepartsAtFacility" vehicle="v1" facility="S1" delay="0.0"/>
+<event time="30.0" type="VehicleArrivesAtFacility" vehicle="v1" facility="S2" delay="0.0"/>
+<event time="31.0" type="PersonLeavesVehicle" person="p1" vehicle="v1"/>
+<event time="32.0" type="PersonEntersVehicle" person="p3" vehicle="v1"/>
+<event time="33.0" type="PersonEntersVehicle" person="p4" vehicle="v1"/>
+<event time="35.0" type="VehicleDepartsAtFacility" vehicle="v1" facility="S2" delay="0.0"/>
+<event time="50.0" type="VehicleArrivesAtFacility" vehicle="v1" facility="S3" delay="0.0"/>
+<event time="51.0" type="PersonLeavesVehicle" person="p2" vehicle="v1"/>
+<event time="51.0" type="PersonLeavesVehicle" person="p3" vehicle="v1"/>
+<event time="51.0" type="PersonLeavesVehicle" person="p4" vehicle="v1"/>
+<event time="100.0" type="TransitDriverStarts" driverId="pt_d2" vehicleId="v2" transitLineId="L7" transitRouteId="RA" departureId="d2"/>
+<event time="105.0" type="VehicleArrivesAtFacility" vehicle="v2" facility="S1" delay="0.0"/>
+<event time="107.0" type="PersonEntersVehicle" person="p5" vehicle="v2"/>
+<event time="110.0" type="VehicleDepartsAtFacility" vehicle="v2" facility="S1" delay="0.0"/>
+<event time="130.0" type="VehicleArrivesAtFacility" vehicle="v2" facility="S2" delay="0.0"/>
+<event time="135.0" type="VehicleDepartsAtFacility" vehicle="v2" facility="S2" delay="0.0"/>
+<event time="150.0" type="VehicleArrivesAtFacility" vehicle="v2" facility="S3" delay="0.0"/>
+<event time="3700.0" type="TransitDriverStarts" driverId="pt_d3" vehicleId="v3" transitLineId="L7" transitRouteId="RA" departureId="d3"/>
+<event time="3705.0" type="VehicleArrivesAtFacility" vehicle="v3" facility="S1" delay="0.0"/>
+<event time="3710.0" type="VehicleDepartsAtFacility" vehicle="v3" facility="S1" delay="0.0"/>
+<event time="3730.0" type="VehicleArrivesAtFacility" vehicle="v3" facility="S2" delay="0.0"/>
+<event time="3735.0" type="VehicleDepartsAtFacility" vehicle="v3" facility="S2" delay="0.0"/>
+<event time="200.0" type="PersonEntersVehicle" person="p9" vehicle="v9"/>
+</events>

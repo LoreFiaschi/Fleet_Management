@@ -85,7 +85,7 @@ def run(cfg, sched=None):
     events = twin.load_line_events(cfg, sched["line_ids"])
     if events is None:
         raise FileNotFoundError("No events file in %s (or max_events is 0): step 3 needs the events." % cfg["twin_data"])
-    seg_path = config.out_path(cfg, "segments.csv")
+    seg_path = config.in_path(cfg, "segments.csv")
     if not os.path.isfile(seg_path):
         raise FileNotFoundError("segments.csv not found in %s: run step 2 first." % cfg["line_dir"])
     segments = pd.read_csv(seg_path, dtype={"link_id": str, "route_id": str})

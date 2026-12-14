@@ -68,6 +68,7 @@ RUN_OPTION_DEFAULTS = {
     "relaxation_time_limit": 60.0,
     "symmetry_breaking": False,
     "relaxation_rows": False,
+    "v3_offmission": "daily",
     "validation": None,
     "branch_priority": None,
     "partition": "none",
@@ -474,6 +475,8 @@ def _run_options(data: dict, H1: int, F=None) -> dict:
             fail(key, "a number > 0")
     for key in ("fast", "relaxation_warm_start", "symmetry_breaking", "relaxation_rows"):
         options[key] = _flag(options[key], key)
+    if options["v3_offmission"] not in ("daily", "max"):
+        fail("v3_offmission", "'daily' or 'max'")
     for key in ("gurobi_params", "validation"):
         if options[key] is not None and not isinstance(options[key], dict):
             fail(key, "a mapping")

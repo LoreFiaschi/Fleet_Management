@@ -1,4 +1,4 @@
-# simulator (steps 1 to 4)
+# simulator (steps 1 to 9)
 
 Authority: `spec/simulator_spec.tex`. Confidentiality: the twin's files and everything derived from them stay out of git (project `CLAUDE.md`, rule "Confidential data of the Zurich digital twin").
 
@@ -10,10 +10,16 @@ Authority: `spec/simulator_spec.tex`. Confidentiality: the twin's files and ever
 ## Run
 
 ```
-python -m simulator {blocks,segments,times,sumo,all} [--line L] [--max-events N]
+python -m simulator {blocks,segments,times,sumo,loads,energy,damage,all} [--line L] [--max-events N] [--set KEY=VALUE]... [--tag NAME]
+python -m simulator validate --schedule S.npz --instance I.h5 [--runs N] [--name NAME] [--lines L1,L2,...] [--set KEY=VALUE]...
 ```
 
-`--max-events 0` skips the events (schedule-only step 1). `sumo` imports `simulator.sumo_run` only when it is called. Each step writes its counts to `<out_dir>/line<L>/report.md`; running a step again replaces its section.
+- `loads` writes `loads.csv` (step 5, passenger loads); `energy` runs steps 5 and 6 (series, forces, power, energy, state of charge; it runs `loads` first if `loads.csv` is missing); `damage` runs step 7 and the comparison with the instance. `all` runs steps 1 to 7.
+- `validate` runs steps 8 and 9 (failures of a schedule, Monte Carlo). It needs the step 7 outputs (`damage.csv`) of every line of the schedule. `--schedule` is the warm-start `.npz`, `--instance` its `.h5`; `--runs` sets the repetitions (default `n_runs` of `sim.yaml`); `--name` names the folder `validation/<NAME>` (default: the schedule's file name without extension); `--lines` gives the line names of the schedule's missions, in order, separated by commas (default: the choice of `montecarlo.py`). `--line` is not used. With `--tag NAME`, `validate` reads each line's `damage.csv` from `line<L>_<NAME>` (else from `line<L>`) and writes `validation/<name>_<NAME>` unless `--name` is given.
+- `plot` draws the consistency plot of one bus and one component (spec, "Consistency plot"): `python -m simulator plot --schedule S.npz --instance I.h5 --bus i --component C [--runs N] [--tag NAME] [--out FILE.png]`. `--bus` is 1-based; `--component` is the instance's name (`Battery`, `Inverter`, `"Tires steer"`, ...); `--runs` defaults to 200, with the draws of `validate` (`mc_seed`). It needs the same `damage.csv` files as `validate`. It writes `bus<i>_<component>.png` and `.csv` into `<out_dir>/validation/<name>[_<TAG>]/plots/` (`--out` ending in `.png` names the file, otherwise a folder). Figure: simulated first run, median and 10 to 90 % band (percent of tau), the model's weekly mean (`rotation_start.run_cell`: transitory phase from the initial state, operating phase from the loop value y, cycles chained), the cap of the reliability row (with the row's quantity on a second axis when it is not the mean), the limit 100, marks for planned repairs, replacements and the first run's failures. The CSV has the columns `day, week, repetition, sim_run1, sim_p10, sim_p50, sim_p90, model_mean, model_row, cap`, after comment lines `# key: value` (bus, type, component, row quantity, marks). `python -m simulator plot --from-csv FILE.csv [--out FILE.png]` draws again from that CSV (matplotlib only). Plots of real runs stay in the confidential output folder.
+- `--set KEY=VALUE` (repeatable) overrides a key of `sim.yaml`, also a dotted path into nested mappings (`--set vehicles.MAN_18_E.cd=0.55`; an unknown path is an error); the value is read as YAML, so lists work. `--tag NAME` writes the run into `line<L>_<NAME>` and reads the outputs of earlier steps from `line<L>` when the tagged folder lacks them. The report names the overrides.
+- `--max-events 0` skips the events (schedule-only step 1). `sumo` imports `simulator.sumo_run` only when it is called. Each step writes its counts to `<out_dir>/line<L>/report.md`; running a step again replaces its section.
+- Seeds: step 4 runs SUMO once per seed `1, ..., n_seeds` (folders `sumo/seed<s>/`); steps 5 to 7 run for every seed, and their tables have a column for it.
 
 ## Outputs (all under `<out_dir>/line<L>/`)
 
@@ -26,7 +32,24 @@ python -m simulator {blocks,segments,times,sumo,all} [--line L] [--max-events N]
 | `link_times.csv` | departure_id, route_id, order, link_id, t_enter_s, t_leave_s, dwell_s |
 | `dwell_times.csv` | departure_id, stop_id, t_arrive_s, t_depart_s |
 | `link_hour_times.csv` | link_id, hour, n, median_drive_s, median_link_s, freeflow_s |
+| `loads.csv` | route, stop, hour, departures, mean, maximum, stop_order, source (`twin` or `vbz`); persons on board after the stop, scaled by 1/sigma, uncapped |
+| `blockseries/<block>_<type>_s<seed>.csv.gz` | t, v, a, theta (rad), x, y, n, F (N), Fx (N), Pw, Ptr, regen_kw (kW), dist_m, stand, terminus (0/1) |
+| `blocks_km.csv` | block, type, trip_km, deadhead_km |
+| `energy.csv` | block, type, week, km, E_kwh, e_kwh_per_km, soc_min, soc_end, charge_h, flags (`;`-separated: `soc_min`, `depot_time`) |
+| `damage.csv` | block, type, week, km, battery cycle and calendar fade, number of battery cycles, largest depth, wear of each axle (mm), inverter damage D, largest temperature swing (step 7; one row per seed as well) |
+| `series/<block>_<type>_w<week>.csv.gz` | t, v, a, theta, n, Pw, Pb, SOC, Tj (the first block, the weeks `SAMPLE_WEEKS`) |
+| `check57.csv`, `check57.md` | comparison of steps 5 to 7 with the instance: per type and week, median and 10 % / 90 % quantiles over the blocks beside the instance's value |
+| `sumo/seed<s>/` | `fcd.xml.gz` and the other outputs of each SUMO run (step 4) |
 | `events_line.pkl` | cache of the events of the line's vehicles (read once by step 1 or 3, reused by the other) |
+
+Outputs of steps 8 and 9, under `<out_dir>/validation/<name>/`:
+
+| File | Content |
+|---|---|
+| `failures.csv` | bus, cell, repetition, week, day of the first failure of each unit, its state over tau at the planned actions, the largest state over tau of each cell and repetition (step 8) |
+| `montecarlo.csv` | kind, repetition, week, share failed p_k, 95 % Wilson interval, level (step 9) |
+| `montecarlo.md` | per kind: the largest p_k and its week, the level, whether p_k exceeds it, the share failed over the time line |
+| `report.md` | counts of the run, with the overrides |
 
 Conventions: `order` counts from 0 (position in the route, or in the block); `bus` counts from 1; `layover_before_s` is empty for the first trip of a bus; terminus labels are `T1`, `T2`, ... (by smallest facility id); `z_missing` is 1 when an end node of the link has an interpolated height (0 otherwise); `z_from`, `z_to` and `grade` use the interpolated heights; `lanes` is `max(1, round(permlanes))`; `freespeed_mps` is the twin's effective free speed, the link attribute `freespeed` times the link attribute `speedFactor` (1 if absent); `traffic_light` is the link attribute of that name (false if absent). Step 3's `freeflow_s` uses `freespeed_mps`.
 
@@ -40,10 +63,29 @@ Conventions: `order` counts from 0 (position in the route, or in the block); `bu
 - A stop whose link occurs more than once in the route takes the first occurrence at or after the previous stop (forward search).
 - Only `transportMode` bus routes of the line are used.
 
+## Steps 5 and 6
+
+- Laws: `laws.py` loads `case_study/scripts/instance/build_instance.py` by its path and exposes its names; `type_key(t)` is the short name with underscores (`MAN_18_E`), `types_for_line(line)` the eligible types.
+- Parameters: the global keys of the spec's Parameters table and `vehicles: {<type_key>: {...}}` are in `sim.yaml`. `depot_xy`, `charge_eff` and every vehicle value are `null` until filled in from `case_study/vehicle_parameters.md`; the steps stop with an error that names a null key when they need it.
+- `block` = the bus number of `blocks.csv`. A block's series runs from the first row of the first trip's floating car data to the last row of its last trip; between trips the bus stands (`terminus` = 1, v = a = 0, n = 0). `stand` is 1 when v = 0 or at a terminus. HVAC is left out only on `terminus` rows, and only if `hvac_standing` is false.
+- Load: n after the last stop passed along the route (distance from the link and the position in the link; a junction row continues with speed times period), 0 before the first stop and after the last, capped at `capacity_pax`. A departure without load data takes the mean of its route over all hours, or 0.
+- Deadhead: detour times the straight line from `depot_xy` to the first and to the last point of the series; energy d times the mean energy per km of the trip rows; the time of the deadhead runs is not modelled (the depot time flag uses the time from the last row to the first row of the next day).
+- `terminus_charge_kw` is `null` (none), a number, or a mapping line -> kW. The terminus charge is capped at SOC 1.
+- `read_line_events` also returns the person events per departure (`persons`); the cache of the events has a version, so an older `events_line.pkl` is read again.
+
+## Steps 7 to 9
+
+- Step 7 (`damage.py`, `rainflow.py`): battery cycle and calendar fade from the rainflow count of the SOC series; tire wear per axle, with the constant `k_a` set so that the mean over the blocks of the line equals the instance's rate; inverter damage as the Miner sum of the rainflow count of the junction temperature (cycles of range at least `dTj_min`). The laws are those of `build_instance.py` (via `laws.py`). `compare.py` writes `check57.*`.
+- Step 8 (`failures.py`): follows each bus of a schedule day by day: the `H_1` transitory weeks once, then the operating year for the largest number of cycles `C`; a mission week draws, for each day, a block of the line for the bus's type and a seed, uniformly. Each unit has random factors drawn once for its life (battery fade rate, one wear rate per tire, inverter module strength); a replacement draws new ones. The parameters are `battery_factor_cv`, `tire_factor_cv` and `inverter_weibull_shape`.
+- Step 9 (`montecarlo.py`): repeats step 8 `n_runs` times (generator seeded by `mc_seed`) and compares the share of failed units in each week with the risk level of the schedule.
+- Parameters added since step 4: `n_seeds`, `n_runs`, `mc_seed`, `battery_factor_cv`, `tire_factor_cv`, `inverter_weibull_shape`, `time_to_teleport_s`, `depot_return_gap_min`, `curvature_window_m`, `dTj_min`; the per-type keys of the torque-based inverter current (`motors`: per motor `p_max_kw`, `t_max_nm`, `share`, one inverter each; `gear_ratio`, `wheel_radius_m`, `eta_gear`, `eta_motor`, `v_dc`, `cos_phi`; the keys `n_inverters` and `modulation` no longer exist) and of the Foster networks (`foster_igbt`, `foster_diode`, `dT_cool`, `traction_max_kw`, ...). Values and sources: `case_study/vehicle_parameters.md`.
+- Load factor (step 5, spec 0.10): each departure and seed multiplies its loads by a Gamma factor of mean 1 and squared coefficient of variation `load_spread_sigma`^2 + 1/nbar (`loads.load_factor`, generator seeded by a hash of seed and departure); the factors are in `load_factors.csv` (departure, seed, nbar, factor), their mean and coefficient of variation in `report.md`.
+- Passenger loads: if the twin has no passenger events for the line, `loads.csv` takes the VBZ counts of `case_study/data/vbz_stop_hour_loads.csv` (public data; column `source` of `loads.csv` names the origin).
+
 ## Tests
 
 ```
 python -m pytest simulator/tests -q -p no:cacheprovider
 ```
 
-Synthetic fixtures in `tests/fixtures/` (written by hand; no data of the twin). The test of the `zstd -dc` fallback is skipped where the command is missing.
+Synthetic fixtures in `tests/fixtures/` and `tests/fixtures_step56/` (written by hand; no data of the twin). Steps 8 and 9 are in `tests/test_steps_8_9.py`. The test of the `zstd -dc` fallback is skipped where the command is missing.
