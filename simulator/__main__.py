@@ -1,5 +1,6 @@
 """python -m simulator {blocks,segments,times,sumo,loads,energy,damage,all} [--line L] [--set KEY=VALUE]... [--tag NAME]
 python -m simulator validate --schedule S.npz --instance I.h5 [--runs N] [--name NAME] [--lines L1,L2]   (steps 8 and 9, no line)
+python -m simulator calibrate --lines L1,L2,... [--tag NAME] [--quantile Q] [--name NAME]   (step 10, no line)
 python -m simulator plot --schedule S.npz --instance I.h5 --bus i --component C [--runs N] [--tag NAME] [--out FILE.png]
 python -m simulator plot --from-csv FILE.csv [--out FILE.png]   (consistency plot of one bus and component)"""
 import argparse
@@ -40,8 +41,8 @@ def run_validate(cfg, args):
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(prog="python -m simulator", description="Simulator steps 1 to 9.")
-    p.add_argument("step", choices=LINE_STEPS + ["validate", "plot"])
+    p = argparse.ArgumentParser(prog="python -m simulator", description="Simulator steps 1 to 10.")
+    p.add_argument("step", choices=LINE_STEPS + ["validate", "calibrate", "plot"])
     p.add_argument("--line", default=None, help="line name (default: sim.yaml); '-' or none for validate")
     p.add_argument("--max-events", type=int, default=None,
                    help="stop the events reader after N events (0: do not read events); for checks only")
@@ -55,9 +56,12 @@ def main(argv=None):
     p.add_argument("--instance", default=None, help="validate: the instance of the schedule (.h5)")
     p.add_argument("--runs", type=int, default=None, help="validate: repetitions of step 8 (default: n_runs of sim.yaml)")
     p.add_argument("--lines", default=None, help="validate: line names of the schedule's missions, in order, "
-                                                 "separated by commas (default: montecarlo's choice)")
+                                                 "separated by commas (default: montecarlo's choice); "
+                                                 "calibrate: the lines of the calibration")
     p.add_argument("--name", default=None, help="validate: name of the folder validation/<NAME> (default: the "
-                                                "schedule's file name without extension)")
+                                                "schedule's file name without extension); calibrate: name of "
+                                                "calibration/<NAME> (default: the lines joined by '-', then the tag)")
+    p.add_argument("--quantile", type=float, default=0.9, help="calibrate: level of the quantile (default 0.9)")
     p.add_argument("--bus", type=int, default=None, help="plot: index of the bus (1-based, as in failures.csv)")
     p.add_argument("--component", default=None,
                    help="plot: component name as in the instance (Battery, Inverter, 'Tires steer', ...)")
@@ -83,6 +87,15 @@ def main(argv=None):
         png, csv_path = plot.run(cfg, args.schedule, args.instance, args.bus, args.component,
                                  int(args.runs) if args.runs is not None else plot.RUNS, args.out, args.name, args.tag)
         print("done; figure %s, table %s" % (png, csv_path))
+        return 0
+    if args.step == "calibrate":
+        if not args.lines:
+            raise SystemExit("Step calibrate needs --lines L1,L2,...")
+        cfg = config.load(line, overrides=config.parse_overrides(args.overrides), tag=args.tag, make_dirs=False)
+        print("step calibrate", flush=True)
+        from . import calibrate
+        folder = calibrate.run(cfg, [x.strip() for x in args.lines.split(",") if x.strip()], args.quantile, args.name)
+        print("done; outputs in %s" % folder)
         return 0
     if args.step == "validate":
         cfg = config.load(line, overrides=config.parse_overrides(args.overrides), tag=args.tag, make_dirs=False)

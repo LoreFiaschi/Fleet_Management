@@ -293,8 +293,31 @@ def block_masses(series, t, cfg):
     return t["mass"] + cfg["pax_mass_kg"] * series["n"].to_numpy(dtype=float)
 
 
+def tire_scale_rows(pre, types, k_a, seed0):
+    """Rows (type, axle, k, R, L) of tire_scale.csv, for step 10: the constant k_a used, R = sum over the blocks of seed
+    seed0 of the raw wear per km times the km, L = sum of their km. An axle that the type lacks is skipped."""
+    rows = []
+    for key, t in types.items():
+        sel = [p for (b, tk, sd), p in pre.items() if tk == key and sd == seed0]
+        if not sel:
+            continue
+        km = np.array([p["km"] for p in sel])
+        raw = np.array([p["raw_per_km"] for p in sel])
+        for a, name in enumerate(AXLES):
+            if a == 2 and t["axles"] == 1:
+                continue
+            rows.append(dict(type=key, axle=name, k=float(k_a[key][a]), R=float((raw[:, a] * km).sum()),
+                             L=float(km.sum())))
+    return rows
+
+
+def write_tire_scale(path, pre, types, k_a, seed0):
+    pd.DataFrame(tire_scale_rows(pre, types, k_a, seed0), columns=["type", "axle", "k", "R", "L"]).to_csv(
+        path, index=False)
+
+
 def run(cfg, line, out):
-    """Step 7 for the line `line`; the line folder is <out>/line<line>. Writes damage.csv, series/, check57.*.
+    """Step 7 for the line `line`; the line folder is <out>/line<line>. Writes damage.csv, tire_scale.csv, series/, check57.*.
 
     Runs over the blocks, the types and the seeds of blocks_km.csv (a file without the column seed is seed 1). The
     tire scale k_a of a type is computed once, over all its blocks and seeds. series/ holds the samples of the first
@@ -335,6 +358,7 @@ def run(cfg, line, out):
     for key, t in types.items():
         sel = [p for (b, tk, sd), p in pre.items() if tk == key]
         k_a[key] = scale_k([p["raw_per_km"] for p in sel], tire_rates(t, lw), [p["km"] for p in sel])
+    write_tire_scale(os.path.join(ldir, "tire_scale.csv"), pre, types, k_a, seed0)
 
     # pass 2: the weeks
     rows = []

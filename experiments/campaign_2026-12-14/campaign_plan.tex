@@ -110,28 +110,28 @@ added & L6t & F2 + Rdef on T2 & 8 h & added after L4t, to use Gurobi's heuristic
 
 \clearpage
 \section*{Follow-up runs (15 December 2026)}
-Every run below uses 32 cores and an 8-hour limit, except S3r. Each 8-hour run has a root check at hour 4 by its own Slurm job (\opt{euler/root\_check.sbatch}): it is cancelled if it has not left the root. Every run writes its schedule under its own name (\opt{<instance>\_<tag>\_result.h5}).
+Every run below uses 32 cores and an 8-hour limit, except S3r. Each 8-hour run with Gurobi's defaults has a root check at hour 4 by its own Slurm job (\opt{euler/root\_check.sbatch}): it is cancelled if it has not left the root. The runs with Rfast run 8 hours without a root check: they keep finding better schedules in the root, and a cancelled run loses its schedule, because \opt{scancel} stops it before it writes its result file (user's decision, 15 December, 13:40). Every run writes its schedule under its own name (\opt{<instance>\_<tag>\_result.h5}).
 
 \begin{tabularx}{\linewidth}{@{}L{2.1cm}L{4.7cm}L{1.6cm}L{4.0cm}Y@{}}
 \toprule
 \textbf{ID} & \textbf{Run} & \textbf{Start} & \textbf{Continues if} & \textbf{Result} \\
 \midrule
 S3r & F1 + Rfast, 5 min: S3 again, to recover its schedule & rotation & --- & Best 15,873,834 (S3: 15,849,660; a run stopped by a time limit does not repeat exactly); schedule saved; validation passed. \\
-L7 & F2 + Rfast on T2 & rotation & root check at hour 4 & At 10 min: still in the NoRel heuristic, 88 schedules found, best 15,621,970 on T2 (at least 15,608,963 in true costs, 2.5\,\% below the start). \\
+L7 & F2 + Rfast on T2 & rotation & runs 8 h & At 10 min: 88 schedules from the NoRel heuristic, best 15,621,970. At 3 h 10 min: still in the root; best 15,124,910 on T2 (at least 15,112,320 in true costs, 5.6\,\% below the start); gap 16.4\,\%. \\
 \midrule
-L8 & F2 + Rdef on T3 & L6t & root check at hour 4 & Running since about 11:15 (job 24950994; root check 24950996). \\
-L8f & F2 + Rfast on T3 & L6t & root check at hour 4 & Running since about 11:15 (job 24950998; root check 24951000). \\
+L8 & F2 + Rdef on T3 & L6t & root check at hour 4 & Running since about 11:15 (job 24950994; root check 24950996). At 2 h 20 min: in the root; no better schedule; gap 20.3\,\%. \\
+L8f & F2 + Rfast on T3 & L6t & runs 8 h & Running since about 11:15 (job 24950998). At 2 h 20 min: in the root; best 15,186,990; gap 16.7\,\%. \\
 \midrule
-L8+O1 & L8 + O1 & L6t & check at hour 3 against L8 & Running since about 11:15 (job 24951003; check at hour 3: 24954568). \\
-L8f+O1 & L8f + O1 & L6t & check at hour 3 against L8f & Running since about 11:15 (job 24951009; check at hour 3: 24954569). \\
-L8+O5 & L8 + O5 & L6t & check at hour 3 against L8 & Running since about 11:15 (job 24951014; check at hour 3: 24954570). \\
-L8f+O5 & L8f + O5 & L6t & check at hour 3 against L8f & Running since about 11:18 (job 24951043; check at hour 3: 24954574). \\
-L8+O1+O5 & L8 + O1 + O5 & L6t & check at hour 3 against L8 & Running since about 11:16 (job 24951047; check at hour 3: 24954578). \\
-L8f+O1+O5 & L8f + O1 + O5 & L6t & check at hour 3 against L8f & Running since about 11:16 (job 24951051; check at hour 3: 24954579). \\
+L8+O1 & L8 + O1 & L6t & root check at hour 4 & Running since about 11:15 (job 24951003; check at hour 3: 24954568). At 2 h 20 min: in the root; no better schedule; gap 20.3\,\%. \\
+L8f+O1 & L8f + O1 & L6t & runs 8 h & Running since about 11:15 (job 24951009; check at hour 3: 24954569). At 2 h 20 min: in the root; best 15,014,030; gap 15.8\,\%. \\
+L8+O5 & L8 + O5 & L6t & root check at hour 4 & Running since about 11:15 (job 24951014; check at hour 3: 24954570). At 2 h 20 min: in the root; no better schedule; gap 20.3\,\%. \\
+L8f+O5 & L8f + O5 & L6t & runs 8 h & Running since about 11:18 (job 24951043; check at hour 3: 24954574). At 2 h 20 min: in the root; best 15,079,190; gap 16.1\,\%. \\
+L8+O1+O5 & L8 + O1 + O5 & L6t & root check at hour 4 & Running since about 11:16 (job 24951047; check at hour 3: 24954578). At 2 h 20 min: in the root; no better schedule; gap 20.3\,\%. \\
+L8f+O1+O5 & L8f + O1 + O5 & L6t & runs 8 h & Running since about 11:16 (job 24951051; check at hour 3: 24954579). At 2 h 20 min: in the root; best 15,014,030 (as L8f+O1); gap 15.8\,\%. \\
 \bottomrule
 \end{tabularx}
 
-\textbf{Check at hour 3} (\opt{euler/compare\_check.sbatch}, one job per variant). Three hours after the variant's start, plus 10 minutes for the model build, the check reads the variant's log and the log of its reference run (L8 or L8f). The variant continues to hour 8 if its root LP is solved and its gap at 3 hours of Gurobi time is at most 1 percentage point above the reference's gap at the same time; otherwise it is cancelled. All runs use the same tie-break seed, so their gaps compare directly. A log that cannot be read gives no decision and no cancellation.
+\textbf{Check at hour 3} (\opt{euler/compare\_check.sbatch}, one job per variant; all six were cancelled at 13:50 on 15 December, before they acted, because no run had left the root, so the effect of O1 and O5 could not be measured yet; user's decision). Three hours after the variant's start, plus 10 minutes for the model build, the check reads the variant's log and the log of its reference run (L8 or L8f). The variant continues to hour 8 if its root LP is solved and its gap at 3 hours of Gurobi time is at most 1 percentage point above the reference's gap at the same time; otherwise it is cancelled. All runs use the same tie-break seed, so their gaps compare directly. A log that cannot be read gives no decision and no cancellation.
 
 \textbf{Why O5 is judged at hour 3.} O5 acts only after the root. L6t left the root at 73 minutes, and with Rfast the NoRel heuristic alone runs 72 minutes (15\,\% of the time limit).
 

@@ -203,3 +203,19 @@ Sections 1-8.1 hold unless this section replaces them.
   rho_j = (5 km_wd^2 + km_sa^2 + km_su^2) / (5 km_wd + km_sa + km_su)^2 per line (1/7 <= rho_j <= 1), and
   cgf = s m + s^2 B_w / 8. With one worst week as the term (b_w^2), the exact Hoeffding row bound at 80-92 % of tau,
   against a margin of 4-9 % of tau with daily periods (scoping, table tab:cs_inv_bounds).
+
+### 8.3 Calibrated increments (`--calibration`; spec/simulator_spec.tex, "Step 10: degradation calibration")
+
+```
+python build_instance.py --period week ... --out confidential/instance.h5 --calibration DIR [--aggregation mean|quantile|max]
+```
+
+- **Input.** `calibration.csv` and `eta.csv` of step 10 of the simulator in `DIR`. Weekly mode only. Default aggregation: mean (columns `mu_<A>`, `beta_<A>`, `eta_<A>`; the support `b` is the same for all).
+- **Mission increment.** For a bus of a type, a line and a component with a row, mu^A in its original unit, for every operating and transitory week column (the week of the year of the column). The generator then scales it as its own increments (c = 100 / tau).
+- **Battery.** `gamma_beta` and `gamma_beta_trans` become arrays (F, L, M, weeks): beta^A where there is a row, `GAMMA_BETA` elsewhere, divided element-wise by c. `gamma_beta_off` is unchanged.
+- **Inverter.** The support is b (original unit, scaled like mu). The Chernoff parameter s and the CGF are computed from it as from the generator's own support (a = mean(rho b^2) / mean(m) uses the calibrated m and b). Where a week has no b, the generator's support is used.
+- **Tires.** eta of the cell = eta^A of (type, axle). The inert cell keeps the generator's eta.
+- **Unchanged.** Pairs without a row, off-mission terms, initial states (computed from the generator's own increments) and replacement values. A cell whose rows were flagged has no row and counts as uncalibrated.
+- **Report.** A section names the folder and the aggregation and lists, per type, line and component, `calibration (n/52)` or `generator`.
+- **Guard.** The calibrated instance is derived from the Zurich digital twin: the output path must contain the word `confidential`, else the generator stops before writing.
+- **Note.** A larger eta lowers the tires' reliability cap; the initial states (mu_0) are not recomputed, so the cap check after writing can flag a cell.

@@ -9,6 +9,9 @@ Usage:
         [--C_M 600] [--tire-price 700] [--battery-price-nmc 230] [--battery-price-lfp 140]
         [--inverter-price-si 6600] [--inverter-price-sic 11800] [--epsilon 1e-3] [--spare-buses 0] [--no-check]
     python build_instance.py --period week --H1 13 --out instance.h5 [--cycles-long 10]    (spec version 1.2)
+    python build_instance.py --period week --out confidential/instance.h5 --calibration DIR [--aggregation mean|quantile|max]
+        (DIR: calibration.csv and eta.csv of step 10 of the simulator, spec/simulator_spec.tex; the output path must contain
+        the word "confidential": the calibrated instance is derived from the Zurich digital twin)
 
 Component order (L = 5): 0 battery (Gamma), 1 inverter (rainflow, Chernoff), 2 tires steer, 3 tires drive 1,
 4 tires drive 2 (inverse Gaussian). Mission order (M = 8): lines 31, 89, 70, 67, 83, 99, 76, 42.
@@ -16,6 +19,12 @@ Day period: day k has the day type (k - 1) mod 7: 0-4 weekday, 5 Saturday, 6 Sun
 Week period: H2 = 52; operating week h is week h of the year; transitory week t is week 52 - H1 + t of the year before.
 Units: every damage is written in percent of its own limit (tau = 100 at every cell); the inverter cells use the
 rainflow Chernoff row with a fixed parameter s per bus type (report, section "Units and the inverter row").
+
+--calibration: for each bus of a type, component and line with a calibrated row, the mission increment is mu^A (original
+unit, then scaled as the generator's own) in every week column; the battery's gamma_beta and gamma_beta_trans become arrays
+(F, L, M, weeks) with beta^A (GAMMA_BETA where there is no row); the inverter support is b and the CGF is computed from it;
+the tires' eta is eta^A of (type, axle). Pairs without a row, off-mission terms, initial states and replacement values keep
+the generator's values.
 
 The formulas of the grade factor and of the power-cycling life are copied from
 `scripts/inverter/sic_params.py` (nf, grade) and the grade of a line from `scripts/depot_choice/assess.py`
@@ -347,6 +356,48 @@ def eligibility(types, spare):
 # ---------------------------------------------------------------------------
 # The input mapping
 # ---------------------------------------------------------------------------
+COMP_KEYS = {BAT: "battery", INV: "inverter", STEER: "tire_steer", DRIVE1: "tire_drive1", DRIVE2: "tire_drive2"}
+AXLE_KEYS = {"steer": STEER, "drive1": DRIVE1, "drive2": DRIVE2, "0": STEER, "1": DRIVE1, "2": DRIVE2}
+AGGREGATIONS = ("mean", "quantile", "max")
+
+
+def type_key(t):
+    """Key of a bus type in the files of the simulator: 'MAN 18 E' -> 'MAN_18_E' (as simulator/laws.py)."""
+    return t["short"].replace(" ", "_")
+
+
+def _opt_float(s):
+    s = "" if s is None else str(s).strip()
+    if s == "" or s.lower() == "nan":
+        return float("nan")
+    return float(s)
+
+
+def read_calibration(folder, aggregation):
+    """Read calibration.csv and eta.csv of step 10 of the simulator (spec simulator_spec, "Step 10").
+
+    Returns (rows, etas). rows[(type_key, line, week, component_key)] = dict(mu, beta, b) with the columns of the
+    aggregation (mu_<A>, beta_<A>) and b; a blank or nan entry is nan. etas[(type_key, axle index)] = eta_<A>.
+    Columns: type, line, week, component, mu_mean, mu_quantile, mu_max, beta_mean, beta_quantile, beta_max, b;
+    type, axle, eta_mean, eta_quantile, eta_max. The axle is steer, drive1, drive2 (or tire_steer, ... or 0, 1, 2).
+    """
+    if aggregation not in AGGREGATIONS:
+        raise ValueError(f"unknown aggregation '{aggregation}'; known: {', '.join(AGGREGATIONS)}")
+    folder = Path(folder)
+    rows, etas = {}, {}
+    with open(folder / "calibration.csv", encoding="utf-8", newline="") as f:
+        for r in csv.DictReader(f):
+            key = (r["type"].strip(), str(r["line"]).strip(), int(float(r["week"])), r["component"].strip())
+            rows[key] = dict(mu=_opt_float(r[f"mu_{aggregation}"]), beta=_opt_float(r.get(f"beta_{aggregation}")),
+                             b=_opt_float(r.get("b")))
+    with open(folder / "eta.csv", encoding="utf-8", newline="") as f:
+        for r in csv.DictReader(f):
+            ax = r["axle"].strip()
+            ax = AXLE_KEYS[ax[len("tire_"):] if ax.startswith("tire_") else ax]
+            etas[(r["type"].strip(), ax)] = _opt_float(r[f"eta_{aggregation}"])
+    return rows, etas
+
+
 def day_type_class(k0):
     """Day type class (0 weekday, 1 Saturday, 2 Sunday) of day index k0 (0-based; day 1 is a Monday)."""
     r = k0 % 7
@@ -403,13 +454,46 @@ def build(args):
                 if t["axles"] == 2:
                     tab[(k, DRIVE2)][j, p] = tire_increment(t, lines[ln], p, DRIVE2)
 
+    # ---- calibration (--calibration, step 10 of the simulator; design s. 8.3): the generator's own increments stay
+    # in tab_gen (initial states are computed from them); tab gets mu^A where a calibrated row exists
+    tab_gen = {key: v.copy() for key, v in tab.items()}
+    beta_cal = {k: np.full((M, P_), np.nan) for k in range(len(TYPES))}      # beta^A per mission and week of the year
+    b_cal = {k: np.full((M, P_), np.nan) for k in range(len(TYPES))}         # support b of the inverter (original unit)
+    eta_cal = {}                                                              # (type, axle) -> eta^A
+    cal_count = {}                                                            # (type, line, component) -> weeks calibrated
+    calib = None
+    if getattr(args, "calibration", None):
+        cal_rows, cal_etas = read_calibration(args.calibration, args.aggregation)
+        for k, t in enumerate(TYPES):
+            for j, ln in enumerate(LINES):
+                for c in range(L):
+                    if c == DRIVE2 and t["axles"] == 1:
+                        continue
+                    n_w = 0
+                    for p in range(P_):
+                        r = cal_rows.get((type_key(t), ln, p + 1, COMP_KEYS[c]))
+                        if r is None or not math.isfinite(r["mu"]):
+                            continue
+                        tab[(k, c)][j, p] = r["mu"]
+                        n_w += 1
+                        if c == BAT and math.isfinite(r["beta"]):
+                            beta_cal[k][j, p] = r["beta"]
+                        if c == INV and math.isfinite(r["b"]):
+                            b_cal[k][j, p] = r["b"]
+                    cal_count[(k, ln, c)] = n_w
+            for c in (STEER, DRIVE1, DRIVE2):
+                e = cal_etas.get((type_key(t), c))
+                if e is not None and math.isfinite(e) and not (c == DRIVE2 and t["axles"] == 1):
+                    eta_cal[(k, c)] = e
+        calib = dict(folder=str(args.calibration), aggregation=args.aggregation, count=cal_count, eta=eta_cal)
+
     def weekday_mean_over_eligible(k, c):
         """Day: mean over the eligible lines of the weekday increment. Week: mean over the eligible lines and
         the 52 weeks of the year (design s. 8.1: the mean weekly increment)."""
         ok = [j for j in range(M) if elig[type_of.index(k), j]]
         if week:
-            return float(np.mean([tab[(k, c)][j, :].mean() for j in ok]))
-        return float(np.mean([tab[(k, c)][j, 0] for j in ok]))
+            return float(np.mean([tab_gen[(k, c)][j, :].mean() for j in ok]))
+        return float(np.mean([tab_gen[(k, c)][j, 0] for j in ok]))
     years_weeks = YEARS_IN_SERVICE * (WEEKS if week else 365.0)       # periods of the 3.75 years
 
     # ---- cell arrays (F, L) as object arrays so that None stays None
@@ -451,7 +535,7 @@ def build(args):
         # tires
         for c in (STEER, DRIVE1, DRIVE2):
             model[i, c] = "inverse_gaussian"
-            eta[i, c] = TIRE_ETA
+            eta[i, c] = eta_cal.get((k, c), TIRE_ETA)
             if c == DRIVE2 and t["axles"] == 1:
                 inert[i, c] = True
                 tau[i, c], rho[i, c], mu0[i, c] = 1.0, 1.0, 0.0
@@ -483,6 +567,9 @@ def build(args):
         ok = [j for j in range(M) if elig[i0, j]]
         m_w = tab[(k, INV)][ok][:, op_cols]                               # eligible missions x operating periods
         b_w = m_w * INV_SUPPORT[t["inv"]]
+        if calib is not None:                                             # calibrated support b where it exists
+            b_c = b_cal[k][ok][:, op_cols]
+            b_w = np.where(np.isnan(b_c), b_w, b_c)
         rho_ok = np.array([lines[LINES[j]]["rho"] if week else 1.0 for j in ok])[:, None]
         a = float(np.mean(rho_ok * b_w ** 2) / np.mean(m_w))              # a = mean(B_w) / mean(m_w)
         tau_k = float(tau[i0, INV])
@@ -501,6 +588,9 @@ def build(args):
                 mu[i, c] = tab[(k, c)][:, cols] * cfac[i, c]
             s_p = inv_info[k]["s_pct"]
             b = mu[i, INV] * INV_SUPPORT[TYPES[k]["inv"]]                # support width in percent
+            if calib is not None:                                        # calibrated b (original unit), scaled as mu
+                b_c = b_cal[k][:, cols] * cfac[i, INV]
+                b = np.where(np.isnan(b_c), b, b_c)
             rho = np.array([lines[ln]["rho"] if week else 1.0 for ln in LINES])[:, None]   # budget B = rho b^2
             cgf[i, INV] = s_p * mu[i, INV] + s_p ** 2 * rho * b ** 2 / 8.0   # Hoeffding's lemma
         return mu, cgf
@@ -559,6 +649,15 @@ def build(args):
             return None if math.isnan(x) else float(f"{float(x):.9g}")
         return x
 
+    def gbeta_profile(cols):
+        """Calibrated gamma_beta: (F, L, M, len(cols)), beta^A where calibrated and GAMMA_BETA elsewhere at the
+        battery cells (nan elsewhere), divided element-wise by the unit factor c of the cell."""
+        out = np.full((F, L, M, len(cols)), np.nan)
+        for i, k in enumerate(type_of):
+            b = np.where(np.isnan(beta_cal[k]), GAMMA_BETA, beta_cal[k])[:, cols]
+            out[i, BAT] = b / cfac[i, BAT]
+        return out
+
     data = {
         "F": F, "M": M, "L": L, "H": [H1, H2],
         "component_names": COMPONENTS,
@@ -589,12 +688,16 @@ def build(args):
                                     f"(components {', '.join(comps)}; {int((c_all == n_years).sum())} of {F * L} cells)")
         args.evaluation_years = n_years
         data["evaluation_horizon"] = args.H1 + n_years * args.H2
+    if calib is not None:
+        data["gamma_beta"] = gbeta_profile(op_cols)
     if week:
         data["mu_off"] = off_op
         data["cycles"] = cycles
         data["mu_off_trans"] = off_op[:, :, tr_cols]
     if need_trans:
         mu_tr, cgf_tr = profile(tr_cols)
+        if calib is not None:
+            data["gamma_beta_trans"] = gbeta_profile(tr_cols)
         data["vehicles_per_mission_trans"] = demand(tr_cols)
         data["mu_trans"] = mu_tr
         data["cgf_trans"] = cgf_tr
@@ -605,7 +708,8 @@ def build(args):
     off_pct = {k: v * cfac_type[(k, BAT)] for k, v in off_tab.items()}
     ctx = dict(lines=lines, tab=tab_pct, tab_orig=tab, extra=extra, type_of=type_of, elig=elig, inert=inert,
                mu0=mu0, tau=tau, c_rep=c_rep, c_r=c_r, rho=rho, d_by_type=None, need_trans=need_trans, week=week,
-               temps=temps, off_tab=off_pct, cfac_type=cfac_type, inv_info=inv_info, orig=orig, op_cols=op_cols)
+               temps=temps, off_tab=off_pct, cfac_type=cfac_type, inv_info=inv_info, orig=orig, op_cols=op_cols,
+               calib=calib)
     return data, ctx
 
 
@@ -676,6 +780,36 @@ def write_input(data, path):
 # ---------------------------------------------------------------------------
 def fmt(x, digits=3):
     return f"{x:.{digits}g}"
+
+
+def calibration_section(args, ctx):
+    """Section "Calibration of the increments": folder, aggregation, and per type and line the source of each component."""
+    cal = ctx["calib"]
+    out = ["## Calibration of the increments (--calibration)\n",
+           f"Calibration folder: `{cal['folder']}`. Aggregation: {cal['aggregation']}. The instance is derived from the "
+           "Zurich digital twin and stays in a confidential folder. Where a row exists, the mission increment is mu^A "
+           "(original unit, then scaled as the generator's own), the battery gamma_beta is beta^A, the inverter support "
+           "is b and the tire eta is eta^A of (type, axle); elsewhere the generator's values are used. Off-mission "
+           "terms, initial states and replacement values are the generator's.\n",
+           "Source per type, line and component: `calibration (n/52)` = weeks with a calibrated increment, "
+           "`generator` = none.\n",
+           "| Type | Line | " + " | ".join(COMPONENTS) + " |", "|---|---|" + "---|" * len(COMPONENTS)]
+    for k, t in enumerate(TYPES):
+        for ln in LINES:
+            cells = []
+            for c in range(len(COMPONENTS)):
+                if c == DRIVE2 and t["axles"] == 1:
+                    cells.append("inert")
+                    continue
+                n = cal["count"].get((k, ln, c), 0)
+                cells.append(f"calibration ({n}/{WEEKS})" if n else "generator")
+            out.append(f"| {t['short']} | {ln} | " + " | ".join(cells) + " |")
+    out.append("")
+    out.append("Tire eta per type and axle: " + "; ".join(
+        f"{t['short']} {COMPONENTS[c]}: " + (f"calibration {cal['eta'][(k, c)]:.4g}" if (k, c) in cal["eta"]
+                                              else f"generator {TIRE_ETA:g}")
+        for k, t in enumerate(TYPES) for c in (STEER, DRIVE1, DRIVE2) if not (c == DRIVE2 and t["axles"] == 1)) + ".\n")
+    return out
 
 
 def report_text(args, data, ctx):
@@ -1072,7 +1206,11 @@ def cap_check(data):
                 cap = ig_mean_cap(data["eta"][i][l], tau, eps)
             elif m == "gamma":
                 beta = data["gamma_beta"][i][l]
-                cap = sharp_cap(beta * tau, eps) / beta
+                if isinstance(beta, list):                  # calibrated: one rate per mission and period; the smallest cap
+                    caps = [sharp_cap(bt * tau, eps) / bt for bt in set(y for y in _flat(beta) if y is not None)]
+                    cap = min(caps)
+                else:
+                    cap = sharp_cap(beta * tau, eps) / beta
             else:
                 continue
             c = counts[m]
@@ -1211,8 +1349,20 @@ def parse_args(argv=None):
                    help="comma-separated lines kept as missions (default: all eight). The fleet is the buses that may "
                         "serve them: weekday demand + 4 free buses per week (+ --spare-buses); MAN 18 E only if a "
                         "restricted line (31, 83) is kept")
+    p.add_argument("--calibration", default=None, metavar="DIR",
+                   help="folder with calibration.csv and eta.csv of step 10 of the simulator (--period week only): "
+                        "mu^A, beta^A, b and eta^A replace the generator's increments, battery rate, inverter support "
+                        "and tire eta where a row exists; the output path must contain 'confidential'")
+    p.add_argument("--aggregation", choices=AGGREGATIONS, default="mean",
+                   help="column of the calibration used: mean, quantile or max (default mean)")
     p.add_argument("--no-check", action="store_true", help="skip the checks after writing")
     args = p.parse_args(argv)
+    if args.calibration is not None:
+        if args.period != "week":
+            p.error("--calibration needs --period week")
+        for name in ("calibration.csv", "eta.csv"):
+            if not (Path(args.calibration) / name).is_file():
+                p.error(f"--calibration: {name} not found in {args.calibration}")
     if args.evaluation_years is not None and args.evaluation_years < 1:
         p.error("--evaluation-years must be >= 1")
     if args.H1 is None:
@@ -1248,6 +1398,10 @@ def main(argv=None):
         except ValueError as e:
             print(e)
             return 2
+    if args.calibration is not None and "confidential" not in str(Path(args.out).resolve()).lower():
+        print("error: a calibrated instance is derived from the Zurich digital twin and must stay in a confidential "
+              "folder: the output path must contain the word 'confidential' (nothing was written).")
+        return 2
     data, ctx = build(args)
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1256,7 +1410,9 @@ def main(argv=None):
     week = args.period == "week"
     n_units = 5 if week else 6
     unit_lines, ok_units = units_lines(data, ctx)
-    text = (report_text(args, data, ctx) + f"## {n_units}. Units and the inverter row\n\n" + "\n".join(unit_lines)
+    text = (report_text(args, data, ctx)
+            + ("\n".join(calibration_section(args, ctx)) + "\n" if ctx["calib"] is not None else "")
+            + f"## {n_units}. Units and the inverter row\n\n" + "\n".join(unit_lines)
             + "\n" + "\n".join(depot_section(data, n_units + 1)) + "\n")
     report_path.write_text(text, encoding="utf-8", newline="\n")
     print(f"wrote {out_path} ({out_path.stat().st_size} bytes) and {report_path}")

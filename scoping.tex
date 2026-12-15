@@ -5124,6 +5124,77 @@ It does not test the coefficients or the degradation laws.
 That test needs operator data on real buses: states of health from the battery management system, tread depths and inverter failures.
 Every result of the simulation should state this limit.
 
+\subsubsection{Calibration}\label{sec:cs_calibration}
+
+Two different fits are called calibration in this project.
+They fit different things, against different references, and at different times.
+Table~\ref{tab:cs_calibration} compares them.
+
+\begin{table}[htbp]
+\centering
+\caption{The two calibrations of the project (our distinction).}
+\label{tab:cs_calibration}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{4.2cm}@{}}
+\toprule
+\rowcolor{headgrey}
+\textbf{Calibration} & \textbf{What it fits} & \textbf{Reference} & \textbf{When it runs} \\
+\midrule
+Of the simulator & the parameters of the simulator: the energy model (drive losses, rolling and air resistance, recuperation, auxiliaries, heating and cooling) and the battery law that the simulator applies to a trace & measured energy per km; a reference battery model & once for a simulator set-up; again only when its own data change (a new city, new measurements) \\
+Of the degradation & the mean and the spread of the damage that one bus adds to one component in one mission week, for each bus type, line and week, as the scheduling model needs them & the daily damage of the simulator's traces & every time an input of the fit changes: a bus type, a component or its law, a bus configuration (the set of components of a bus), the lines or the timetable, the weather data, or the simulator itself \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Calibration of the simulator.}
+The simulator's energy model can be compared with measured energy per km.
+The dossiers hold three measurements.
+A MAN Lion's City 12~E of VBZ used 1.59~kWh/km at the battery on one winter round trip of 44~km: 1.30~kWh/km for the drive and 0.27~kWh/km for the auxiliaries, without the diesel heater (\texttt{case\_study/bus\_types\_vbz.md}, B9).
+The same type used 0.66~kWh/km in a 24-hour test in Munich in spring, with a trained driver (B10).
+A Solaris Urbino~12 electric used 1.02 to 1.53~kWh/km at 5 to 12~$^\circ$C (\texttt{case\_study/bus\_types.md}, V5).
+The battery law of the simulator can be compared with BLAST-Lite \cite{BLASTLite} run on the same traces, the reference from which the law's coefficients come (\texttt{case\_study/types\_battery.md}, T1).
+The simulator of this document runs without this calibration.
+Its energy per km on the eight lines is 1.4 to 3.0~kWh/km, while the scheduling instance assumes 0.9 to 1.7~kWh/km.
+So every result of the degradation calibration below inherits the simulator's energy model, and states this limit.
+
+\paragraph{Calibration of the degradation.}
+The scheduling model gives each component of a bus on mission~$j$ in week~$k$ a random increment with a mean and a spread (Section~\ref{sec:cs_components}).
+The degradation calibration takes both from the simulator.
+For one bus type, line and week, the simulator gives the daily damage $D$ of every block and seed.
+A mission week adds seven such days, each a draw of a block and a seed, as in the simulator's failure step.
+Its increment $W$ then has the variance $\operatorname{Var}(W) = 7 \operatorname{Var}(D)$ if the days are independent.
+\begin{itemize}
+  \item \textbf{Mean.} The mean of $W$ is $7\,A(D)$, with $A$ one of three aggregations of the daily damage over the traces: the mean, a quantile (0.9 by default), or the pointwise worst case (the largest daily damage).
+    The days of one bus are not independent: a bus may serve similar blocks for a whole week.
+    The scheduling model assumes independent increments (Gamma model, assumption G1 of the specification).
+    A conservative aggregation absorbs this correlation without a change of the model (user, 15 December 2026).
+  \item \textbf{Spread.} The spread of the scheduling instance describes the spread between units: the fade rate of a pack varies with a coefficient of variation $c_b = 0.29$, the wear rate of a tire with $c_t = 0.30$, and the strength of an inverter module follows a Weibull law.
+    The traces add the operational spread: between blocks, days, seeds and loads.
+    The calibrated spread keeps both.
+    For the Gamma model of the battery, the variance of the damage at the end of life $\tau$ is $\tau/\beta$.
+    The unit term contributes $c_b^2 \tau^2$, and the operational term contributes the sum of $\operatorname{Var}(W)$ over the weeks of a life, about $\tau \operatorname{Var}(W)/\mathbb{E}[W]$.
+    So
+    \begin{equation}
+      \frac{1}{\beta_{jk}} = c_b^2\, \tau + \frac{\operatorname{Var}(W_{jk})}{\mathbb{E}[W_{jk}]} ,
+    \end{equation}
+    where $c_b^2 \tau = 1/60$ is the rate of the current instance.
+    The library accepts a rate per line and week.
+    The inverse Gaussian model of the tires holds one squared coefficient of variation $\eta$ per bus and component.
+    Its operational part at the end of life is $\operatorname{Var}(W)/(\mathbb{E}[W]\,\tau)$, so $\eta = c_t^2$ plus the largest of these values over the lines and weeks of the bus type and axle.
+    For the inverter, the Hoeffding bound needs the width of the range of $W$: $7(\max D - \min D)$ over the traces.
+    The module strength keeps the spread between units.
+\end{itemize}
+
+\paragraph{Limits of the degradation calibration.}
+\begin{itemize}
+  \item \textbf{The simulator's errors pass into the instance.} The calibration of the simulator is not done (see above).
+  \item \textbf{Weekdays only.} Every simulated day is a weekday; the weekend blocks are not simulated.
+  \item \textbf{Mean weather.} Each week has the mean temperature of 2016--2025; weather years are not drawn.
+  \item \textbf{The tires keep their fleet level.} The tire law gives the wear from the slip energy, up to a constant. The constant is set so that the mean wear per km over all simulated lines equals the instance's wear rate of each bus type and axle (Section~\ref{sec:cs_components}; table ``Proposed simulation chain'', step 7b). So the calibration moves wear between the lines, by their driving, and keeps the level of each type and axle. Tire wear does not depend on the temperature, so it is the same in every week.
+  \item \textbf{A pair of bus type and line without traces} keeps the generator's own increment.
+  \item \textbf{The validation becomes weaker.} Once the instance comes from the simulator, the simulator's Monte Carlo tests the simplifications of the scheduling model (weekly increments, independence, the tail bounds), not the physics.
+\end{itemize}
+
 \section{Algorithmic Considerations}\label{sec:algorithmic}
 
 This section holds the algorithmic choices of the project: how the mixed-integer program is built and solved, and which tools surround the solve.
