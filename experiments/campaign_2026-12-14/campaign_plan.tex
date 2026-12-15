@@ -1,0 +1,163 @@
+\documentclass[10pt,a4paper,landscape]{article}
+
+\usepackage[margin=1.8cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{parskip}
+\usepackage{microtype}
+\usepackage[colorlinks=true, linkcolor=blue!60!black, urlcolor=blue!60!black]{hyperref}
+\usepackage{xcolor}
+
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\opt}[1]{\texttt{\small #1}}
+\newcommand{\res}{\textcolor{gray}{to fill}}
+
+\title{Overnight campaign of solver and simulator runs\\[2pt]\large 14--15 December 2026, Euler}
+\date{}
+
+\begin{document}
+\maketitle
+\vspace{-1.5cm}
+
+\section*{Purpose}
+\begin{itemize}[nosep]
+  \item \textbf{Solver.} Find the settings under which the weekly instance leaves the root node, and measure the search for up to eight hours with the formulation whose root LP is numerically clean (the old V3). Try the strong but unstable V3+ only as long as its screen passes. Test the search controls O5 on the best clean setting.
+  \item \textbf{Simulator.} Check the implementation after the splitting of blocks longer than the battery's range: steps 5 to 7 on the eight lines and the validation of two schedules, with few seeds and few Monte Carlo runs. This is a check, not the study.
+  \item \textbf{Two runs added by hand.} During the night, a test showed that a cost tie-break between identical buses (T2, below) makes the root LP of V3+ solve: 9 of 9 runs in 4 to 6 minutes, against 0 of 3 without. Two 8-hour runs with V3+ on T2 (L4t and L6t) were then added, outside the master script.
+  \item \textbf{Follow-up runs (15 December).} V3+ with a finer tie-break, from the best saved schedule, with and without the feasibility focus; and the same with the ordering rows O1, the search controls O5, or both (section ``Follow-up runs'').
+\end{itemize}
+
+\section*{Main findings}
+\begin{itemize}[nosep]
+  \item \textbf{The old V3 leaves the root when cuts are off, but its bound is weak.} The gap stays at 64\,\%. In 8 hours the search explores 46 nodes and finds nothing better than the start.
+  \item \textbf{V3+ with the cost tie-break leaves the root with a gap of 20 to 21\,\%.} With Gurobi's defaults (L6t), the heuristics find 6 better schedules in 8 hours. The best costs 0.9 to 1.0\,\% less than the start.
+  \item \textbf{The search tree is very slow.} The runs explore 5 to 47 nodes in 8 hours, because each node LP needs tens of thousands of simplex iterations.
+  \item \textbf{The cheapest schedule came from a 5-minute screen.} On the old V3, the feasibility focus Rfast (S3) found 15,849,660~EUR, 1.0\,\% below the start. Its file was overwritten by a later run (see ``Master script and outputs'').
+  \item \textbf{The simulator check passed.} Both schedules meet every reliability level.
+\end{itemize}
+
+\section*{Common settings of every solver run}
+Instance \opt{case\_runs/week65e.h5} (objective mode \opt{evaluation\_total}, $E = 533$ weeks); warm start \opt{-{}-start case\_runs/week65e\_start.npz} (16,014,570~EUR, that is 30,046~EUR per week); 32 cores; Gurobi's symmetry handling at its default; no symmetry rows O1. Script \opt{solve\_case.py} through \opt{run\_case.sbatch}.
+
+\section*{Building blocks}
+\begin{tabularx}{\linewidth}{@{}L{1.6cm}L{10.5cm}Y@{}}
+\toprule
+\textbf{Name} & \textbf{Meaning} & \textbf{Options of \opt{solve\_case.py}} \\
+\midrule
+F0 & no relaxation rows & (none) \\
+F1 & V1, V2 and the old V3 (net drop of the mean; clean root LP) & \opt{-{}-relaxation-rows -{}-v3-form drop} \\
+F2 & V1, V2 and V3+ (strong bound; unstable root LP) & \opt{-{}-relaxation-rows} \\
+\midrule
+Roff & cuts, degenerate moves and heuristics off & \opt{-{}-gurobi-param Cuts=0 -{}-gurobi-param DegenMoves=0 -{}-gurobi-param Heuristics=0} \\
+Rdef & Gurobi's defaults & (none) \\
+Rfast & focus on feasibility (the setting of the only run that left the root, 11 Dec 2026) & \opt{-{}-fast} (MIPFocus 1, Heuristics 0.5, ImproveStartGap 0.5, NoRelHeurTime) \\
+\midrule
+O5a & branching priorities & \opt{-{}-branch-priority replacement=30,repair=20,depot=10,mission=0} \\
+O5b & partition heuristic by classes of identical buses, at the end of the root cut loop and in the tree & \opt{-{}-partition trains -{}-train-groups-by-class -{}-partition-place 6} \\
+\midrule
+T2 & cost tie-break: the repair and replacement costs of bus $i$ times $1 + 10^{-3} r_i$, with $r_i$ the rank of bus $i$ in its class of identical buses divided by the class size; the matrix is unchanged & instance \opt{case\_runs/week65e\_T2.h5}, written by \opt{perturb\_instance.py -{}-target costs} \\
+T3 & finer cost tie-break: every cost coefficient of the built model times its own factor $1 + 10^{-3} u$, with $u$ uniform in $[0, 1)$ from the seed 1; the input file and the matrix are unchanged, so the classes of identical buses are still found & instance \opt{case\_runs/week65e.h5} with \opt{-{}-tie-break 1e-3,1} \\
+\midrule
+O1 & ordering rows inside each class of identical buses (by their weighted depot days); the start is reordered inside each class & \opt{-{}-symmetry-breaking} \\
+O5 & O5a and O5b together & the options of O5a and of O5b \\
+\midrule
+Start L6t & the best saved schedule after the night (L6t: at most 15,868,578~EUR in true costs) & \opt{-{}-start case\_runs/week65e\_T2\_result\_job24916361.h5} \\
+\bottomrule
+\end{tabularx}
+
+\section*{Solver runs}
+A screen \emph{passes} if its log shows the root LP solved (``Root relaxation: objective''). Leaving the root is not a condition of a screen. The only run that ever left the root (11 December 2026, an earlier weekly instance, Rfast, 4 hours) solved its root LP early, but it stayed in the root cut loop until 13,681 s. A screen of 5 minutes cannot show that a run leaves the root.
+
+Every run of stage 2 has a time limit of 8 hours. The runs do not slow each other, because each Slurm job has its own 32 cores.
+
+\begin{tabularx}{\linewidth}{@{}L{1.1cm}L{0.8cm}L{4.4cm}L{1.2cm}L{4.6cm}Y@{}}
+\toprule
+\textbf{Stage} & \textbf{ID} & \textbf{Run} & \textbf{Time} & \textbf{Runs if} & \textbf{Result} \\
+\midrule
+1 & S1 & F1 + Roff & 5 min & always (at launch) & Passed. Root LP in 130 s; stayed in the root; bound 5,747,687; gap 64.1\,\%. \\
+1 & S2 & F1 + Rdef & 5 min & always (at launch) & Passed. Root LP in 113 s; a heuristic found 15,984,570; gap 64.0\,\%. \\
+1 & S3 & F1 + Rfast & 5 min & always (at launch) & Passed. Root LP in 123 s; heuristics found 15,849,660, the cheapest schedule of the night; gap 63.7\,\%. \\
+1 & S4 & F0 + Roff & 5 min & always (at launch) & Failed. Root LP not solved in 5 min (crossover 230 s). \\
+1 & S5 & F2 + Roff & 20 min & always (at launch) & Failed. Root LP not solved in 20 min (crossover 1,027 s). \\
+\midrule
+2 & L1 & F1 + Rdef if S2 passed; otherwise F1 + Rfast if S3 passed; otherwise not run & 8 h & S2 or S3 passed & Cancelled at hour 4: still in the root cut loop; bound 5,747,687; gap 64.0\,\%. \\
+2 & L1b & F1 + Roff & 8 h & S1 passed & Left the root at 937 s; 46 nodes in 8 h; no better schedule; bound 5,747,740; gap 64.1\,\%. \\
+2 & L2 & L1b + O5a & 8 h & S1 passed & Left the root at 1,046 s; 47 nodes; the same bound and gap as L1b. \\
+2 & L3 & L1b + O5b & 8 h & S1 passed & The same log as L1b, iteration for iteration: the partition heuristic did not act, probably because Heuristics=0 also stops it. \\
+2 & L4 & F2 + Roff & 8 h & S5 passed & Not run: S5 failed. \\
+2 & L5 & F0 + Roff (baseline for comparability) & 8 h & S4 passed & Not run: S4 failed. \\
+\midrule
+added & L4t & F2 + Roff on T2 & 8 h & a 20-min test of the same run left the root & Root LP in 660 s, no numerical warning; left the root at 1,039 s; 5 nodes in 8 h; no better schedule; bound 12,645,229; gap 21.1\,\%. \\
+added & L6t & F2 + Rdef on T2 & 8 h & added after L4t, to use Gurobi's heuristics & Root LP in 719 s; left the root at 4,390 s; 34 nodes in 8 h; 6 better schedules, best 15,868,578; bound 12,646,626; gap 20.3\,\%. \\
+\bottomrule
+\end{tabularx}
+
+\textbf{Costs on T2.} L4t and L6t report costs with the tie-break. For every schedule, the true cost $c$ and the cost on T2 satisfy $c \le c_{T2} \le 1.000833\,c$, because the largest factor is $1 + 10^{-3} \cdot 5/6$. Therefore the bound of L6t gives the valid bound $12{,}636{,}096$ for the true problem, and the best schedule of L6t costs between 15,855,365 and 15,868,578 in true costs.
+
+\textbf{Root checks of L4t and L6t.} Each had its own check job at hour 4 (\opt{euler/root\_check.sbatch}). The check of L4t passed. The check of L6t reached its own time limit before it decided; L6t had left the root at 4,390 s anyway.
+
+\textbf{Why L2 and L3 start from L1b.} O5a and O5b act only after the root. With Gurobi's default cuts, the root may last hours. Therefore both are added to L1b, whose root cuts are off.
+
+\textbf{Root check at hour 4.} The master script cancels a stage-2 run at hour 4 if it has not left the root, that is, if it has explored no node. Every run that has left the root continues to hour 8.
+
+\textbf{Watchdog at minute 10.} The master script cancels a stage-2 run if its root LP is not solved at minute 10, and records why. A large primal infeasibility during the crossover is not a reason: Gurobi can still solve the root LP after it. When a run starts with the NoRel heuristic, the 10 minutes start after that heuristic.
+
+\clearpage
+\section*{Follow-up runs (15 December 2026)}
+Every run below uses 32 cores and an 8-hour limit, except S3r. Each 8-hour run has a root check at hour 4 by its own Slurm job (\opt{euler/root\_check.sbatch}): it is cancelled if it has not left the root. Every run writes its schedule under its own name (\opt{<instance>\_<tag>\_result.h5}).
+
+\begin{tabularx}{\linewidth}{@{}L{2.1cm}L{4.7cm}L{1.6cm}L{4.0cm}Y@{}}
+\toprule
+\textbf{ID} & \textbf{Run} & \textbf{Start} & \textbf{Continues if} & \textbf{Result} \\
+\midrule
+S3r & F1 + Rfast, 5 min: S3 again, to recover its schedule & rotation & --- & Best 15,873,834 (S3: 15,849,660; a run stopped by a time limit does not repeat exactly); schedule saved; validation passed. \\
+L7 & F2 + Rfast on T2 & rotation & root check at hour 4 & At 10 min: still in the NoRel heuristic, 88 schedules found, best 15,621,970 on T2 (at least 15,608,963 in true costs, 2.5\,\% below the start). \\
+\midrule
+L8 & F2 + Rdef on T3 & L6t & root check at hour 4 & Running since about 11:15 (job 24950994; root check 24950996). \\
+L8f & F2 + Rfast on T3 & L6t & root check at hour 4 & Running since about 11:15 (job 24950998; root check 24951000). \\
+\midrule
+L8+O1 & L8 + O1 & L6t & check at hour 3 against L8 & Running since about 11:15 (job 24951003; check at hour 3: 24954568). \\
+L8f+O1 & L8f + O1 & L6t & check at hour 3 against L8f & Running since about 11:15 (job 24951009; check at hour 3: 24954569). \\
+L8+O5 & L8 + O5 & L6t & check at hour 3 against L8 & Running since about 11:15 (job 24951014; check at hour 3: 24954570). \\
+L8f+O5 & L8f + O5 & L6t & check at hour 3 against L8f & Running since about 11:18 (job 24951043; check at hour 3: 24954574). \\
+L8+O1+O5 & L8 + O1 + O5 & L6t & check at hour 3 against L8 & Running since about 11:16 (job 24951047; check at hour 3: 24954578). \\
+L8f+O1+O5 & L8f + O1 + O5 & L6t & check at hour 3 against L8f & Running since about 11:16 (job 24951051; check at hour 3: 24954579). \\
+\bottomrule
+\end{tabularx}
+
+\textbf{Check at hour 3} (\opt{euler/compare\_check.sbatch}, one job per variant). Three hours after the variant's start, plus 10 minutes for the model build, the check reads the variant's log and the log of its reference run (L8 or L8f). The variant continues to hour 8 if its root LP is solved and its gap at 3 hours of Gurobi time is at most 1 percentage point above the reference's gap at the same time; otherwise it is cancelled. All runs use the same tie-break seed, so their gaps compare directly. A log that cannot be read gives no decision and no cancellation.
+
+\textbf{Why O5 is judged at hour 3.} O5 acts only after the root. L6t left the root at 73 minutes, and with Rfast the NoRel heuristic alone runs 72 minutes (15\,\% of the time limit).
+
+\textbf{Costs on T3.} As on T2: every factor lies in $[1, 1.001)$, so the bound $B$ of a run gives the valid true bound $K + (B - K)/1.001$, with $K$ the constant of the objective. Each run prints the true cost of its best schedule and this bound at its end.
+
+\section*{Simulator check}
+\begin{tabularx}{\linewidth}{@{}L{0.8cm}L{8.2cm}L{3.2cm}Y@{}}
+\toprule
+\textbf{ID} & \textbf{Run} & \textbf{Settings} & \textbf{Result} \\
+\midrule
+C1 & steps 5 to 7 with the split blocks, for each of the lines 31, 89, 70, 67, 83, 99, 76, 42 (energy, then damage) & 2 seeds, tag \opt{check}, 2 cores per job & All 16 jobs completed. \\
+C2 & validation of \opt{week65e\_start} (65 buses, 8 lines) & 100 runs & Every component below its level. Largest share failed: inverter 0.00062 (level 0.011), steer tires 0.00015 (0.0005), drive tires 0.00008 (0.00025), battery 0 (0.001). \\
+C3 & validation of \opt{line83e\_start} (14 buses, line 83) & 100 runs & Every component below its level. Largest share failed: inverter 0.00071 (level 0.011); 0 for the others. \\
+\bottomrule
+\end{tabularx}
+
+\section*{Master script and outputs}
+\opt{experiments/campaign\_2026-12-14/campaign.sh}, run as one Slurm job (1 core, 14 hours). It submits each stage, waits, reads the logs, applies the conditions, the watchdog and the root check, and writes \opt{campaign\_log.md} (every decision with the log lines behind it) and \opt{results.md} and \opt{results.csv}.
+\begin{itemize}[nosep]
+  \item \textbf{The master stopped writing at 05:05,} after its root-check decision on L1, although its last runs ended at 09:04. It wrote no results file and was cancelled at 10:04. The results above are read from the Gurobi and simulator logs. The cause is not known; Euler's scratch disk probably answered slowly that night, because a check job also reached its time limit while it read a log.
+  \item \textbf{Runs on one instance overwrote each other's result file.} \opt{solve\_case.py} writes the schedule beside the input under one fixed name (\opt{week65e\_result.h5}). So each run replaced the file of the run before, and L1b and L2 ended with an error when they wrote at the same moment as L3 (their logs are complete). Only the files of L3 and L6t remain; the schedule of S3 is lost and can be found again by repeating S3.
+\end{itemize}
+
+\section*{Size}
+The master job was allowed up to 14 hours. Each solver run uses 32 cores: 128 core-hours if it is cancelled at hour 4, and 256 core-hours if it runs 8 hours. Used: about 1,450 core-hours (screens about 30; L1 128; L1b, L2 and L3 768; L4t and L6t 512; the 20-minute test of L4t 11). Simulator check: about 30 minutes on 2 cores per job.
+
+Follow-up runs: L7 256 core-hours. L8 and L8f: 512 core-hours if both run 8 hours. The six variants: 96 core-hours each if cancelled at hour 3, 256 if they run 8 hours, so 576 to 1,536 core-hours. In total about 1,350 to 2,300 core-hours.
+
+\end{document}

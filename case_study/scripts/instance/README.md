@@ -117,9 +117,21 @@ PYTHONPATH=src python case_study/scripts/instance/build_instance.py --period wee
 needed). With `--iis`, an infeasible status is followed by an irreducible infeasible subsystem, written to
 `<input stem>_iis.ilp` beside the input, with a summary by row-name prefix, cell and day. With `--start PATH` the
 script loads a warm-start source (`.npz` or `.h5`; keys `H1`, `H2`, `x`, `m`, `r`, `r_cycles`, ...) and passes it as a
-start (`warm_start_mode "start"`); it cannot be combined with `--greedy-start`.
+start (`warm_start_mode "start"`); it cannot be combined with `--greedy-start`. The result and the validation report are
+written beside the input as `<input stem>_<tag>_result.h5` and `<input stem>_<tag>_validation.yaml`; the tag is
+`--tag NAME`, else the Slurm job id, else a time stamp `YYYYmmdd-HHMMSS`, so parallel runs never overwrite each other.
 
-- `--start PATH`: warm-start source (`.npz` or `.h5`), passed as a start; not with `--greedy-start`.
+- `--start PATH`: warm-start source (`.npz` or `.h5`), passed as a start; not with `--greedy-start`. The source can be the
+  result file of an earlier run. Only the keys of the warm-start spec are kept (`x`, `m`, `r`, `r_cycles`, `H1`, `H2`,
+  `complete_binary_start`, `completion_time_limit`); the dropped keys (`K`, `R`, `mu`, `step_costs`, ...) are printed. A
+  source without `H1` or `H2` (a result file stores them as attributes) gets them from the instance, with the line
+  "start: H1 and H2 taken from the instance". `complete_binary_start` is not set, so no completion runs.
+- `--tie-break EPS[,SEED]` (SEED default 0): every nonzero objective coefficient `c_j` of the built model becomes
+  `c_j (1 + EPS u_j)`, `u_j` uniform in [0, 1) from `numpy.random.default_rng(SEED)` in the order of `model.getVars()`. The
+  input and the matrix do not change. It requires a minimisation, `c_j >= 0` with lower bound `>= 0`, and an objective
+  constant `K >= 0`; then `c(S) <= c_pert(S) <= (1 + EPS) c(S)`. The log ends with `true cost of the best schedule`
+  (`K + sum c_j X_j`, original `c_j`), `bound (perturbed)`, `valid true bound` (`K + (B_pert - K) / (1 + EPS)`) and
+  `true gap`. The result file keeps the perturbed objective and bound. Not with `--lp-only`.
 - `--symmetry-breaking`: run option `symmetry_breaking = true`: one ordering row per consecutive pair of identical trains;
   a warm-start source is relabelled inside each class, with `f` computed on the depot binaries mapped to the days of the model.
 - `--gurobi-symmetry N`: Gurobi parameter `Symmetry` (-1 automatic, 0 off, 1 conservative, 2 aggressive).

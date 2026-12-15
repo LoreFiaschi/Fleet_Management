@@ -3,15 +3,32 @@
 Usage: python solve_case.py INPUT [--time-limit SECONDS] [--threads N] [--iis] [--fast] [--greedy-start] [--start PATH]
        [--symmetry-breaking] [--gurobi-symmetry N] [--relaxation-rows] [--lp-only]
        [--branch-priority "replacement=30,repair=20,depot=10,mission=0"] [--partition {none,trains,days}]
-       [--partition-parts N] [--partition-place N] [--train-groups-by-type]
+       [--partition-parts N] [--partition-place N] [--train-groups-by-type] [--tag NAME] [--tie-break EPS[,SEED]]
+
+With --tie-break EPS[,SEED] (SEED default 0) every nonzero objective coefficient c_j of the built model is
+replaced by c_j (1 + EPS u_j), u_j drawn uniformly in [0, 1) from numpy.random.default_rng(SEED) in the order of
+model.getVars(). The input file and the matrix are not changed. This breaks the ties between identical buses.
+It needs c_j >= 0, a lower bound >= 0 for these variables, a minimisation and an objective constant K >= 0,
+so that c(S) <= c_pert(S) <= (1 + EPS) c(S) for every schedule S. At the end of the run the script prints the
+exact true cost of the best schedule, K + sum c_j X_j with the original c_j, the bound of the perturbed problem
+and the valid true bound K + (B_pert - K) / (1 + EPS). The result file keeps the perturbed objective and bound;
+the true values are in the log (lines "true cost of the best schedule", "valid true bound", "true gap").
+Not with --lp-only.
+
+With --start PATH the source may be a result file of an earlier run (.h5). Only the keys that the warm-start
+spec defines are kept (x, m, r, r_cycles, H1, H2, complete_binary_start, completion_time_limit); the dropped keys
+are printed. A source without H1 or H2 (a result file stores them as attributes) gets them from the instance.
 
 With --lp-only the script builds the model (every other option honoured), relaxes it, solves the LP
 with the time limit and threads, and prints the LP objective, the LP solve time, the number of rows
 and columns and the parts of the objective at the LP solution (depot term versus repair and
 replacement terms). It writes no file and does not run the validator.
 
-The result file is written beside the input, with the suffix _result.h5. The script runs
-the structural validator on it and prints the summary. It needs Gurobi to solve.
+The result file is written beside the input, as <input stem>_<tag>_result.h5, and the validation report as
+<input stem>_<tag>_validation.yaml, so that parallel runs on one input never overwrite each other. The tag is
+--tag NAME if given, else the Slurm job id (SLURM_JOB_ID), else a local time stamp YYYYmmdd-HHMMSS. Both paths are
+printed at the start and at the end of the run. The script runs the structural validator on the result and prints
+the summary. It needs Gurobi to solve.
 
 With --iis, if the solve status is infeasible, the script builds the model again, computes an
 irreducible infeasible subsystem (IIS) with Gurobi (time limit of the run), writes it to
@@ -29,6 +46,17 @@ from pathlib import Path
 MAX_SUMMARY_LINES = 40
 PREFIX = re.compile(r"^(.*?)(?:\[|_\d)")
 INT = re.compile(r"\d+")
+
+
+def run_paths(input_path, tag=None, environ=None):
+    """The result file and the report file of one run, beside the input: <stem>_<tag>_result.h5 and
+    <stem>_<tag>_validation.yaml. The tag is the given one, else SLURM_JOB_ID, else a time stamp."""
+    environ = os.environ if environ is None else environ
+    input_path = Path(input_path)
+    if not tag:
+        tag = environ.get("SLURM_JOB_ID") or time.strftime("%Y%m%d-%H%M%S")
+    return (input_path.with_name(f"{input_path.stem}_{tag}_result.h5"),
+            input_path.with_name(f"{input_path.stem}_{tag}_validation.yaml"))
 
 
 def name_prefix(name):
@@ -386,6 +414,118 @@ def load_source(path):
     return source
 
 
+START_KEYS = ("x", "m", "r", "r_cycles", "H1", "H2", "complete_binary_start", "completion_time_limit")
+
+
+def prepare_start(source, H1, H2):
+    """A warm-start source restricted to the keys of the spec (spec, Warm Starts), with H1 and H2 filled in.
+
+    Returns (new source, dropped keys, filled): `dropped` is the sorted list of keys that are not in
+    START_KEYS, `filled` the list of H1, H2 taken from the arguments (the instance) because the source lacks
+    them. complete_binary_start is never set: a result file is not a request for the completion."""
+    kept = {key: value for key, value in source.items() if key in START_KEYS}
+    dropped = sorted(key for key in source if key not in START_KEYS)
+    filled = []
+    for key, value in (("H1", H1), ("H2", H2)):
+        if kept.get(key) is None:
+            kept[key] = int(value)
+            filled.append(key)
+    return kept, dropped, filled
+
+
+def parse_tie_break(text):
+    """Parse "EPS" or "EPS,SEED" into (float EPS > 0, int SEED); SEED defaults to 0."""
+    eps_text, _, seed_text = text.partition(",")
+    try:
+        eps = float(eps_text)
+        seed = int(seed_text) if seed_text.strip() else 0
+    except ValueError:
+        raise SystemExit(f"--tie-break: '{text}' is not of the form EPS or EPS,SEED (a number and an integer)")
+    if not eps > 0.0:
+        raise SystemExit(f"--tie-break: EPS must be > 0 (got {eps_text})")
+    return eps, seed
+
+
+def tiebreak_factors(n, eps, seed):
+    """The n factors 1 + eps u_j, u_j uniform in [0, 1), from numpy.random.default_rng(seed)."""
+    import numpy as np
+
+    return 1.0 + eps * np.random.default_rng(seed).random(n)
+
+
+def true_bound(b_pert, constant, eps):
+    """Valid bound of the true problem from a bound of the perturbed one: K + (B_pert - K) / (1 + EPS).
+
+    For a schedule S with K >= 0 and c >= 0: c(S) <= c_pert(S) <= (1 + EPS) c(S), so every bound B_pert of
+    the perturbed minimisation gives (B_pert - K) / (1 + EPS) + K as a bound of the true one."""
+    return constant + (b_pert - constant) / (1.0 + eps)
+
+
+def true_cost(c_orig, values, constant):
+    """Exact cost K + sum_j c_j X_j with the original coefficients."""
+    return float(constant) + float(sum(c * x for c, x in zip(c_orig, values)))
+
+
+def install_tie_break(base, eps, seed):
+    """Perturb the objective of the model that base.solve_mixed builds, and report the true values after the solve.
+
+    Wraps base.apply_search_controls (called after the build, before the warm start and the solve) and
+    base._append_final_progress (called right after the optimisation, before the model is disposed).
+    Returns the dict `state`, filled with the report values."""
+    state = {}
+    original_controls = base.apply_search_controls
+    original_final = base._append_final_progress
+
+    def controls(ctx):
+        result = original_controls(ctx)
+        model = ctx.model
+        model.update()
+        if model.ModelSense != 1:
+            raise SystemExit("--tie-break: the model must be a minimisation")
+        constant = float(model.ObjCon)
+        if constant < 0:
+            raise SystemExit(f"--tie-break: the objective constant must be >= 0 (got {constant})")
+        variables = model.getVars()
+        c = model.getAttr("Obj", variables)
+        lb = model.getAttr("LB", variables)
+        for var, cj, lj in zip(variables, c, lb):
+            if cj != 0.0 and (cj < 0.0 or lj < 0.0):
+                raise SystemExit(f"--tie-break: variable {var.VarName} has objective coefficient {cj} and "
+                                 f"lower bound {lj}; both must be >= 0")
+        factors = tiebreak_factors(len(variables), eps, seed)
+        used = [f for f, cj in zip(factors, c) if cj != 0.0]
+        model.setAttr("Obj", variables, [cj * f for cj, f in zip(c, factors)])
+        model.update()
+        state.update({"c_orig": list(c), "constant": constant, "eps": eps})
+        print(f"tie-break: {len(used)} objective coefficients perturbed, EPS {eps}, SEED {seed}, "
+              f"largest factor {max(used) if used else 1.0:.8f}", flush=True)
+        return result
+
+    def final(model):
+        original_final(model)
+        if "c_orig" not in state:
+            return
+        k, e = state["constant"], state["eps"]
+        if model.SolCount == 0:
+            print("tie-break: no solution, no true cost")
+            return
+        variables = model.getVars()
+        cost = true_cost(state["c_orig"], model.getAttr("X", variables), k)
+        b_pert = float(model.ObjBound)
+        b_true = true_bound(b_pert, k, e)
+        gap = (cost - b_true) / cost if cost else float("nan")
+        state.update({"cost": cost, "bound_perturbed": b_pert, "bound_true": b_true, "gap": gap})
+        print("---- tie-break: true values (the objective of the run is the perturbed one) ----")
+        print(f"true cost of the best schedule : {cost:.10g}")
+        print(f"bound (perturbed)              : {b_pert:.10g}")
+        print(f"valid true bound               : {b_true:.10g}")
+        print(f"true gap                       : {gap:.6g}", flush=True)
+
+    base.apply_search_controls = controls
+    base._append_final_progress = final
+    return state
+
+
 def parse_branch_priority(text):
     """Parse "replacement=30,repair=20" into {"replacement": 30, "repair": 20} (integer values)."""
     result = {}
@@ -494,7 +634,17 @@ def main():
     parser.add_argument("--gurobi-param", action="append", default=[], metavar="NAME=VALUE",
                         help="set the Gurobi parameter NAME to VALUE (int if it looks like an int, else float, else "
                              "string); repeatable; merged with Threads and Symmetry")
+    parser.add_argument("--tag", metavar="NAME", default=None,
+                        help="run tag in the names of the result and report files; default: the Slurm job id "
+                             "(SLURM_JOB_ID), else a time stamp YYYYmmdd-HHMMSS")
+    parser.add_argument("--tie-break", metavar="EPS[,SEED]", default=None,
+                        help="multiply every nonzero objective coefficient of the built model by 1 + EPS u, u uniform "
+                             "in [0, 1) (numpy default_rng(SEED), SEED default 0); print the exact true cost and a "
+                             "valid true bound at the end; not with --lp-only")
     args = parser.parse_args()
+    if args.tie_break is not None and args.lp_only:
+        parser.error("--tie-break is exclusive with --lp-only")
+    tie_break = parse_tie_break(args.tie_break) if args.tie_break is not None else None
     if args.train_groups_by_class and args.train_groups_by_type:
         parser.error("--train-groups-by-class and --train-groups-by-type are exclusive")
     extra_params = dict(parse_gurobi_param(t) for t in args.gurobi_param)
@@ -510,8 +660,9 @@ def main():
     from fleet_management.validation.validator import validate
 
     input_path = Path(args.input).resolve()
-    result_path = input_path.with_name(input_path.stem + "_result.h5")
-    report_path = input_path.with_name(input_path.stem + "_validation.yaml")
+    result_path, report_path = run_paths(input_path, args.tag, os.environ)
+    print(f"result file  : {result_path}")
+    print(f"report file  : {report_path}")
     ilp_path = input_path.with_name(input_path.stem + "_iis.ilp")
     threads = args.threads or int(os.environ.get("SLURM_CPUS_PER_TASK", os.cpu_count() or 1))
 
@@ -570,13 +721,25 @@ def main():
           f"train_groups_by_type={args.train_groups_by_type} train_groups_by_class={args.train_groups_by_class}",
           flush=True)
     print(f"gurobi_params: {data['gurobi_params']}", flush=True)
+    print(f"tie_break (EPS, SEED): {tie_break}", flush=True)
     if args.lp_only:
         lp_only(data, args.time_limit, threads, presolve_first=args.presolve_first)
         return
     warm_start, greedy = None, None
     if args.start:
-        warm_start = load_source(args.start)
-        print(f"start source {args.start}: keys {sorted(warm_start)}", flush=True)
+        from fleet_management.config import load_config
+        raw_start = load_source(args.start)
+        print(f"start source {args.start}: keys {sorted(raw_start)}", flush=True)
+        instance = load_config(data)
+        warm_start, dropped, filled = prepare_start(raw_start, instance.H1, instance.H2)
+        if dropped:
+            print(f"start: keys dropped (not in the warm-start spec): {dropped}", flush=True)
+        if filled:
+            print("start: H1 and H2 taken from the instance" if len(filled) == 2
+                  else f"start: {filled[0]} taken from the instance", flush=True)
+    if tie_break is not None:
+        from fleet_management.degradation_model import base
+        install_tie_break(base, *tie_break)
     if args.greedy_start:
         from fleet_management.config import load_config
         from fleet_management.greedy_warm_start import build_greedy_warm_start
@@ -626,6 +789,7 @@ def main():
     print(f"max_violation: {report['max_violation']}")
     for c in failing:
         print(f"FAILED {c['name']}: violation {c['violation']} > tolerance {c['tolerance']}")
+    print(f"result file  : {result_path}")
     print(f"report file  : {report_path}")
 
 
