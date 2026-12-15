@@ -386,7 +386,7 @@ def _cell_excess(cfg, x, m, r, i: int, l: int, quantities: list[dict], rows: dic
     """Excess of cell ``(i, l)`` under the schedule ``(x, m, r)`` (spec, step 2 of the loop pass).
 
     Returns ``(e, raw, mean_ratio)``: ``e`` is the largest violation divided by the
-    natural range of its quantity, ``raw`` the largest violation, and ``mean_ratio``
+    natural range of its quantity (the side-row violation is divided by ``tau``), ``raw`` the largest violation, and ``mean_ratio``
     the largest reference mean over ``tau``. A violation is one of: the loop excess
     ``max{0, s_T - s_H1}`` of a state or an anchor; the reliability row on a day, in
     the form built at the cell, and its side row ``mu <= side``; and, if given,
@@ -408,7 +408,7 @@ def _cell_excess(cfg, x, m, r, i: int, l: int, quantities: list[dict], rows: dic
         caps = _row_cap(mu, float(cfg.tau[i, l]), rows["c2"], rows["c1"], rows["form"],
                         rows["tangent_ref"], cfg.pwl_points)
         terms.append((max(0.0, float(np.max(states[q] - caps))), ranges[q]))
-        terms.append((max(0.0, float(np.max(mu - rows["side"]))), ranges["mu"]))
+        terms.append((max(0.0, float(np.max(mu - rows["side"]))), float(cfg.tau[i, l])))
     if math.isfinite(rows["v_max_user"]):
         terms.append((max(0.0, float(np.max(states["v"] - rows["v_max_user"]))), ranges["v"]))
     e = max([value / range_q for value, range_q in terms], default=0.0)

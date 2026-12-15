@@ -23,7 +23,7 @@ VP = {"frontal_area_m2": 7.0, "cd": 0.6, "crr": 0.008, "rot_mass_factor": 0.05, 
       "kv": 1.3, "foster_igbt": [[0.05, 0.1], [0.1, 1.0]], "foster_diode": [[0.06, 0.1], [0.12, 1.0]],
       "dT_cool": 5.0}
 CFG = {"line": "83", "load_spread_sigma": 0.0, "pax_mass_kg": 68.0, "rho_air": 1.2, "g": 9.81, "hvac_standing": True,
-       "depot_xy": [0.0, 0.0], "deadhead_detour": 1.3, "soc_start": 1.0, "soc_min": 0.0,
+       "depot_xy": [0.0, 0.0], "deadhead_detour": 1.3, "deadhead_speed_kmh": 25.0, "soc_start": 1.0, "soc_min": 0.0,
        "depot_charge_kw": 150.0, "charge_eff": 0.9, "terminus_charge_kw": None, "fcd_period_s": 1,
        "curvature_window_m": 10.0, "dTj_min": 1.0, "vehicles": {"MAN_18_E": VP}}
 

@@ -6,7 +6,7 @@ Overview for Claude Code (claude.ai/code). The long instructions of earlier sess
 
 - A Python library, `fleet_management`, that schedules a fleet of trains over a time horizon. Each train has `L` components that degrade stochastically and can be repaired or replaced. The schedule is a mixed-integer program built and solved with Gurobi (`gurobipy`).
 - Details: `records/project_history.md`, section "Architecture" (pipeline, shared model, the five models, the rows, tools, how to add a model).
-- **Scope of the case study:** battery-electric city buses of the VBZ garage Hardau, eight lines (31, 89, 70, 67, 83, 99, 76, 42), three components (traction battery, tires, inverter). See `scoping.tex`, paragraph "Choice of the case study", and `case_study/zurich_depot_and_lines.md`, section 8. A simulator to validate a schedule is planned (`scoping.tex`, subsection "Simulation for validation"; the to-do list); no code exists yet.
+- **Scope of the case study:** battery-electric city buses of the VBZ garage Hardau, eight lines (31, 89, 70, 67, 83, 99, 76, 42), three components (traction battery, tires, inverter). See `scoping.tex`, paragraph "Choice of the case study", and `case_study/zurich_depot_and_lines.md`, section 8. A simulator that validates a schedule exists: package `simulator/` (see `scoping.tex`, subsection "Simulation for validation", and `simulator/README.md`).
 
 ## Standing instructions
 
@@ -34,10 +34,10 @@ Details: `records/project_history.md`, section "Commands".
 
 | Item | State |
 |---|---|
-| Specification | `spec/spec.tex`, version 1.4 |
+| Specification | `spec/spec.tex`, version 2.2 |
 | Scoping document | `scoping.tex`, restructured in the project-scoping layout; removed parts in `scoping_archive.tex` |
-| Case study | the VBZ garage Hardau (see above); dossiers, line tables and scripts in `case_study/`. A weekly instance (`case_study/scripts/instance/`, design in `case_study/instance_design.md`) has linear rows (inverter Chernoff row), damage in percent of its limit, and a rotation schedule as a feasible start; runs in `results/case_runs/` (git-ignored). The first solver solution is open (`Things to change.txt`, item "First feasible solve") |
-| Simulator for validating a schedule | planned, no code |
+| Case study | the VBZ garage Hardau (see above); dossiers, line tables and scripts in `case_study/`. A weekly instance (`case_study/scripts/instance/`, design in `case_study/instance_design.md`) has linear rows (inverter Chernoff row), damage in percent of its limit, and a rotation schedule as a feasible start; runs in `results/case_runs/` (git-ignored). Solver state (overnight campaign of 14-15 Dec 2026, `experiments/campaign_2026-12-14/campaign_plan.tex`, runs in `EULER.md`): with the cost tie-break between identical buses, the root LP of the strong rows (V3+) solves, the search leaves the root after about 4 hours, and with the feasibility focus (`--fast`) the best gap is about 16 % (15.8 % with the ordering rows O1, follow-up runs of 15 Dec 2026); the tree is slow (a few nodes per hour); the best schedule costs about 6 % less than the start. Open points: `Things to change.txt`, item "First feasible solve" |
+| Simulator for validating a schedule | exists: `simulator/`, `spec/simulator_spec.tex` version 0.14, steps 1-10 (blocks to degradation calibration); runs on the eight lines in `EULER.md` |
 | Merge of the branches `lore` and `main` | done; records in `archive/merge-2026/`, not a guide to the current code |
 
 ## Folders and files
@@ -48,17 +48,17 @@ Details: `records/project_history.md`, section "Commands".
 | `tests/` | the pytest suite; `tests/data/` fixtures; `tests/reference_model.py` is the reference model (oracle) |
 | `remote_smoke_test.py`, `examples/smoke/` | the smoke test and the inputs of its 12 scenarios |
 | `examples/regression/` | six check scripts, reference inputs, `RegressionREADME.md` |
-| `experiments/` | experiments: inputs, runners, job scripts, one README each |
+| `experiments/` | experiments: inputs, runners, job scripts; `campaign_2026-12-14/` holds the overnight campaign (plan, scripts, test data) |
 | `euler/`, `EULER.md` | Slurm jobs and environment scripts; the user's guide to the cluster |
 | `input/` | one Euler input, `gamma_horizon_euler_convergence.yaml` |
 | `results/` | git-ignored outputs; `validator_tests/` holds test fixtures |
 | `scoping.tex`, `scoping.pdf`, `scoping_bib.bib` | the research scoping document |
 | `scoping_archive.tex` | the parts removed from the scoping document |
-| `spec/` | `spec.tex` (the library), `simulator_spec.tex` (the simulator), `references.bib` |
-| `simulator/` | the simulator package (steps 1-4 of the simulation chain), its tests and Euler job |
+| `spec/` | `spec.tex` (the library), `simulator_spec.tex` (the simulator, version 0.14), `references.bib` |
+| `simulator/` | the simulator package (steps 1-10 of the simulation chain), its README, tests and Euler jobs |
 | `reports/` | `solver_improvements.tex`: the improvements to the solve of the weekly instance, why and what they gave |
 | `case_study/` | the case study: dossiers, line tables, `scripts/` with its README |
 | `literature/` | local PDFs, git-ignored |
-| `records/` | the logs of the polish (`polish_*.md`), `project_history.md`, and `symmetry_options.md` (notes on the symmetries of the schedule, for the scoping document) |
+| `records/` | the log of the polish (`polish_2026-12-15.md`), `project_history.md`, `symmetry_options.md` (notes on the symmetries of the schedule, for the scoping document) and `gurobi13_reading.md` (reading record of Gurobi 13: user-guided search, decomposition, parallelism, symmetry) |
 | `archive/merge-2026/` | records of the merge of `lore` and `main` |
 | `Things to change.txt` | the to-do list |

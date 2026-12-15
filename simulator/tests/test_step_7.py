@@ -61,6 +61,21 @@ def test_battery_two_discharges():
     assert r["cyc"] == pytest.approx(expect, rel=1e-12)
 
 
+def test_battery_series_includes_the_deadhead_drops():
+    # block-day with deadhead runs: soc_start 1.0, start run to 0.9, rows 0.8 and 0.5, end run to 0.45, depot charge to 1.0.
+    # Series [1.0, 0.9, 0.8, 0.5, 0.45, 1.0]: two half cycles of range 0.55 (weight 1 in all), by hand
+    # cyc = k_efc(0.55) * 0.55 * E_u / E_nom. Without the runs the series [0.8, 0.5, 1.0] gives other ranges.
+    e_nom, e_use = 100.0, 65.0
+    soc = np.array([0.8, 0.5])
+    t = np.array([1000.0, 2000.0])
+    r = dm.battery_fade(soc, t, 1.0, 1.5, e_use, e_nom, "LFP", LW, soc0=0.9, soc_end=0.45,
+                        dh_start_s=500.0, dh_end_s=1000.0)
+    assert r["max_dod"] == pytest.approx(0.55) and r["n_cycles"] == pytest.approx(1.0)
+    assert r["cyc"] == pytest.approx(LW.k_efc("LFP", 0.55) * 0.55 * e_use / e_nom, rel=1e-12)
+    old = dm.battery_fade(soc, t, 1.0, 1.5, e_use, e_nom, "LFP", LW)
+    assert old["max_dod"] == pytest.approx(0.5) and old["cyc"] != pytest.approx(r["cyc"])
+
+
 # ---------------------------------------------------------------------------
 # Tires: axle forces, curvature, scaling
 # ---------------------------------------------------------------------------

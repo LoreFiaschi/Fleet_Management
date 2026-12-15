@@ -1815,11 +1815,13 @@ def extract_solution(ctx: FleetModel, cfg) -> dict:
         out[f"y_g_{q}"] = _read_values(ctx.start_anchor_vars[q], (F, L))
 
     if str(ctx.opts["objective_mode"]) == "operating_average":
-        # z is not built on the transitory days; Eq. c_zpost
+        # z is not built on the transitory days; Eq. c_zpost, only where z is built at all
+        # (C_R > 0 and allow_repair); elsewhere z stays NaN on every day
         C_R = np.asarray(cfg.C_R, dtype=float)
         ard1 = np.asarray(cfg.repair_model).astype(str) == "ard1"
+        has_z = (C_R > 0) & np.asarray(ctx.allow_repair, dtype=bool)
         z[:, :, :H1] = np.where(
-            C_R[:, :, None] > 0,
+            has_z[:, :, None],
             transitory_repair_cost(mu, g_mu, m, ctx.initial["mu"], ctx.anchor_start["mu"],
                                    ctx.rho, ard1, H1),
             np.nan,

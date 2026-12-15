@@ -78,7 +78,7 @@ Each day, a member serves a mission (a route), goes to the depot for maintenance
 Serving a mission damages the components of the member.
 Each component has its own stochastic degradation model, and the damage that a day adds depends on the mission served.
 We show a concrete application to fleets of electric vehicles, such as buses and cars.
-The concrete case study is a fleet of battery-electric city buses that serve the lines of one bus depot in or near Zurich (Section~\ref{sec:case}).
+The concrete case study is a fleet of battery-electric city buses that serve the lines of the garage Hardau of Verkehrsbetriebe Z\"urich (VBZ), the transport company of the city of Zurich (Section~\ref{sec:case}).
 It tracks three components of each bus: the traction battery, the tires and the inverter.
 \end{abstract}
 \tableofcontents
@@ -146,7 +146,13 @@ When a question is answered, its answer goes into the section that treats the to
     Long-lived components run over $C$ repetitions of the operating phase, with shared assignment and repairs and one copy of their states and replacements per repetition (Section~\ref{sec:cycles_reason}).
     The case study uses periods of one week, an operating phase of 52 weeks and $C = 10$ for the battery and the inverter.
     Is this construction, or an equivalent one, published under another name, for example as a nested or multi-level cyclic maintenance schedule?
-    How large is the model of the case study, and can Gurobi solve it?
+  \item \textbf{Gap of the case-study solve.}\phantomsection\label{sec:cs_gap}
+    The weekly instance of the case study has 132,080 binary variables.
+    After presolve, with the relaxation rows of Section~\ref{sec:impl_tightening}, it keeps about 280,000 to 320,000 columns and 480,000 to 540,000 rows (Euler runs of 14 Dec 2026).
+    With the relaxation rows and a cost tie-break between identical buses, Gurobi leaves the root node.
+    After 8 hours, the best schedule exceeds the bound by about 20\,\% of its own cost with the default settings of Gurobi, and by about 16\,\% (lowest 15.8\,\%) when the search puts more effort into finding schedules (Euler runs of 15 Dec 2026).
+    These runs find their best schedule at the root node; the search tree explores a few nodes per hour and finds no better schedule.
+    How can the gap be closed?
   \item \textbf{Tire regrooving.}
     Regrooving restores a fixed depth of tread, at most once per tread life.
     The repair laws $\text{ARD}_\infty$ and $\text{ARD}_1$ remove a fraction~$\rho$ of the damage, at any damage and any number of times.
@@ -167,6 +173,8 @@ When a question is answered, its answer goes into the section that treats the to
     If the design target counts hours of 10~km, an hour holds about 21.5 stops at the stop density of the lines, and the damage per km doubles (our computation).
     The semiconductor matters too: the 2026 drive of the eCitaro has silicon-carbide (SiC) inverters (Section~\ref{sec:cs_buses}).
     In one study of a car, the SiC modules took 19 to 62 times less damage per run of a drive cycle than a silicon IGBT (insulated-gate bipolar transistor) module (our computation from \cite[Tables~5.1--5.2]{Amirpour2025}).
+    The simulator of Section~\ref{sec:cs_simulation} gives, on line 83 in a spring week, a median damage of $0.9 \cdot 10^{-6}$ to $1.0 \cdot 10^{-5}$ per km, for a thermal resistance of the cooler of 0.063 to 0.22\,K/W per switch (Euler jobs 24867431--67, 14 Dec 2026).
+    The value 0.063\,K/W gives the damage of the instance; no measurement confirms it.
     What is the damage per stop of a bus inverter?
   \item \textbf{Battery repair efficiency~$\rho$.}
     The repair of a battery is a partial renewal: the change of some cells, modules or packs.
@@ -179,17 +187,6 @@ When a question is answered, its answer goes into the section that treats the to
     The families of Section~\ref{sec:cs_components} are our choices, and so is the calibration of their spread.
     No source gives the variance of the inverter increment.
     Which families and spreads fit field data?
-  \item \textbf{Data gaps of the simulation.}
-    Section~\ref{sec:data} lists what the open data do not give.
-    Which values replace them?
-    \begin{itemize}
-      \item \textbf{Vehicle parameters:} empty mass, drag area, rolling resistance, efficiency maps and HVAC power over temperature.
-      \item \textbf{Speed inside a segment:} only the stop times are public.
-      \item \textbf{Spread of the passenger load between single trips:} the VBZ data give yearly means.
-      \item \textbf{Meaning of the block identifier:} the meaning of the field \texttt{UMLAUF\_ID} of the Ist-Daten is taken from its name.
-        For lines 768 and 89 the number of identifiers on 1~Oct 2026 is about twice the vehicle estimate, so one identifier may cover only part of a day.
-      \item \textbf{Charging plan and pack temperature:} both are assumed, as no open data give them.
-    \end{itemize}
 \end{itemize}
 
 \subsection{Implementation}
@@ -206,7 +203,7 @@ When a question is answered, its answer goes into the section that treats the to
 
 \begin{itemize}
   \item \textbf{Test of the degradation laws.}
-    If the simulator uses the component coefficients of Section~\ref{sec:cs_components}, it tests the simplifications of the scheduling model, but not the coefficients or the degradation laws.
+    The simulator uses the laws and coefficients of the instance (user, 14 Dec 2026), so it tests the simplifications of the scheduling model, but not the coefficients or the degradation laws.
     That test needs operator data on real buses: states of health from the battery management system, tread depths, inverter temperatures and failures, and the state of health before and after a battery repair.
     Which operator can provide these data?
   \item \textbf{Regression of bus tire wear on route features.}
@@ -215,6 +212,8 @@ When a question is answered, its answer goes into the section that treats the to
   \item \textbf{Junction-temperature cycles of a city-bus inverter.}
     A 2016 article of the maker Semikron shows them in a figure, for its inverter driving a large city bus \cite{Backhaus2016}.
     The text gives no number, and the figure could not be retrieved (10~Nov 2026).
+    The simulator computes the cycles from the motor current and a thermal network of the module and the cooler (Section~\ref{sec:cs_simulation}).
+    On line 83, its median largest swing per block is 57 to 106\,K for the same range of cooler resistances (same jobs).
     What are the cycles?
 \end{itemize}
 
@@ -255,7 +254,7 @@ Two facts of the domain shape the relative importance of the components.
 \subsection{Motivating examples}
 
 The case study of Section~\ref{sec:case} is one realistic instance.
-The fleet is a set of battery-electric city buses that serve the lines of one bus depot in or near Zurich.
+The fleet is a set of battery-electric city buses that serve the lines of the garage Hardau of Verkehrsbetriebe Z\"urich (VBZ).
 The depot, its lines, their timetables, their road lengths and their height profiles are real, and they come from public data (Section~\ref{sec:data}).
 
 \begin{itemize}
@@ -311,12 +310,15 @@ Each point has a pointer to the section that treats it.
     A loop constraint makes the schedule repeatable (Section~\ref{sec:overview}).
   \item \textbf{Damage that missions cause.}
     A component is kept in the model if it satisfies the two criteria of Section~\ref{sec:ev_focus}: (C1) usage-driven degradation and (C2) operational significance.
+  \item \textbf{Calendar ageing of a tracked component.}
+    The calendar term accrues also on idle days and depot days.
+    The library adds it as an off-mission increment, and the case study does so for the battery (Section~\ref{sec:damage_dynamics}).
   \item \textbf{Electric vehicles.}
     The application is the fleet of battery-electric road vehicles, such as buses and cars (Section~\ref{sec:ev_focus}).
     The shortlist of components has six entries: the traction battery pack, the tires, the brake friction elements, the wheel bearings, the traction-motor insulation and the inverter and converter power modules.
   \item \textbf{Case study.}
     The case study tracks three components: the traction battery, the tires and the inverter.
-    It uses the lines of one bus depot in or near Zurich (Section~\ref{sec:case}).
+    It uses the lines of the VBZ garage Hardau in Zurich (Section~\ref{sec:case}).
 \end{itemize}
 
 \subsection{Out of scope}
@@ -327,11 +329,6 @@ The project leaves out the following points.
     Body corrosion, interior fittings, static low-voltage electronics and the 12-volt auxiliary battery satisfy~(C2) but not~(C1).
     Time-based overhaul outside the optimisation suits them best, so the model does not track their damage.
     Their fixed maintenance windows can still enter the model as exogenous availability constraints (Section~\ref{sec:ev_focus}).
-  \item \textbf{Calendar ageing.}
-    The calendar term accrues also on idle days and depot days.
-    Over short horizons it can be neglected.
-    Over long horizons the dynamics would need a small drift that does not depend on the activity (Section~\ref{sec:assumptions}).
-    The calendar ageing of the traction battery is the one borderline case.
   \item \textbf{Sudden failures.}
     Not every failure comes from accumulated damage.
     The damage-accumulation dynamics do not fully capture a mix of wear-out and sudden failures, for example of control and power boards (Section~\ref{sec:open_questions}).
@@ -1154,9 +1151,8 @@ So it serves as the reference instance of the abstract increment $\Delta D^{(j)}
     \end{itemize}
   \item \textbf{Calendar term.}
     The calendar term, by contrast, accrues also on idle days and depot days.
-    So the dynamics of Section~\ref{sec:overview}, which leave the state unchanged on such days, do \emph{not} capture it.
-    Over short horizons the calendar term can be neglected.
-    Over long horizons the dynamics~\eqref{eq:dyn_full} must be extended with a small drift that does not depend on the activity and is added to every case, idle days included.
+    The dynamics~\eqref{eq:dyn_full} add it on such days as the off-mission increment, and on a mission day it is part of the mission increment.
+    On the day of a repair or a replacement, no off-mission increment is added.
 \end{itemize}
 \end{examplebox}
 
@@ -1306,7 +1302,7 @@ Time-based overhaul outside the optimisation suits them best, so the model does 
 Their fixed maintenance windows can still enter the model as exogenous availability constraints.
 
 The calendar ageing of the traction battery is the one borderline case.
-The drift extension discussed in the worked example above handles it.
+The off-mission increment of the worked example above handles it.
 
 \subsubsection{Simulation tools for battery-electric bus fleets}
 \label{sec:sim_tools}
@@ -1448,6 +1444,7 @@ $D^{\mathrm{new}}_{i\ell}$ & Damage just after a replacement (known distribution
 \multicolumn{2}{@{}l}{\textit{Stochastic state}} \\
 $D_{i\ell k}$  & Random variable: damage of component $\ell$ of member $i$ on day $k$ \\
 $\Delta D_{i\ell k}^{(j)}$ & Random damage increment to component $\ell$ of member $i$ when mission $j$ is served on day $k$ \\
+$\Delta D^{\mathrm{off}}_{i\ell k}$ & Random off-mission increment (Section~\ref{sec:damage_dynamics}); zero by default \\
 $\xi_{i\ell k}$ & Tracked state of component $\ell$ of member $i$ on day $k$: the statistics of $D_{i\ell k}$ that certify its reliability and, under $\text{ARD}_1$, their anchors (Section~\ref{sec:loop_constraint}) \\
 \midrule
 \multicolumn{2}{@{}l}{\textit{Decision variables}} \\
@@ -1497,7 +1494,7 @@ A component on a depot day with
 \begin{equation}
   x^m_{i\ell k} = x^r_{i\ell k} = 0
 \end{equation}
-receives no intervention, and its damage does not change.
+receives no intervention, and its damage grows only by its off-mission increment, zero by default (Section~\ref{sec:damage_dynamics}).
 So, on a depot day, each component is repaired, replaced, or rests without an intervention, and exactly one of the three cases holds.
 
 
@@ -1510,7 +1507,9 @@ We write $\Delta D_{i\ell k}^{(j)}$ for the \emph{random damage increment} of co
 
 We assume that the distribution of each increment is known, from the degradation model of the component.
 It may depend on~$i$,~$\ell$,~$j$ and~$k$.
-On an idle day or a depot day, the component accumulates no damage.
+On an idle day, or a depot day without an intervention on the component, the damage grows by an \emph{off-mission increment} $\Delta D^{\mathrm{off}}_{i\ell k}$, zero by default.
+It stands for ageing that does not depend on the mission, for example the calendar fade of a battery.
+The formulation treats it like the increment of a mission (software specification, paragraph ``Off-mission increments'').
 
 On each day, exactly one of the following mutually exclusive cases applies to every component $(i,\ell)$:
 
@@ -1552,9 +1551,9 @@ On each day, exactly one of the following mutually exclusive cases applies to ev
     \end{equation}
 
   \item \textbf{Idle day, or depot day with no intervention on this component.}
-    The damage is unchanged:
+    The damage grows by the off-mission increment:
     \begin{equation}\label{eq:dyn_idle}
-      D_{i\ell k} \;=\; D_{i\ell,k-1}.
+      D_{i\ell k} \;=\; D_{i\ell,k-1} \;+\; \Delta D^{\mathrm{off}}_{i\ell k}.
     \end{equation}
 \end{enumerate}
 
@@ -1562,10 +1561,13 @@ Cases~(ii) and~(iii) are mutually exclusive: a component cannot be both repaired
 Both require a depot day ($x_{i0k}=1$).
 Since exactly one case applies on each day, one equation describes the dynamics:
 \begin{equation}\label{eq:dyn_full}
+\begin{split}
   D_{i\ell k} \;=\;
-    D_{i\ell,k-1}\bigl(1 - x^m_{i\ell k}\bigr)\bigl(1 - x^r_{i\ell k}\bigr) + \sum_{j=1}^{M} x_{ijk}\,\Delta D_{i\ell k}^{(j)}
+    & D_{i\ell,k-1}\bigl(1 - x^m_{i\ell k}\bigr)\bigl(1 - x^r_{i\ell k}\bigr) + \sum_{j=1}^{M} x_{ijk}\,\Delta D_{i\ell k}^{(j)}
     \;+\; \mathcal{R}\!\bigl(D_{i\ell,k-1},\,\rho_{i\ell}\bigr)\,x^m_{i\ell k}
-    \;+\; D^{\mathrm{new}}_{i\ell}\,x^r_{i\ell k},
+    \;+\; D^{\mathrm{new}}_{i\ell}\,x^r_{i\ell k} \\
+    & +\; \Delta D^{\mathrm{off}}_{i\ell k}\Bigl(1 - \sum_{j=1}^{M} x_{ijk}\Bigr)\bigl(1 - x^m_{i\ell k}\bigr)\bigl(1 - x^r_{i\ell k}\bigr),
+\end{split}
 \end{equation}
 with initial condition $D_{i\ell,0} = D^{\mathrm{start}}_{i\ell}$.
 
@@ -3747,20 +3749,12 @@ Used in Section~\ref{sec:damage_dynamics}.
 \end{assumption}
 
 \begin{assumption}\label{as:idle_days}
-\textbf{No damage on idle and depot days.}
-On an idle day or a depot day, a component accumulates no damage.
-The dynamics leave the state unchanged on such days.
-A part that ages with calendar time needs a separate term (Assumption~\ref{as:calendar}).
-Used in Section~\ref{sec:damage_dynamics}.
-\end{assumption}
-
-\begin{assumption}\label{as:calendar}
-\textbf{Calendar ageing is neglected.}
-The calendar term of the battery fade accrues also on idle days and depot days.
-Over short horizons it can be neglected.
-Over long horizons the dynamics would need a small drift that does not depend on the activity.
-Without the drift, the model underestimates the damage of a long horizon.
-Used in Section~\ref{sec:cs_components}.
+\textbf{Known off-mission increments.}
+On an idle day, or a depot day without an intervention, a component gains a known off-mission increment, zero by default.
+It does not depend on the mission.
+For the battery of the case study, it is the calendar fade of the period.
+If the true ageing on such days differs, for example because it depends on the state of charge in the garage, the tracked damage is wrong.
+Used in Sections~\ref{sec:damage_dynamics} and~\ref{sec:cs_components}.
 \end{assumption}
 
 \begin{assumption}\label{as:initial_replacement}
@@ -3885,7 +3879,7 @@ Used in Section~\ref{sec:cs_aim}.
 \begin{assumption}\label{as:lines_alone}
 \textbf{Each line is served alone.}
 The number of buses of a line is estimated with no bus on two lines in one day and with no reserve.
-Trolleybus lines are treated as lines of one battery-electric bus type.
+Trolleybus lines are treated as lines of battery-electric buses.
 If buses are shared between lines or kept in reserve, the demand $d_{jk}$ is different.
 Used in Section~\ref{sec:cs_depots}.
 \end{assumption}
@@ -3904,6 +3898,7 @@ Used in Section~\ref{sec:cs_components}.
 The Gamma law of the battery has the rate $\beta = 1/(c^2\tau)$, which matches the spread of the damage at the threshold.
 Before the threshold it overstates the spread, and the observed coefficient of variation $c$ overstates the spread under equal use.
 So the schedule is cautious.
+A calibrated instance uses $1/\beta = c^2\tau + \operatorname{Var}(W)/\mathbb{E}[W]$ per line and week, with $W$ the simulated increment of a mission week (Section~\ref{sec:cs_calibration}).
 Used in Section~\ref{sec:cs_components}.
 \end{assumption}
 
@@ -3954,7 +3949,7 @@ Repeating a mission tightens both ingredients: more executions sharpen $\widehat
 
 \subsection{Depots and lines}\label{sec:cs_depots}
 
-Three depots are candidates (Table~\ref{tab:cs_depots}).
+Three depots were compared, and the case study uses Hardau (Table~\ref{tab:cs_depots}; paragraph \emph{Choice of the case study} below).
 \begin{itemize}
   \item \textbf{Hardau and Hagenholz} are the two bus garages of VBZ in the city of Zurich~\cite{VBZ2026Depots}.
     Hardau includes a second hall, Herdern.
@@ -3969,7 +3964,8 @@ Battery-electric buses run today from these depots as follows.
     Line 768 has run Mercedes-Benz eCitaro G articulated buses (over 18\,m) since 2025.
     They have 550\,kWh usable, and they charge in the depot by a CCS (Combined Charging System) plug in about 4\,h~\cite{VBG2025Line768}.
     By difference, line 768 has six of them (our inference; VBG does not state it).
-  \item \textbf{VBZ.} VBZ has 59 battery-electric buses, built in 2022: 15 HESS lighTram 10 Plug (10.80\,m), 22 MAN Lion's City 12~E (480\,kWh) and 22 MAN Lion's City 18~E (640\,kWh), all charged in the depot~\cite{VBZ2025Batteriebusse}.
+  \item \textbf{VBZ.} VBZ has 65 battery-electric buses: 15 HESS lighTram 10 Plug (10.80\,m), 22 MAN Lion's City 12~E (480\,kWh) and 28 MAN Lion's City 18~E (640\,kWh), all charged in the depot~\cite{VBZ2025Batteriebusse}.
+    The VBZ page gives the year 2022 and 22 buses of the 18~E; its fleet numbers and the Swiss vehicle register give 28~\cite{ASTRA2026Stock}.
     VBZ uses them on neighbourhood and standard city lines~\cite{VBZ2026Elektromobilitaet}; the sources read do not say on which lines.
 \end{itemize}
 
@@ -4014,7 +4010,7 @@ The line features of Tables~\ref{tab:cs_depots}--\ref{tab:cs_lines_bassersdorf} 
 \end{itemize}
 \begin{table}[htbp]
 \centering
-\caption{The three candidate depots.
+\caption{The three depots compared.
 VBZ: Verkehrsbetriebe Z\"urich; VBG: Verkehrsbetriebe Glattal.
 The upper rows come from the operators~\cite{VBG2026Partner,VBG2026Fleet,VBZ2026Depots}.
 Lines measured: the lines that the operator lists for the depot and that have trips of that operator in the national timetable (Hardau: 24 of 26; Hagenholz: 8 of 9).
@@ -4132,7 +4128,7 @@ Sum & & & & & & 48 / 31 / 22 \\
     Hardau has busy lines through the centre, short neighbourhood lines, steep hill lines and 8 lines to suburban municipalities, but no rural line; 13 of its lines climb 100\,m or more.
     Hagenholz has one countryside line (743, to Maur) and one steep line (80).
   \item \textbf{Trolleybus lines.} Six Hardau lines are trolleybus lines (buses fed by an overhead wire), and the Hagenholz lines 69 and 80 are to become trolleybus lines~\cite{VBZ2026Depots}.
-    The case study treats them as lines for one battery-electric bus type.
+    The case study treats them as lines of battery-electric buses.
   \item \textbf{Size.} On a weekday, Bassersdorf needs 48 buses, Hagenholz 54 and Hardau 160 (our estimate).
     A model run at Hardau can take a subset of its 24 lines.
   \item \textbf{Data.} The same national timetable covers all three depots.
@@ -4258,8 +4254,9 @@ Types without a maker document read (for example Iveco, Ebusco, Yutong and the H
 \end{tabularx}
 \end{table}
 
-\paragraph{Recommendation.}
-We recommend the Mercedes-Benz eCitaro (12\,m) and the eCitaro G (18\,m, articulated).
+\paragraph{Choice.}
+The case study uses the VBZ battery-bus fleet (Section~\ref{sec:cs_depots}, paragraph \emph{Choice of the case study}).
+The data of the Mercedes-Benz eCitaro (12\,m) and the eCitaro G (18\,m, articulated) served the derivation of the component models of Section~\ref{sec:cs_components}, for the reasons below.
 \begin{itemize}
   \item \textbf{Battery data.} The eCitaro family has the most complete battery data of all types: chemistry, pack size and layout, cell maker and a cycle-life claim~\cite{DaimlerTruck2022eCitaro,DaimlerTruck2023eCitaro}\cite[p.~10]{Daimler2026eCitaro}.
   \item \textbf{Tire inputs.} The data sheet gives the tire size, the gross mass and the axle loads~\cite[pp.~4,~9]{Daimler2026eCitaro}.
@@ -4271,7 +4268,7 @@ We recommend the Mercedes-Benz eCitaro (12\,m) and the eCitaro G (18\,m, articul
 \end{itemize}
 The Solaris Urbino 12 electric is the alternative for 12\,m if a measured energy use and a named inverter maker (Medcom) matter more than the cell maker and the battery-life statements~\cite[p.~11]{Tschakert2020}.
 
-\paragraph{Data of the recommended types.}
+\paragraph{Data of the eCitaro types.}
 \begin{itemize}
   \item \textbf{Empty mass.} The Swiss vehicle register, state of 1 Nov 2026, gives a registered empty mass of 13,450--15,250\,kg for 211 eCitaro buses and 19,650--22,100\,kg for 163 eCitaro G buses~\cite{ASTRA2026Stock}.
     This mass includes a driver of 75\,kg~\cite[Art.~7 para.~1]{VTS2026}, so the bus alone is 75\,kg lighter.
@@ -4304,8 +4301,9 @@ The energy was measured at the battery output; it covers traction and air condit
 \end{itemize}
 The test covers one bus, it is not peer-reviewed, and the magazine describes the method only briefly.
 
-\paragraph{The VBZ fleet as the local alternative.}
-If the case study uses a VBZ garage, the local battery-electric types are the MAN Lion's City 12~E and 18~E (Section~\ref{sec:cs_depots}).
+\paragraph{The VBZ fleet of the case study.}
+The case study uses the VBZ garage Hardau, so its battery-electric types are the HESS lighTram 10 Plug and the MAN Lion's City 12~E and 18~E (Section~\ref{sec:cs_depots}).
+The MAN types are described below.
 \begin{itemize}
   \item \textbf{Empty mass.} The register gives 14,570--15,100\,kg for 42 Lion's City 12~E and 21,950--22,600\,kg for 32 Lion's City 18~E~\cite{ASTRA2026Stock}.
   \item \textbf{Battery.} Each pack holds 12 exchangeable modules; the 12~E carries 4 to 6 packs, the 18~E 6 to 8~\cite[pp.~9--10]{MAN2026LionsCityE}.
@@ -4316,10 +4314,12 @@ If the case study uses a VBZ garage, the local battery-electric types are the MA
 
 \subsection{Simulation data and gaps}
 
-The data below feed the proposed simulation chain of Section~\ref{sec:cs_simulation}.
+The data below feed the simulation chain of Section~\ref{sec:cs_simulation}.
 \paragraph{Data.}
-Table~\ref{tab:cs_sim_data} lists the inputs of the chain.
-The operation of the buses can be simulated with public data, for the VBZ garages and for the VBG lines.
+The simulator takes the blocks, the road links with their grades and traffic lights, and the travel and dwell times from the Zurich digital twin, under a data agreement of 2 Dec 2026.
+It takes the passenger loads from the VBZ counts of 2025 \cite{VBZFahrgast2025}, and the air temperature from the weekly means of the instance.
+Table~\ref{tab:cs_sim_data} lists the public data for such a simulation.
+The operation of the buses can also be simulated with public data alone, for the VBZ garages and for the VBG lines.
 Timetable, road shapes, elevation, measured running times, blocks and air temperature are open, and each was confirmed by download.
 The ZVV timetable in GTFS contains road shapes for every trip, with about one million points and their distance along the road \cite{ZVV2026GTFS}.
 Passenger loads are open for VBZ lines only \cite{VBZFahrgast2025}.
@@ -4327,7 +4327,8 @@ The parameters of the bus and the real condition of its components are not publi
 
 \begin{table}[htbp]
 \centering
-\caption{Inputs of the simulation chain and their public sources.
+\caption{Public data for a simulation of the bus operation, and their sources.
+The simulator of the case study uses the passenger loads, the air temperature, the vehicle parameters and the charger data of this table; it takes the other data of the operation from the Zurich digital twin (Section~\ref{sec:cs_simulation}).
 ``Confirmed'' means downloaded, in whole or in part, and counted, on 10~Nov 2026.
 VBZ: Verkehrsbetriebe Z\"urich. VBG: Verkehrsbetriebe Glattal. ZVV: Z\"urcher Verkehrsverbund. GTFS: General Transit Feed Specification.
 CC0: Creative Commons Zero, a dedication to the public domain. CC BY: Creative Commons Attribution. ODbL: Open Database License.
@@ -4354,25 +4355,21 @@ Condition of the components (SOH, tread depth, inverter failures) & no public da
 \end{tabularx}
 \end{table}
 
-\paragraph{Gaps and how to estimate them.}
+\paragraph{Gaps and how they are filled.}
 \begin{itemize}
-  \item \textbf{Vehicle parameters.} Empty mass, drag area, rolling resistance, efficiency maps and HVAC power over temperature set the energy per km.
-    Estimate them from the maker data and registered masses of Section~\ref{sec:cs_buses}.
-    Check them against the energy split that Konzept et al.\ measured on VBZ buses: 57.07~kWh for the drivetrain and 11.98~kWh for the auxiliaries on the 44~km round trip \cite[Table~1]{Konzept2025}.
-  \item \textbf{Speed inside a segment.} Only the stop times are public.
-    Konzept et al.\ used operator telemetry, which is not public \cite[Sect.~1.2]{Konzept2025}.
-    Build synthetic drive cycles (step~4) and check the energy per km against the published values.
-  \item \textbf{Passenger loads of the VBG lines.} No open data exist at stop level.
-    Our proposal: scale the load profile of a similar VBZ line.
+  \item \textbf{Vehicle parameters.} Drag area, rolling resistance, efficiencies, motor data and auxiliary power set the energy per km.
+    The record \nolinkurl{case_study/vehicle_parameters.md} of the project repository gives them for each of the three VBZ types, from maker data, registered masses and published measurements; the empty masses are those of Section~\ref{sec:cs_buses}.
+    The energy split that Konzept et al.\ measured on a VBZ bus is the reference of the check: 57.07~kWh for the drivetrain and 11.98~kWh for the auxiliaries on the 44~km round trip \cite[Table~1]{Konzept2025}.
+  \item \textbf{Speed inside a segment.} Only the stop times are public, and Konzept et al.\ used operator telemetry, which is not public \cite[Sect.~1.2]{Konzept2025}.
+    The simulator takes the driving time of each link from the Zurich digital twin, and SUMO drives the bus over the links (Table~\ref{tab:cs_sim_chain}, steps 3 and 4).
   \item \textbf{Spread of the load between single trips.} The VBZ data give yearly means of single trips, computed from counters in about 20\,\% of the vehicles \cite{VBZFahrgast2025}.
-    Our proposal: draw the load around the mean, for example with Poisson boardings; no source read gives the spread.
-  \item \textbf{Meaning of the block identifier.} The meaning of the field \texttt{UMLAUF\_ID} of the Ist-Daten is taken from its name.
-    On 10~Nov 2026, the platform opentransportdata.swiss could not be reached from the project's workstation, so its documentation of the Ist-Daten was not read.
-    Its archive host served the monthly files \cite{IstDaten2026}.
-    For lines 759, 787 and 31, the number of block identifiers on 1~Oct 2026 equals the vehicle estimate of Section~\ref{sec:cs_depots}; for lines 768 and 89 it is about twice that estimate.
-    So one identifier may cover only part of a day.
-  \item \textbf{Charging plan and pack temperature.} Our proposal: charge at the nominal power from arrival until full, or with the ``balanced'' strategy of SimBA \cite{SimBA2026}.
-    Assume a pack temperature near 25~$^\circ$C, and add a seasonal case.
+    A random factor per departure scales the mean load: a Gamma law with mean~$1$ and squared coefficient of variation $\sigma^2 + 1/\bar n$, with $\sigma = 0.25$ and $\bar n$ the mean load of the departure (user, 14 Dec 2026).
+    The term $1/\bar n$ gives a nearly empty bus the larger relative spread of a count.
+    The record \nolinkurl{case_study/demand_spread.md} of the project repository gives the published spreads behind $\sigma$: a day-to-day coefficient of variation of about 0.3 for one trip.
+  \item \textbf{Blocks.} The simulator chains the departures of the twin into blocks (Table~\ref{tab:cs_sim_chain}, step~1), so it does not use the block identifier of the Ist-Daten.
+  \item \textbf{Charging plan.} The bus charges in the depot at 150\,kW back to full, and at a terminus only where its line has a charger.
+  \item \textbf{Pack temperature.} The pack is at 25~$^\circ$C in a mission week.
+    In a depot or idle week it is at the air temperature, but at least 10~$^\circ$C in the garage, as in the instance (Section~\ref{sec:cs_components}).
   \item \textbf{Condition of the components.} Without operator data, the simulation cannot test the degradation laws (see below).
 \end{itemize}
 
@@ -4423,15 +4420,20 @@ With the cost parameters of Table~\ref{tab:notation_evs}, the abstract objective
 The first three terms are weighted sums over the planning horizon.
 The first term counts depot days, and the second grows with the damage that each repair removes.
 The third term counts replacements, and the last one penalises the largest aggregate expected damage through~$u$ (see~\eqref{eq:u_def}).
+Equation~\eqref{eq:objective_evs} is written in the total mode of Table~\ref{tab:objective_modes}.
+The case study uses the evaluation total, with $E = H_1 + C_{\max} H_2$ and $C_{\max}$ the largest number of cycles of a component (user, 14 Dec 2026).
+With $H_1 = 13$, $H_2 = 52$ and $C_{\max} = 10$, this gives $E = 533$ weeks: the transitory phase counts once, and the operating phase ten times.
+At a component with $C$ cycles, the repair and replacement terms of an operating period are the mean over its cycles (Section~\ref{sec:cycles_reason}).
 
 \subsection{Case study: battery-electric city buses in Zurich}
 \label{sec:case_study}
 
 This subsection sets up one realistic instance of the problem of Section~\ref{sec:overview}, in the form of Section~\ref{sec:evs}.
-The fleet is a set of battery-electric city buses (buses that run on their traction battery only) that serve the lines of one bus depot in or near Zurich.
+The fleet is a set of battery-electric city buses (buses that run on their traction battery only) that serve the lines of the VBZ garage Hardau.
 The depot, its lines, their timetables, their road lengths and their height profiles are real, and they come from public data.
-The bus types are real types in Swiss service, with their registered masses and the public data of their makers.
-The rest is assumed: one bus type serves every line of the depot, and the number of buses per line and the component coefficients are estimates (Sections~\ref{sec:cs_depots} and~\ref{sec:cs_components}).
+The bus types are the three types of the VBZ battery-bus fleet, with their registered masses and the public data of their makers.
+Each line takes the types whose capacity covers its peak load (Section~\ref{sec:cs_depots}).
+The rest is assumed: the number of buses per line and the component coefficients are estimates (Sections~\ref{sec:cs_depots} and~\ref{sec:cs_components}).
 
 \subsubsection{Aim and setting}\label{sec:cs_aim}
 
@@ -4444,17 +4446,19 @@ The rest is assumed: one bus type serves every line of the depot, and the number
   \item \textbf{Missions.} A mission~$j$ is a bus line.
     In period~$k$, line~$j$ needs $d_{jk}$ buses in service, and the coverage row~\eqref{eq:mission_coverage} assigns exactly that many.
     We estimate $d_{jk}$ from the timetable, for a weekday, a Saturday and a Sunday (Section~\ref{sec:cs_depots}).
+    In the weekly instance, $d_{jk}$ is the weekday demand, and the increment of a week counts the km of five weekdays, a Saturday and a Sunday.
   \item \textbf{Period.} Section~\ref{sec:overview} calls the time step~$k$ a day.
     In the case study the length of a period is not fixed: it can be a day, a week or a month.
+    The weekly instance uses one week.
     So every rate is given per physical unit (km, kWh, stop, day).
     The increment of a period is the rate times the amount of that unit in the period.
     For example, a tire wear rate per 1,000\,km and the km that a bus runs on its line in one week give the wear increment of that week.
-  \item \textbf{Bus type and place.} The bus type is decoupled from the place.
-    Realistic bus types, in service anywhere, run on the real lines of a real depot.
-    So the depot need not run that type today.
-    For example, the Mercedes-Benz eCitaro of Section~\ref{sec:cs_buses} can serve the lines of a garage of Verkehrsbetriebe Z\"urich (VBZ, the transport company of the city of Zurich), although VBZ runs other types.
-  \item \textbf{Public data only.} Every input comes from public data: timetables, road geometry, heights, the Swiss vehicle register, data sheets of the makers and publications of the operators.
-    The case study uses no internal data of an operator.
+  \item \textbf{Bus type and place.} The model decouples the bus type from the place.
+    Realistic bus types, in service anywhere, can run on the real lines of a real depot, so the depot need not run that type today.
+    The case study uses the types that Verkehrsbetriebe Z\"urich (VBZ, the transport company of the city of Zurich) runs from Hardau.
+    The data of the Mercedes-Benz eCitaro of Section~\ref{sec:cs_buses} served the derivation of the component models.
+  \item \textbf{Public data, and one confidential source.} The scheduling instance uses public data only: timetables, road geometry, heights, the Swiss vehicle register, data sheets of the makers and publications of the operators.
+    The simulator also reads the Zurich digital twin under a data agreement of 2 Dec 2026; the twin's data, and everything derived from them, stay confidential (Section~\ref{sec:cs_simulation}).
 \end{itemize}
 
 \subsubsection{Maintenance of the battery}
@@ -4590,6 +4594,8 @@ The line features come from Table~\ref{tab:cs_lines_hardau}, and those of the ca
 Three symbols are common to all components: $L_{jk}$, the km that one bus runs on line~$j$ in period~$k$; $t_k$, the number of days of period~$k$; and $s_j$, the stops per km of line~$j$.
 The worked values are for one weekday on line 31, a hilly main line, and on line 83, a flat line.
 A value derived by the project is marked ``our estimate'' or ``our computation''.
+The instance of the case study applies these models to each of the three VBZ types, with five cells per bus: the battery, the inverter, the tires of the steer axle and the tires of up to two drive axles.
+Its values per type are in the records \nolinkurl{case_study/instance_design.md}, \nolinkurl{types_battery.md}, \nolinkurl{types_inverter.md} and \nolinkurl{types_tires.md} of the project repository.
 
 \paragraph{Traction battery.}
 \begin{itemize}
@@ -4602,6 +4608,7 @@ A value derived by the project is marked ``our estimate'' or ``our computation''
     Gamma, with one rate~$\beta$ per cell.
     The true fade is monotone, and Gamma increments are non-negative.
     A Gamma increment has variance $\mu/\beta$, so one~$\beta$ fits every line and every period length.
+    A calibrated instance uses one rate per line and week, $1/\beta = c^2\tau + \operatorname{Var}(W)/\mathbb{E}[W]$, which adds the spread of the operation (Section~\ref{sec:cs_calibration}).
     We set $\beta = 1/(c^2\tau)$, which matches the spread $c\tau$ of the damage at the threshold, where the reliability row binds; before the threshold it overstates the spread.
     The only fleet spread found is a coefficient of variation $c = 1.19/4.06 = 0.29$ of the yearly SOH loss over 110 trolleybuses~\cite[Table~9, p.~21]{Malozyomov2026trolleybus}.
     So $\beta = 1/(0.29^2 \cdot 0.20) \approx 60$ (our computation).
@@ -4616,6 +4623,7 @@ A value derived by the project is marked ``our estimate'' or ``our computation''
     \begin{itemize}
       \item $c_{\mathrm{cal}}$ is the calendar fade per day, and $k_{\mathrm{EFC}}$ the fade per equivalent full cycle (EFC: charge throughput over the nominal capacity).
       \item $e_j$ is the energy per km drawn from the battery; $E_{\mathrm{nom}} = 264$\,kWh is the nominal energy of the line-759 buses (Section~\ref{sec:cs_depots}).
+        The instance uses $E_{\mathrm{nom}} = 333$, $480$ and $640$\,kWh for the HESS, the MAN 12\,E and the MAN 18\,E.
       \item $\theta_j$ is the mean absolute grade of the round trip, in percent: the ascent plus the descent of both directions over their length.
       \item $v_j$ is the mean speed in km/h, and $P_{\mathrm{HVAC}}$ the mean power of heating, ventilation and air conditioning (HVAC) in kW.
     \end{itemize}
@@ -4624,6 +4632,7 @@ A value derived by the project is marked ``our estimate'' or ``our computation''
       \item $c_{\mathrm{cal}}$ and $k_{\mathrm{EFC}}$ are marginal rates of the fade models of a large LFP (lithium iron phosphate) cell and of an NMC cell that NREL (the US National Renewable Energy Laboratory) publishes as code~\cite{BLASTLite}.
         They hold at 25\,$^\circ$C, the temperature at which the eCitaro keeps its cells~\cite{DaimlerTruck2022eCitaro}.
         The maker's claim of 4,000 cycles~\cite{DaimlerTruck2022eCitaro} gives $5 \cdot 10^{-5}$ per cycle, calendar fade included.
+        The instance uses $c_{\mathrm{cal}} = 2.3 \cdot 10^{-5}$ per day for NMC and $1.0 \cdot 10^{-5}$ for LFP, and $k_{\mathrm{EFC}}$ by the depth of discharge: for NMC from $2.5 \cdot 10^{-5}$ at a depth of 0.4 to $5.1 \cdot 10^{-5}$ at 0.8, for LFP $4.0 \cdot 10^{-5}$ (record \nolinkurl{case_study/types_battery.md}).
       \item $e_0$ and $k_\theta$ fit two Zurich lines of the VBZ trial bus: about 0.74\,kWh/km at a mean gradient of 1.2\% and 0.91\,kWh/km at 3.8\% (chart values read by us)~\cite[p.~35]{VBZ2019}.
       \item $P_{\mathrm{HVAC}} = 4.8$\,kW is an average auxiliary power of 8\,kW~\cite[Sec.~4.1]{Gohlich2018} less 40\%: with its heat pump, the eCitaro needs about 40\% less HVAC energy than the diesel Citaro~\cite{DaimlerTruck2023eCitaro}.
         The VBZ trial bus heated with diesel fuel, so $P_{\mathrm{HVAC}}$ comes on top of the fit.
@@ -4635,7 +4644,8 @@ A value derived by the project is marked ``our estimate'' or ``our computation''
     At these rates $\tau = 0.20$ comes after about 8.1 years on line 31 and 11.6 years on line 83: at or above the makers' expected 6--8 years~\cite[p.~28]{Kollegger2020mountain}, and inside the probable 8--12 years in Thuringia~\cite[p.~10]{ThEGA2025}.
   \item \textbf{Limits of the increment.}
     The energy fit rests on two Zurich lines of one lighter 12\,m bus with a diesel heater~\cite[p.~35]{VBZ2019}, so $k_\theta$ is an order of magnitude (our reading).
-    On depot and idle periods the library adds the off-mission increment, here $t_k\,c_{\mathrm{cal}}$, the calendar fade of the period (software specification, paragraph ``Off-mission increments''); the cycle term is zero there.
+    On depot and idle periods the library adds the off-mission increment, here $t_k\,c_{\mathrm{cal}}\,f_{\mathrm{cal}}(\max(T_k, 10\,^\circ\mathrm{C}))$, the calendar fade of the period (software specification, paragraph ``Off-mission increments''); the cycle term is zero there.
+    Here $T_k$ is the mean air temperature of period~$k$, the garage keeps a parked bus at 10~$^\circ$C or more (our estimate), and $f_{\mathrm{cal}}$ is the factor of the calendar fade over its value at 25~$^\circ$C (record \nolinkurl{case_study/types_battery.md}).
     The eCitaro G of line 768 needs its own $e_0$, $k_\theta$ and $E_{\mathrm{nom}} = 550$\,kWh usable; no source read gives its energy use.
   \item \textbf{Repair.}
     A change of some packs or modules.
@@ -4662,7 +4672,8 @@ A value derived by the project is marked ``our estimate'' or ``our computation''
 \end{itemize}
 
 \paragraph{Tires.}
-Each bus has two tire cells: the steer axle with $n = 2$ tires and the drive axle with $n = 4$ tires (twin rear tires, as in the fleet that gives the wear rates~\cite[Sec.~2]{Giechaskiel2026bus}).
+Each bus has one tire cell per axle: the steer axle with $n = 2$ tires and one or two drive axles with $n = 4$ tires each (twin rear tires, as in the fleet that gives the wear rates~\cite[Sec.~2]{Giechaskiel2026bus}).
+The MAN 18\,E has two drive axles, with retreads and $\tau = 17.0$\,mm (our estimate; record \nolinkurl{case_study/types_tires.md}).
 \begin{itemize}
   \item \textbf{Damage and threshold.}
     The damage is the tread depth lost in the main grooves, in mm, at the worst groove~\cite[Sec.~2]{Giechaskiel2026bus}.
@@ -4723,7 +4734,8 @@ Each bus has two tire cells: the steer axle with $n = 2$ tires and the drive axl
     The reference is an inverter of the Semikron SKAI~2~HV family: insulated-gate bipolar transistors (IGBT) with sintered chips and aluminium--copper bonds, up to 800\,V DC~\cite{SemikronSKAI2HV}.
     Its maker publishes a power-cycling model for this chip technology~\cite[Table~3]{Wintrich2024} and a design target for traction inverters of heavy-duty vehicles~\cite{Backhaus2019}.
     More than 50,000 inverters of this family run in Chinese city buses~\cite{Backhaus2020}.
-    No source read names a bus model with this inverter, so the case-study bus is a composite: this inverter in an eCitaro.
+    No source read names a bus model with this inverter.
+    The instance gives it to the two MAN types; the HESS buses get a SiC inverter, with the factor 0.33 on $N_f$ below and $\tau = 0.395$, from Eq.~\eqref{eq:cs_inv_tau} with $k = 3$ (our assumption, Section~\ref{sec:cs_depots}, paragraph \emph{Choice of the case study}).
   \item \textbf{Damage.}
     The damage is the Miner sum $D = \sum_i n_i/N_{f,i}$ over the cycles of the junction-temperature swing~$\Delta T_j$, for the chip with the largest sum.
     $N_f$ is the maker's life curve at 15\% failure probability, with the end of life at a 20\% rise of the forward voltage~\cite[Sec.~1.2]{Wintrich2024}:
@@ -4848,6 +4860,7 @@ The loop constraint needs every component that gains damage in the operating pha
 \caption{Parameters of the three component models.
 Values without a citation are our estimate or our computation (Section~\ref{sec:cs_components}).
 Weekday values are for one 12\,m bus on line 31 / line 83.
+The instance uses the values of each VBZ type (records \nolinkurl{case_study/instance_design.md} and \nolinkurl{types_*.md} of the project repository).
 SOH: state of health; EOL: end of life; EFC: equivalent full cycle; HVAC: heating, ventilation and air conditioning; $c$: coefficient of variation; $k$: Weibull shape of module life.}
 \label{tab:cs_parameters}
 \small
@@ -4867,7 +4880,7 @@ Threshold $\tau$
 Model in the library
   & Gamma, $\beta = 60$
   & inverse Gaussian, $\eta = 0.09$; or Gamma, $\beta = 0.635$ / $0.604$ per mm
-  & rainflow, Hoeffding; support $b = 1.725\,\mu$ \\[2pt]
+  & rainflow, Chernoff row (tangent of the Hoeffding row); support $b = 1.725\,\mu$ \\[2pt]
 Spread
   & $c = 0.29$ between buses~\cite[Table~9]{Malozyomov2026trolleybus}
   & $c = 0.30$ within a set, $0.19$ between sets~\cite[p.~6]{Giechaskiel2026bus}
@@ -4992,18 +5005,21 @@ So the tracked values, and the costs computed from them, are upper bounds on the
 
 \subsection{Baselines}
 
-The project has one baseline in the library and one proposed baseline.
+The project has one baseline in the library, one baseline of the case study and one proposed baseline.
 \begin{itemize}
   \item \textbf{Greedy heuristic.} The library builds a schedule with a greedy heuristic (Section~\ref{sec:impl_warm}).
     The heuristic tries to satisfy the rows of the model and does not try to give a low cost.
-    Its schedule is the reference for the schedule of the solver.
+    On the weekly instance of the case study it gives no feasible schedule: its schedule breaks the loop rows.
+  \item \textbf{Depot rotation.} For the case study, a periodic depot rotation gives a feasible schedule (script \nolinkurl{case_study/scripts/instance/rotation_start.py} of the project repository).
+    Each bus visits the depot two to four times a year, on fixed weeks, and a minimum-cost assignment per week gives the missions.
+    It is the warm start and the reference of the solves: on the weekly instance it costs 16,014,570~EUR over the evaluation horizon of 533 weeks.
   \item \textbf{Condition-based threshold policies.} A research direction is to compare the schedules of the formulation with simple condition-based threshold policies, which repair or replace a component when its state passes a threshold.
     This subsection will define these policies and will compare their cost and their failure probability with those of the formulation.
 \end{itemize}
 
 \subsection{Evidence so far}
 
-Three checks give evidence on the formulation and on the data of the case study.
+Four checks give evidence on the formulation and on the data of the case study.
 
 \paragraph{Exhaustive check of the loop rows.}
 A check of all schedules of 42 small test fleets (176\,912 schedules; 8 Nov 2026) compared the rows with the repeated exact trajectory.
@@ -5044,6 +5060,12 @@ So Cantelli, the simplest bound, can compete with Bernstein only for short accum
   \item \textbf{Hardau.} Our weekday estimate, 160 buses, lies below the about 180 vehicles that VBZ states for the garage~\cite{VBZ2026Depots}.
 \end{itemize}
 
+\paragraph{Simulator check.}
+The simulator of Section~\ref{sec:cs_simulation} validated two depot-rotation schedules: the weekly instance (65 buses, eight lines) and an instance of line 83 alone (14 buses).
+In 1,000 runs, no component passed its risk level in any week (Euler jobs 24871460--96, 14 Dec 2026).
+For the weekly instance, the largest share of failed units was 0.00085 for the battery (level 0.001) and 0.00088 for the inverter (level 0.011).
+These results inherit the limits of the simulator (Section~\ref{sec:cs_calibration}).
+
 \subsection{Validation and simulation}
 
 The validators of the library check a schedule against its input and its model.
@@ -5067,59 +5089,62 @@ It then counts how often a component passes its limit and compares the count wit
 
 Section~\ref{sec:literature} reviews the simulation tools, and Section~\ref{sec:data} gives the data of the simulation.
 
-\paragraph{Proposed chain.}
-Our proposal is to write the chain in our own Python code.
-It takes the physics from published practice \cite{Heide2025,Konzept2025} and the battery fade from BLAST-Lite \cite{BLASTLite}.
+\paragraph{Simulation chain.}
+The chain is our own Python code, the package \texttt{simulator/} of the project repository.
+It takes the operation from the Zurich digital twin and SUMO, the physics from published practice \cite{Heide2025,Konzept2025}, and the degradation laws of the instance (user, 14 Dec 2026).
+The Zurich digital twin is a calibrated simulation of the transport network of Zurich.
+The project reads it under a data agreement of 2 Dec 2026, and the twin's data and everything derived from them stay confidential.
 \begin{itemize}
   \item \textbf{Ageing needs own code.} No tool read ages tires or inverters or draws failures.
-  \item \textbf{Few inputs.} Each bus and day needs only its trips, distances, stops, grades, loads and temperatures.
-  \item \textbf{Measured times.} Measured stop times exist for almost all trips.
-    On line 759, 3,512 of the 3,599 arrivals of 1~October 2026 carry the status of a measured time \cite{IstDaten2026}.
-    So a traffic simulation is not needed for realistic running times.
+  \item \textbf{Operation from the twin.} The twin gives the departures of one weekday, the road links with the heights of their ends, the links with traffic lights, and the times of a calibrated run.
+    So the chain needs no measured stop times and no own estimate of the blocks.
+  \item \textbf{Drive cycles from SUMO.} The twin moves its buses link by link and adds the delays as time.
+    SUMO drives every bus second by second, with the acceleration and braking of a city bus, stops at the lights, and lower speeds where the twin shows congestion.
+    Ten seeds of SUMO give ten traces of every block.
 \end{itemize}
-SUMO stays an optional check of the speed profiles under traffic.
 Traffic matters: in Transit-Gym, the energy rate of an electric bus on one trip changed by a factor of about~2.3 between the original background traffic and a demand 20\,\% lower \cite[Table~I]{Sun2021}.
-Table~\ref{tab:cs_sim_chain} gives the chain step by step.
+Table~\ref{tab:cs_sim_chain} gives the chain step by step; the simulator specification \texttt{spec/simulator\_spec.tex} states it in full.
+Steps 5 to 7 run for every block, every bus type that may serve the line, every seed of step~4 and each of the 52 weekly air temperatures of the instance.
 For example, a bus that serves one line for a week and then another line gets the blocks, speeds and loads of each line in turn.
 
 \begin{table}[htbp]
 \centering
-\caption{Proposed simulation chain (our proposal).
-Bus-day: the operation of one bus on one day. Block (German \emph{Umlauf}): the sequence of trips that one bus serves in one day.
+\caption{Simulation chain (our code).
+Block (German \emph{Umlauf}): the sequence of trips that one bus serves in one day.
 Drive cycle: speed and grade over time, second by second. SOC: state of charge. HVAC: heating, ventilation and air conditioning.
 Junction temperature: the temperature of the semiconductor chip.}
 \label{tab:cs_sim_chain}
 \small
 \setlength{\tabcolsep}{4pt}
-\begin{tabularx}{\linewidth}{@{}>{\hsize=0.523\hsize\raggedright\arraybackslash}X>{\hsize=1.671\hsize\raggedright\arraybackslash}X>{\hsize=0.805\hsize\raggedright\arraybackslash}X@{}}
+\begin{tabularx}{\linewidth}{@{}>{\hsize=0.560\hsize\raggedright\arraybackslash}X>{\hsize=1.840\hsize\raggedright\arraybackslash}X>{\hsize=0.600\hsize\raggedright\arraybackslash}X@{}}
 \toprule
 \rowcolor{headgrey}
 \textbf{Step} & \textbf{What it does} & \textbf{Tool and data} \\
 \midrule
-1. Bus-days & For each period and bus, take the line from the schedule. For each day, draw one block of that line and day type (weekday, Saturday, Sunday). & own code; blocks from \cite{IstDaten2026} or from the vehicle estimate of Section~\ref{sec:cs_depots} \\
-2. Segments & Split each trip into stop-to-stop segments with length and grade profile. & own code; road shapes \cite{ZVV2026GTFS}; heights \cite{Swisstopo2026Profile} \\
-3. Travel times & Draw the time of each segment and each stop from the measured times of the same segment, line, hour and day type. & own code; \cite{VBZSollIst2023,IstDaten2026} \\
-4. Drive cycle & Build accelerate, cruise and brake phases that cover the segment in the drawn time. As an option, add stops at traffic signals. & own code; signals \cite{OSMOverpass2026}; SUMO as a check \\
-5. Energy, power & Rolling, air, grade and inertia forces; drive and recuperation efficiency; HVAC power from the air temperature; constant auxiliaries. Mass: empty mass plus 68~kg per passenger \cite[Sect.~3.3.2]{Heide2025}. & own code with the equations of \cite[Eqs.~1--2]{Konzept2025}, or FASTSim; loads \cite{VBZFahrgast2025}; temperature \cite{MeteoSwissSMN2026} \\
-6. SOC, charging & Integrate the battery power over the day. Add depot charging, and terminus charging where it exists. Flag a block whose SOC falls below a minimum. & own code; SimBA or eflips-X as alternatives \\
-7a. Battery & Capacity fade from the SOC and temperature series of each day. & BLAST-Lite, cell model scaled to the pack \\
-7b. Tires & Tread wear per second from the slip energy (force squared over normal load), scaled so that the fleet mean equals the wear rate of Section~\ref{sec:cs_components}. & own code \\
-7c. Inverter & Phase current, then junction temperature, rainflow count and Miner sum with the power-cycling model of Section~\ref{sec:cs_components}. & own code \\
-8. Failures & For each bus, draw a fade-rate factor (battery), a wear-rate factor (tires) and a module strength (inverter, Weibull law). A component fails when its damage passes its limit. Apply the planned repairs and replacements with their repair laws. A failure before the planned action is a violation. & own code \\
-9. Monte Carlo & Repeat steps 3 to 8, for example 1,000 times, with a weather year drawn from the hourly records since 1980. Count, for each component and period, how often the limit is passed, and compare the share with~$\varepsilon$. & own code; \cite{MeteoSwissSMN2026} \\
+1. Blocks & Chain the departures of the line on the twin's weekday into blocks: a bus takes the next departure at its terminus, after a least layover. & own code; twin \\
+2. Segments & Split each route into the twin's road links, with length, free speed, traffic light and grade. & own code; twin \\
+3. Travel times & Take the driving time of each link, per hour, and the dwell time at each stop from the twin's calibrated run. & own code; twin \\
+4. Drive cycle & Drive every bus alone in SUMO, one second per step: service acceleration and braking, lights at the twin's light links, lower speeds on congested links, holding at stops. Ten seeds give ten traces of a block. & SUMO 1.22 \\
+5. Energy, power & Rolling, air, grade and inertia forces; drive and recuperation efficiency and power caps; HVAC power from the air temperature; constant auxiliaries; runs to and from the depot. Mass: empty mass plus 68~kg per passenger \cite[Sect.~3.3.2]{Heide2025}; VBZ load per stop and hour, times a random factor per departure. & own code; \cite[Eqs.~1--2]{Konzept2025}; loads \cite{VBZFahrgast2025} \\
+6. SOC, charging & Integrate the battery power over the block; charge in the depot back to full, and at a terminus with a charger. Split a block longer than the range; flag a block whose SOC falls below a minimum. & own code \\
+7a. Battery & Rainflow count of the SOC series; cycle fade by the depth of each cycle, and calendar fade, with the law of the instance (user, 14 Dec 2026). & own code \\
+7b. Tires & Tread wear per second from the slip energy (force squared over normal load), scaled to the wear rate of Section~\ref{sec:cs_components}. & own code \\
+7c. Inverter & Motor current, losses, junction temperature from a thermal network, rainflow count and Miner sum with the power-cycling model of Section~\ref{sec:cs_components}. & own code \\
+8. Failures & Follow each bus of a schedule day by day; each day of a mission week draws a block and a seed. Draw a random factor per unit: fade rate, wear rate per tire, module strength (Weibull law). Apply the planned repairs and replacements. A unit fails when its damage passes its limit. & own code \\
+9. Monte Carlo & Repeat step 8, 1,000 times by default. Compare the share of failed units in each week with the risk level. & own code \\
+10. Calibration & Fit the mean and spread of the weekly increments of the instance to the daily damage of step~7, per bus type, line and week (Section~\ref{sec:cs_calibration}). & own code \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
 \paragraph{Cost of the chain.}
-Steps 4 to 7 run at one time step per second.
-One bus-day of about 250~km at 20~km/h has about 45,000 time steps.
-The 65 buses of the case study over one year then need about $10^9$ time steps per Monte Carlo run (our estimate).
-A cache lowers this cost: a segment with the same drawn time, load and temperature gives the same energy.
+Steps 4 to 7 run at one time step per second, once per block, seed, bus type and week, and they store the daily damage.
+Steps 8 and 9 only draw from this daily damage.
+So a Monte Carlo run is cheap: 1,000 runs of a schedule of 14 buses over ten operating years took 14.7\,s (Euler job 24862229, 14 Dec 2026).
 
 \paragraph{What the simulation can test.}
-If steps 7a to 7c use the coefficients of Section~\ref{sec:cs_components}, the simulator and the schedule share the same component coefficients.
-Then the simulation tests the simplifications of the scheduling model under realistic operation: one mean increment per line and period, independent increments, the tail bounds and the linear forms.
+Steps 7a to 7c use the laws and coefficients of the instance (user, 14 Dec 2026), so the simulator and the schedule share the same component coefficients.
+So the simulation tests the simplifications of the scheduling model under realistic operation: one mean increment per line and period, independent increments, the tail bounds and the linear forms.
 It does not test the coefficients or the degradation laws.
 That test needs operator data on real buses: states of health from the battery management system, tread depths and inverter failures.
 Every result of the simulation should state this limit.
@@ -5153,7 +5178,9 @@ A MAN Lion's City 12~E of VBZ used 1.59~kWh/km at the battery on one winter roun
 The same type used 0.66~kWh/km in a 24-hour test in Munich in spring, with a trained driver (B10).
 A Solaris Urbino~12 electric used 1.02 to 1.53~kWh/km at 5 to 12~$^\circ$C (\texttt{case\_study/bus\_types.md}, V5).
 The battery law of the simulator can be compared with BLAST-Lite \cite{BLASTLite} run on the same traces, the reference from which the law's coefficients come (\texttt{case\_study/types\_battery.md}, T1).
-The simulator of this document runs without this calibration.
+This calibration is postponed (user, 15 Dec 2026), and the simulator runs without it.
+In its place, the simulator gets a plausibility check: its energy per km, split into drive, recuperation, auxiliaries and heating, is compared with these measurements and reported, without a fit of its parameters.
+Once checked, the simulator is the reference of the degradation calibration, and it gets no sensitivity analysis (user, 15 Dec 2026).
 Its energy per km on the eight lines is 1.4 to 3.0~kWh/km, while the scheduling instance assumes 0.9 to 1.7~kWh/km.
 So every result of the degradation calibration below inherits the simulator's energy model, and states this limit.
 
@@ -5168,6 +5195,7 @@ Its increment $W$ then has the variance $\operatorname{Var}(W) = 7 \operatorname
     The days of one bus are not independent: a bus may serve similar blocks for a whole week.
     The scheduling model assumes independent increments (Gamma model, assumption G1 of the specification).
     A conservative aggregation absorbs this correlation without a change of the model (user, 15 December 2026).
+    The method compares the three aggregations: each is calibrated, solved and validated (user, 15 Dec 2026).
   \item \textbf{Spread.} The spread of the scheduling instance describes the spread between units: the fade rate of a pack varies with a coefficient of variation $c_b = 0.29$, the wear rate of a tire with $c_t = 0.30$, and the strength of an inverter module follows a Weibull law.
     The traces add the operational spread: between blocks, days, seeds and loads.
     The calibrated spread keeps both.
@@ -5187,10 +5215,12 @@ Its increment $W$ then has the variance $\operatorname{Var}(W) = 7 \operatorname
 
 \paragraph{Limits of the degradation calibration.}
 \begin{itemize}
-  \item \textbf{The simulator's errors pass into the instance.} The calibration of the simulator is not done (see above).
+  \item \textbf{The simulator's errors pass into the instance.} The calibration of the simulator is postponed, and a plausibility check takes its place (see above).
+  \item \textbf{The tire part is not usable.} The first calibration (15 Dec 2026) gave tire means from 0.017 to 2.4 times the generator's increments.
+    The cause is an artefact of the path curvature in step 7b: on some seconds the simulated path bends with radii of a few centimetres, and a few seconds carry most of the lateral wear (Euler job 24999502).
   \item \textbf{Weekdays only.} Every simulated day is a weekday; the weekend blocks are not simulated.
   \item \textbf{Mean weather.} Each week has the mean temperature of 2016--2025; weather years are not drawn.
-  \item \textbf{The tires keep their fleet level.} The tire law gives the wear from the slip energy, up to a constant. The constant is set so that the mean wear per km over all simulated lines equals the instance's wear rate of each bus type and axle (Section~\ref{sec:cs_components}; table ``Proposed simulation chain'', step 7b). So the calibration moves wear between the lines, by their driving, and keeps the level of each type and axle. Tire wear does not depend on the temperature, so it is the same in every week.
+  \item \textbf{The tires keep their fleet level.} The tire law gives the wear from the slip energy, up to a constant. The constant is set so that the mean wear per km over all simulated lines equals the instance's wear rate of each bus type and axle (Section~\ref{sec:cs_components}; Table~\ref{tab:cs_sim_chain}, step 7b). So the calibration moves wear between the lines, by their driving, and keeps the level of each type and axle. Tire wear does not depend on the temperature, so it is the same in every week.
   \item \textbf{A pair of bus type and line without traces} keeps the generator's own increment.
   \item \textbf{The validation becomes weaker.} Once the instance comes from the simulator, the simulator's Monte Carlo tests the simplifications of the scheduling model (weekly increments, independence, the tail bounds), not the physics.
 \end{itemize}
@@ -5260,6 +5290,46 @@ A big-M row can therefore leak by at most $2 \cdot 10^{-5} M_s$, because the car
 Because $M_s$ is the range of the statistic itself, this is a relative error of at most $2 \cdot 10^{-5}$ per row. The leaks of the carry rows of successive days add up, to at most $2 \cdot 10^{-5}\,T$ over the horizon.
 Indicator constraints have no such leak, and Gurobi usually needs more time to solve them.
 Which form solves this model faster has not been measured.
+
+\subsubsection{Rows and options of the case-study solve}
+\label{sec:impl_tightening}
+
+The weekly instance of the case study is large, and its linear relaxation is weak without extra rows.
+The items below give the reasons for the rows and options that its solves use.
+The rows and options themselves are in the software specification, paragraph ``Relaxation rows'' and sections ``Symmetry-Breaking Rows'' and ``Search Controls''.
+The bounds below are root bounds of the weekly instance, over its evaluation horizon of 533 weeks.
+\begin{itemize}
+  \item \textbf{Weak relaxation.} In the linear relaxation, the binaries of the depot days, the repairs and the replacements take fractional values.
+    A fractional repair binary switches the carry row of the big-M form off in part, and the lower rows of the McCormick envelope of the repair cost (Section~\ref{sec:impl_choices}) then allow a small~$z$.
+    So the relaxation removes wear by fractional repairs and pays almost no repair cost; without extra rows, it paid none at all (Euler job 24749494, 13 Dec 2026).
+  \item \textbf{V1: a smaller constant on the repair binary.} A repair lowers a tracked quantity~$s$ by at most the share $1 - a$ of its value, with $a$ the repair factor, plus the off-mission increment.
+    So V1 gives the repair binary of the carry row the constant $(1 - a)\,S_s$ plus the largest off-mission increment, with $S_s$ the largest value of~$s$, instead of the full range~$M_s$.
+    A fractional repair $x^m_k$ then lowers the state by at most the fraction $x^m_k$ of the largest drop of a repair.
+  \item \textbf{V2: no deep drop without a replacement.} A repair maps $s_{k-1}$ to at least $a\,s_{k-1}$.
+    V2 states this bound also at fractional points: $s_k \ge a\,s_{k-1}$ unless a replacement takes place.
+  \item \textbf{V3+: the repair cost covers the removed degradation.} The repair cost must cover the degradation that the day removes, measured against the increment of the day, except what a replacement explains.
+    A weaker form, V3, covers only the net drop $\mu_{k-1} - \mu_k$ of the mean.
+    With V3, a fractional repair that cancels part of the increment of the day, with no net drop, pays nothing.
+    The root bound is 5,747,687~EUR with V3 and 12,640,428~EUR with V3+, against 16,014,570~EUR for the depot rotation of Section~\ref{sec:evaluation} (Euler runs of 14 and 15 Dec 2026).
+    The case study uses V1, V2 and V3+ (user, 14 Dec 2026).
+  \item \textbf{Validity.} The three rows hold at every point with binary values, so they keep every schedule and its cost.
+    They remove only fractional points of the relaxation.
+  \item \textbf{Cost tie-break between identical buses.} Identical buses, and buses that differ only in their start state, have identical coefficients in the matrix of the rows.
+    With V3+, the optimal basis of the root relaxation is close to singular along directions that exchange state between such buses (Euler jobs 24904075--76, 14 Dec 2026).
+    So the vertex methods of Gurobi meet badly conditioned bases, and the root relaxation often does not solve within 10 or 20 minutes (Euler runs of 14 Dec 2026).
+    A tie-break multiplies every objective coefficient $c_j$ by $1 + \epsilon u_j$, with $u_j$ uniform on $[0, 1)$ and $\epsilon = 10^{-3}$.
+    With the repair and replacement costs of identical buses made different by factors of up to $1 + 10^{-3}$, the root relaxation solved in each of three runs, and without this change in none of three (Euler runs of 15 Dec 2026).
+    The tie-break changes the cost of every schedule~$S$ by at most the factor $1 + \epsilon$: $c(S) \le c_\epsilon(S) \le (1 + \epsilon)\,c(S)$.
+    So the true cost of a schedule follows from the original coefficients, and a bound $B_\epsilon$ of the perturbed problem gives the valid bound $K + (B_\epsilon - K)/(1 + \epsilon)$, with $K$ the constant of the objective.
+    The tie-break is a run option of the solve script of the case study, \nolinkurl{case_study/scripts/instance/solve_case.py}; it does not change the input or the library.
+  \item \textbf{Ordering rows of identical buses.} Identical buses can swap their schedules at equal cost, so the search meets many equivalent schedules.
+    The ordering rows sort the buses of each class of identical buses by a weighted count of their depot days, and they keep an optimal schedule.
+    Without the cost tie-break, they made the root relaxation of the weekly instance with V3+ fail to solve (Euler job 24857729, 14 Dec 2026), so the case study uses them only as an option (user, 14 Dec 2026).
+    With the tie-break, the root relaxation solves with them, and after 8 hours the gap is 15.8\,\% with them against 16.8\,\% without them (Euler runs of 15 Dec 2026).
+  \item \textbf{Search controls.} Branching priorities and the parts of the partition heuristic of Gurobi set attributes of the variables; they add no row and keep every optimal value.
+    Branching priorities act only in the search tree, so they help only once the root node is solved (Euler jobs 24759770--72, 13 Dec 2026).
+    The partition heuristic improves a known schedule, one part of the buses or the days at a time, so it needs a warm start or a schedule that the search has found.
+\end{itemize}
 
 \subsubsection{Reasons for the input checks}
 \label{sec:check_reasons}
@@ -5647,7 +5717,8 @@ A warm start changes the time of a solve, not the model: it does not change the 
     The dashboards are Streamlit pages (Streamlit is a Python library for web dashboards).
   \item \textbf{Run options.}
     Run options are keys of the input.
-    They do not change the mathematical problem, except the objective mode and the evaluation horizon, which choose the objective.
+    They do not change the optimal value, except the objective mode and the evaluation horizon, which choose the objective.
+    The ordering rows of identical members remove schedules but keep an optimal one; the relaxation rows remove only fractional points; the search controls add no row (Section~\ref{sec:impl_tightening}).
     A horizon sweep is not an input option: the sweep functions read the same input and solve it for several horizons.
   \item \textbf{Input parser.}
     The input parser rejects old and unknown keys, because each of them names a quantity that has another name, or another meaning, in the specification.
@@ -5734,11 +5805,11 @@ The fade rate of the battery may be $2.4\,\%$ to $7.1\,\%$ per $100{,}000$\,km, 
   & Study the schedule for a higher rate as well. \\
 A repetition that is much shorter than the life of the battery, the inverter or the tires overstates their interventions (Section~\ref{sec:cs_components}).
   & medium & medium
-  & Run the long-lived components over $C$ cycles of the operating phase (Section~\ref{sec:cycles_reason}); the size of the model is open (Section~\ref{sec:cs_open}). \\
+  & Run the long-lived components over $C$ cycles of the operating phase (Section~\ref{sec:cycles_reason}); the gap of the weekly instance stays near 16\,\% (Section~\ref{sec:cs_gap}). \\
 Not every failure comes from accumulated damage: sudden failures of electronic boards are not captured by the damage dynamics (Section~\ref{sec:scope}).
   & high & medium
   & The limit is recorded in the scope. A faithful model needs a shock term or a formulation in the failure intensity (Section~\ref{sec:open_questions}). \\
-The data have gaps: the meaning of the block identifier is unverified, the operators do not confirm the OSM road lengths, and cost data omit warranty work and define a failure in different ways (Section~\ref{sec:data}).
+The data have gaps: the operators do not confirm our timetable estimates or the OSM road lengths, and cost data omit warranty work and define a failure in different ways (Section~\ref{sec:data}).
   & high & medium
   & State each gap with the result. Compare components within one fleet, not across fleets. \\
 \bottomrule

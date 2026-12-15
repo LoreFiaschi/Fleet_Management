@@ -38,8 +38,9 @@
   \item \textbf{The old V3 leaves the root when cuts are off, but its bound is weak.} The gap stays at 64\,\%. In 8 hours the search explores 46 nodes and finds nothing better than the start.
   \item \textbf{V3+ with the cost tie-break leaves the root with a gap of 20 to 21\,\%.} With Gurobi's defaults (L6t), the heuristics find 6 better schedules in 8 hours. The best costs 0.9 to 1.0\,\% less than the start.
   \item \textbf{The search tree is very slow.} The runs explore 5 to 47 nodes in 8 hours, because each node LP needs tens of thousands of simplex iterations.
-  \item \textbf{The cheapest schedule came from a 5-minute screen.} On the old V3, the feasibility focus Rfast (S3) found 15,849,660~EUR, 1.0\,\% below the start. Its file was overwritten by a later run (see ``Master script and outputs'').
+  \item \textbf{The cheapest schedule of the night came from a 5-minute screen.} On the old V3, the feasibility focus Rfast (S3) found 15,849,660~EUR, 1.0\,\% below the start. Its file was overwritten by a later run (see ``Master script and outputs'').
   \item \textbf{The simulator check passed.} Both schedules meet every reliability level.
+  \item \textbf{Follow-up runs: the feasibility focus lowers the gap to about 16\,\%.} With V3+, a tie-break and Rfast, the best schedule costs 15,006,676~EUR, 6.3\,\% below the start, with a true gap of 15.8\,\% (with O1, alone or with O5). Without O1 the gap is 16.8\,\%; with O5 alone, 15.9\,\%. Every best schedule was found at the root node; the tree explored 4 to 19 nodes and found no better one. With Gurobi's defaults on T3, no run left the root in 4 hours.
 \end{itemize}
 
 \section*{Common settings of every solver run}
@@ -117,17 +118,17 @@ Every run below uses 32 cores and an 8-hour limit, except S3r. Each 8-hour run w
 \textbf{ID} & \textbf{Run} & \textbf{Start} & \textbf{Continues if} & \textbf{Result} \\
 \midrule
 S3r & F1 + Rfast, 5 min: S3 again, to recover its schedule & rotation & --- & Best 15,873,834 (S3: 15,849,660; a run stopped by a time limit does not repeat exactly); schedule saved; validation passed. \\
-L7 & F2 + Rfast on T2 & rotation & runs 8 h & At 10 min: 88 schedules from the NoRel heuristic, best 15,621,970. At 3 h 10 min: still in the root; best 15,124,910 on T2 (at least 15,112,320 in true costs, 5.6\,\% below the start); gap 16.4\,\%. \\
+L7 & F2 + Rfast on T2 & rotation & runs 8 h & Job 24943996. Left the root at 14,994 s; 4 nodes in 8 h; best 15,124,913 on T2 (found at 6,018 s; at least 15,112,324 in true costs, 5.6\,\% below the start); gap 16.4\,\%; validation passed. \\
 \midrule
-L8 & F2 + Rdef on T3 & L6t & root check at hour 4 & Running since about 11:15 (job 24950994; root check 24950996). At 2 h 20 min: in the root; no better schedule; gap 20.3\,\%. \\
-L8f & F2 + Rfast on T3 & L6t & runs 8 h & Running since about 11:15 (job 24950998). At 2 h 20 min: in the root; best 15,186,990; gap 16.7\,\%. \\
+L8 & F2 + Rdef on T3 & L6t & root check at hour 4 & Job 24950994. Cancelled by its root check at 4 h 16 min: still in the root; no better schedule; gap 20.3\,\%. \\
+L8f & F2 + Rfast on T3 & L6t & runs 8 h & Job 24950998. 19 nodes in 8 h; best 15,179,761 in true costs (found at 6,185 s); true gap 16.8\,\%; validation passed. \\
 \midrule
-L8+O1 & L8 + O1 & L6t & root check at hour 4 & Running since about 11:15 (job 24951003; check at hour 3: 24954568). At 2 h 20 min: in the root; no better schedule; gap 20.3\,\%. \\
-L8f+O1 & L8f + O1 & L6t & runs 8 h & Running since about 11:15 (job 24951009; check at hour 3: 24954569). At 2 h 20 min: in the root; best 15,014,030; gap 15.8\,\%. \\
-L8+O5 & L8 + O5 & L6t & root check at hour 4 & Running since about 11:15 (job 24951014; check at hour 3: 24954570). At 2 h 20 min: in the root; no better schedule; gap 20.3\,\%. \\
-L8f+O5 & L8f + O5 & L6t & runs 8 h & Running since about 11:18 (job 24951043; check at hour 3: 24954574). At 2 h 20 min: in the root; best 15,079,190; gap 16.1\,\%. \\
-L8+O1+O5 & L8 + O1 + O5 & L6t & root check at hour 4 & Running since about 11:16 (job 24951047; check at hour 3: 24954578). At 2 h 20 min: in the root; no better schedule; gap 20.3\,\%. \\
-L8f+O1+O5 & L8f + O1 + O5 & L6t & runs 8 h & Running since about 11:16 (job 24951051; check at hour 3: 24954579). At 2 h 20 min: in the root; best 15,014,030 (as L8f+O1); gap 15.8\,\%. \\
+L8+O1 & L8 + O1 & L6t & root check at hour 4 & Job 24951003. Cancelled by its root check at 4 h 17 min: still in the root; no better schedule; gap 20.3\,\%. \\
+L8f+O1 & L8f + O1 & L6t & runs 8 h & Job 24951009. 11 nodes in 8 h; best 15,006,816 in true costs (found before 4,972 s); true gap 15.8\,\%; validation passed. \\
+L8+O5 & L8 + O5 & L6t & root check at hour 4 & Job 24951014. Cancelled by its root check at 4 h 17 min: still in the root; no better schedule; gap 20.3\,\%. \\
+L8f+O5 & L8f + O5 & L6t & runs 8 h & Job 24951043. 17 nodes in 8 h; best 15,022,942 in true costs (found at 14,274 s); true gap 15.9\,\%; validation passed. \\
+L8+O1+O5 & L8 + O1 + O5 & L6t & root check at hour 4 & Job 24951047. Cancelled by its root check at 4 h 15 min: still in the root; no better schedule; gap 20.3\,\%. \\
+L8f+O1+O5 & L8f + O1 + O5 & L6t & runs 8 h & Job 24951051. 11 nodes in 8 h; best 15,006,676 in true costs (found at 13,015 s), the cheapest schedule of all runs, 6.3\,\% below the start; true gap 15.8\,\% (valid bound 12,632,638); validation passed. \\
 \bottomrule
 \end{tabularx}
 
@@ -158,6 +159,6 @@ C3 & validation of \opt{line83e\_start} (14 buses, line 83) & 100 runs & Every c
 \section*{Size}
 The master job was allowed up to 14 hours. Each solver run uses 32 cores: 128 core-hours if it is cancelled at hour 4, and 256 core-hours if it runs 8 hours. Used: about 1,450 core-hours (screens about 30; L1 128; L1b, L2 and L3 768; L4t and L6t 512; the 20-minute test of L4t 11). Simulator check: about 30 minutes on 2 cores per job.
 
-Follow-up runs: L7 256 core-hours. L8 and L8f: 512 core-hours if both run 8 hours. The six variants: 96 core-hours each if cancelled at hour 3, 256 if they run 8 hours, so 576 to 1,536 core-hours. In total about 1,350 to 2,300 core-hours.
+Follow-up runs: used about 1,830 core-hours (the four runs with Gurobi's defaults, cancelled at about 4 h 16 min, 547; L7 257; the four Rfast runs on T3, 8 hours each, 1,027).
 
 \end{document}

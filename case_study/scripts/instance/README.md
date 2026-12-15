@@ -140,6 +140,14 @@ written beside the input as `<input stem>_<tag>_result.h5` and `<input stem>_<ta
 run_case.sbatch INPUT [TIME_LIMIT_SECONDS] [EXTRA_OPTIONS]` (32 cores, 2 GB per core, default limit 3600 s, log in
 `logs/case_<jobid>.out`). It is run from `/cluster/scratch/lfiaschi/fleet_management`, which holds `src/` and `logs/`.
 
+## Tools for the symmetries and the numerics of an input
+
+| Script | What it does |
+|---|---|
+| `symmetry_classes.py` | `python symmetry_classes.py INPUT`: prints the classes of identical buses of an input, their sizes and the base-10 logarithm of the order of their symmetry group; `solve_case.py` uses its function `classes_ignoring_initial_states` |
+| `perturb_instance.py` | `python perturb_instance.py IN.h5 OUT.h5 --target increments\|costs [--eps 1e-3] [--rank class\|global]`: writes a copy of an HDF5 input in which the identical buses differ by a factor `1 + eps k / n`; `increments` changes the mean increments (the matrix), `costs` changes the repair and replacement costs (the objective only) |
+| `basis_nullvector.py` | `python basis_nullvector.py INPUT.h5 [--relaxation-rows] [--v3-form plus\|drop] [--k 5] [--top 40]`: solves the LP relaxation (Gurobi), takes the optimal basis, and prints the columns and rows where the `k` smallest singular vectors of the basis matrix have their mass |
+
 ## Depot-rotation start (`rotation_start.py`)
 
 `python rotation_start.py INPUT [--out SOURCE.npz] [--report REPORT.md] [--no-gamma-tail]` builds a periodic schedule

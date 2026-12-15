@@ -12,7 +12,7 @@ a fixed voltage), not from an inverter that is too small. Next, if wanted: the c
 differences listed at the end of section 8.
 
 This file gives, for each of the three VBZ battery-bus types, the parameters that steps 5 to 7 of the simulation
-chain need (`scoping.tex`, table "Proposed simulation chain", label `tab:cs_sim_chain`). Steps 1 to 4 are in
+chain need (`scoping.tex`, table "Simulation chain", label `tab:cs_sim_chain`). Steps 1 to 4 are in
 `spec/simulator_spec.tex`. Acceleration, braking, dwell times and signals are in `bus_dynamics_sources.md` and are
 not repeated here.
 

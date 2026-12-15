@@ -27,7 +27,8 @@ VP = {"frontal_area_m2": 2.0, "cd": 0.5, "crr": 0.01, "rot_mass_factor": 0.1, "e
       "capacity_pax": 10}
 CFG = {"line": "83", "load_spread_sigma": 0.0, "pax_mass_kg": 100.0, "rho_air": 1.0, "g": 10.0, "hvac_standing": True,
        "depot_xy": [0.0, 0.0], "deadhead_detour": 1.0, "soc_start": 1.0, "soc_min": 0.2,
-       "depot_charge_kw": 100.0, "charge_eff": 0.9, "terminus_charge_kw": None, "fcd_period_s": 3600.0}
+       "depot_charge_kw": 100.0, "charge_eff": 0.9, "terminus_charge_kw": None, "fcd_period_s": 3600.0,
+       "deadhead_speed_kmh": 36.0}
 
 
 def base(v=0.0, a=0.0, theta=0.0, n=0.0):
@@ -176,6 +177,20 @@ def test_flags_soc_min_and_depot_time():
     # return at t = 85000 s: 1400 s to the next start (86400 s), but 1.6 h of charging are needed
     r = energy.block_energy(series4(t_last=85000.0), VP, 10.0, CFG, TYPE)
     assert r["flags"] == ["depot_time"]
+
+
+def test_depot_time_runs_from_the_return_to_the_depot_to_the_next_start():
+    # deadhead 5 km + 10 km at 36 km/h = 500 s + 1000 s; charging 1.6067 h = 5784 s.
+    # last row at 79500 s: free = 86400 - 79500 - 1500 = 5400 s < 5784 s: flagged (from the last row to the first row
+    # of the next day, 6900 s, it would not be)
+    r = energy.block_energy(series4(t_last=79500.0), VP, 10.0, CFG, TYPE)
+    assert r["charge_h"] * 3600.0 == pytest.approx(5784.0, abs=0.5)
+    assert r["flags"] == ["depot_time"]
+    # last row at 79000 s: free = 5900 s >= 5784 s: not flagged
+    assert energy.block_energy(series4(t_last=79000.0), VP, 10.0, CFG, TYPE)["flags"] == []
+    r = energy.block_energy(series4(), VP, 10.0, CFG, TYPE)
+    assert r["soc0"] == pytest.approx(1.0 - 25.0 / 650.0)
+    assert (r["d_start_km"], r["d_end_km"]) == (pytest.approx(5.0), pytest.approx(10.0))
 
 
 def test_hvac_standing_false_leaves_hvac_out_at_the_terminus():

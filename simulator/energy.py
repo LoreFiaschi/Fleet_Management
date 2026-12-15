@@ -289,8 +289,10 @@ def block_energy(series, vparams, temp_c, cfg, t):
     SOC < 1 it charges at terminus_charge_kw with the efficiency charge_eff; during a stay in the depot (series
     column `depot`) it has no auxiliary or HVAC power and charges at depot_charge_kw. The rows of a run to or from
     the depot (column `dh_km`, km per row) carry the energy dh_km * e_bar, and their km are added to km.
+    The depot-time flag: charge_h exceeds the free time from the return to the depot (last row plus the end deadhead
+    run, d_end / deadhead_speed_kmh) to the next start at the depot (first row of the next day less the start run).
     Returns dict: pb (kW per row), soc (per row), E_kwh, km, e_kwh_per_km, soc_min, soc_end, charge_h, flags, e_bar
-    (the block's mean kWh per km over its trip rows).
+    (the block's mean kWh per km over its trip rows), soc0, d_start_km, d_end_km.
     """
     aux = config.need(vparams, "aux_kw", "the vehicle parameters")
     eta = config.need(cfg, "charge_eff")
@@ -338,12 +340,14 @@ def block_energy(series, vparams, temp_c, cfg, t):
     if soc_min < soc_lim:
         flags.append("soc_min")
     if len(series):
-        free_h = (t_arr[0] + DAY_S - t_arr[-1]) / 3600.0
+        v_dh = float(config.need(cfg, "deadhead_speed_kmh"))
+        free_h = (t_arr[0] + DAY_S - t_arr[-1]) / 3600.0 - (d_start + d_end) / v_dh   # return to the depot -> next start at the depot
         if charge_h > free_h:
             flags.append("depot_time")
     return {"pb": pb, "soc": soc, "E_kwh": e_total, "km": km,
             "e_kwh_per_km": e_total / km if km > 0 else float("nan"), "soc_min": soc_min,
-            "soc_end": float(soc_end), "charge_h": float(charge_h), "flags": flags, "e_bar": e_bar}
+            "soc_end": float(soc_end), "charge_h": float(charge_h), "flags": flags, "e_bar": e_bar,
+            "soc0": float(soc0), "d_start_km": d_start, "d_end_km": d_end}
 
 
 # ---------------------------------------------------------------------------------- the steps

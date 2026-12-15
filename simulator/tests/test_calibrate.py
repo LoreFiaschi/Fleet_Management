@@ -274,7 +274,7 @@ def test_damage_writes_tire_scale(tmp_path):
     assert list(ts["axle"]) == ["steer", "drive1", "drive2"] and set(ts["type"]) == {K18}
     bk = pd.read_csv(d / "blocks_km.csv", dtype={"block": str, "type": str})
     t = T18
-    raw_all, km_all, raw1, km1 = [], [], [], []
+    raw_all, km_all = [], []
     for r in bk.itertuples(index=False):
         ser = pd.read_csv(d / "blockseries" / ("%s_%s_s%d.csv.gz" % (r.block, r.type, r.seed)))
         m = damage.block_masses(ser, t, cfg)
@@ -286,16 +286,15 @@ def test_damage_writes_tire_scale(tmp_path):
         km = r.trip_km + r.deadhead_km
         raw_all.append(per_km)
         km_all.append(km)
-        if r.seed == 1:
-            raw1.append(per_km)
-            km1.append(km)
     rates = damage.tire_rates(t, LW)
     k = damage.scale_k(raw_all, rates, km_all)
-    km1 = np.array(km1)
+    km_arr = np.array(km_all)
+    assert set(bk["seed"]) == {1, 2}
     for i, r in enumerate(ts.itertuples(index=False)):
-        assert r.k == pytest.approx(k[i]) and r.L == pytest.approx(km1.sum())          # L over seed 1 only
-        assert r.R == pytest.approx(float((np.array(raw1)[:, i] * km1).sum()))
-    assert len(km_all) == 2 * len(km1)
+        # R and L over the blocks of all seeds, as k_a: the factor k_fleet / k of one line is exactly 1
+        assert r.k == pytest.approx(k[i]) and r.L == pytest.approx(km_arr.sum())
+        assert r.R == pytest.approx(float((np.array(raw_all)[:, i] * km_arr).sum()))
+        assert rates[i] * r.L / r.R == pytest.approx(r.k)
     # a single-line fleet gives back the line's constant
     kf, fac = cal.fleet_scale({"83": ts}, dict(zip([(K18, a) for a in damage.AXLES], rates)))
     assert all(fac[("83", K18, a)] == pytest.approx(1.0) for a in damage.AXLES)

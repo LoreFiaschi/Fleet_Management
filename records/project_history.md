@@ -236,3 +236,44 @@ Row "Case study" of the table "Current state":
 Row "records/" of the table "Folders and files":
 
 | `records/` | the logs of the polish and `project_history.md` |
+
+---
+
+## CLAUDE.md lines replaced on 15 Dec 2026
+
+Passages of the overview that were no longer true, copied verbatim. The overview states the current facts.
+
+Paragraph "Scope of the case study", last sentence:
+
+ A simulator to validate a schedule is planned (`scoping.tex`, subsection "Simulation for validation"; the to-do list); no code exists yet.
+
+Row "Specification" of the table "Current state":
+
+| Specification | `spec/spec.tex`, version 1.4 |
+
+Rows "Case study" (last sentence) and "Simulator" of the table "Current state":
+
+The first solver solution is open (`Things to change.txt`, item "First feasible solve") |
+| Simulator for validating a schedule | planned, no code |
+
+Row "experiments/" of the table "Folders and files":
+
+| `experiments/` | experiments: inputs, runners, job scripts, one README each |
+
+Rows "spec/" and "simulator/":
+
+`simulator_spec.tex` (the simulator), `references.bib` |
+| `simulator/` | the simulator package (steps 1-4 of the simulation chain), its tests and Euler job |
+
+Row "records/":
+
+| `records/` | the logs of the polish (`polish_*.md`), `project_history.md`, and `symmetry_options.md` (notes on the symmetries of the schedule, for the scoping document) |
+
+Full old lines (the check compares whole lines):
+
+- **Scope of the case study:** battery-electric city buses of the VBZ garage Hardau, eight lines (31, 89, 70, 67, 83, 99, 76, 42), three components (traction battery, tires, inverter). See `scoping.tex`, paragraph "Choice of the case study", and `case_study/zurich_depot_and_lines.md`, section 8. A simulator to validate a schedule is planned (`scoping.tex`, subsection "Simulation for validation"; the to-do list); no code exists yet.
+
+| Case study | the VBZ garage Hardau (see above); dossiers, line tables and scripts in `case_study/`. A weekly instance (`case_study/scripts/instance/`, design in `case_study/instance_design.md`) has linear rows (inverter Chernoff row), damage in percent of its limit, and a rotation schedule as a feasible start; runs in `results/case_runs/` (git-ignored). The first solver solution is open (`Things to change.txt`, item "First feasible solve") |
+
+| `spec/` | `spec.tex` (the library), `simulator_spec.tex` (the simulator), `references.bib` |
+

@@ -44,16 +44,28 @@ def laws():
 # ---------------------------------------------------------------------------
 # Battery
 # ---------------------------------------------------------------------------
-def battery_fade(soc, t, soc_start, charge_h, e_usable, e_nom, chem, lw=None):
+def battery_fade(soc, t, soc_start, charge_h, e_usable, e_nom, chem, lw=None, soc0=None, soc_end=None,
+                 dh_start_s=0.0, dh_end_s=0.0):
     """Cycle and calendar fade of one block-day.
 
-    soc, t: the SOC series and its times (s). The series is closed by the depot charge back to soc_start,
-    reached charge_h hours after the last sample. Returns dict(cyc, cal, n_cycles, max_dod).
+    soc, t: the SOC series and its times (s). With soc0, soc_end (the SOC after the start deadhead run and after the
+    end one) the series is [soc_start, soc0, soc rows, soc_end, soc_start]: the start run takes dh_start_s before
+    the first row, the end run dh_end_s after the last, and the depot charge back to soc_start ends charge_h hours
+    after the return to the depot. Without them the series is the rows closed by soc_start, charge_h hours after
+    the last sample. Returns dict(cyc, cal, n_cycles, max_dod).
     """
     lw = lw or laws()
-    soc = np.append(np.asarray(soc, dtype=float), soc_start)
+    soc = np.asarray(soc, dtype=float)
     t = np.asarray(t, dtype=float)
-    t = np.append(t, t[-1] + max(charge_h * 3600.0, DT))
+    if soc0 is not None and soc_end is not None:
+        soc = np.concatenate(([soc_start, soc0], soc, [soc_end]))
+        t = np.concatenate(([t[0] - dh_start_s], [t[0]], t, [t[-1] + dh_end_s]))
+        t_close = t[-1] + max(charge_h * 3600.0, DT)
+        soc = np.append(soc, soc_start)
+        t = np.append(t, t_close)
+    else:
+        soc = np.append(soc, soc_start)
+        t = np.append(t, t[-1] + max(charge_h * 3600.0, DT))
     cyc = rainflow(soc, t)
     cycle = 0.0
     for r, w in zip(cyc["range"], cyc["weight"]):
@@ -293,12 +305,12 @@ def block_masses(series, t, cfg):
     return t["mass"] + cfg["pax_mass_kg"] * series["n"].to_numpy(dtype=float)
 
 
-def tire_scale_rows(pre, types, k_a, seed0):
-    """Rows (type, axle, k, R, L) of tire_scale.csv, for step 10: the constant k_a used, R = sum over the blocks of seed
-    seed0 of the raw wear per km times the km, L = sum of their km. An axle that the type lacks is skipped."""
+def tire_scale_rows(pre, types, k_a):
+    """Rows (type, axle, k, R, L) of tire_scale.csv, for step 10: the constant k_a used, R = sum over the blocks of all
+    seeds (those of k_a) of the raw wear per km times the km, L = sum of their km. An axle that the type lacks is skipped."""
     rows = []
     for key, t in types.items():
-        sel = [p for (b, tk, sd), p in pre.items() if tk == key and sd == seed0]
+        sel = [p for (b, tk, sd), p in pre.items() if tk == key]
         if not sel:
             continue
         km = np.array([p["km"] for p in sel])
@@ -311,8 +323,8 @@ def tire_scale_rows(pre, types, k_a, seed0):
     return rows
 
 
-def write_tire_scale(path, pre, types, k_a, seed0):
-    pd.DataFrame(tire_scale_rows(pre, types, k_a, seed0), columns=["type", "axle", "k", "R", "L"]).to_csv(
+def write_tire_scale(path, pre, types, k_a):
+    pd.DataFrame(tire_scale_rows(pre, types, k_a), columns=["type", "axle", "k", "R", "L"]).to_csv(
         path, index=False)
 
 
@@ -358,7 +370,7 @@ def run(cfg, line, out):
     for key, t in types.items():
         sel = [p for (b, tk, sd), p in pre.items() if tk == key]
         k_a[key] = scale_k([p["raw_per_km"] for p in sel], tire_rates(t, lw), [p["km"] for p in sel])
-    write_tire_scale(os.path.join(ldir, "tire_scale.csv"), pre, types, k_a, seed0)
+    write_tire_scale(os.path.join(ldir, "tire_scale.csv"), pre, types, k_a)
 
     # pass 2: the weeks
     rows = []
@@ -374,8 +386,10 @@ def run(cfg, line, out):
         kth = lw.K_THICKNESS[t["inv"]]
         for w, temp in enumerate(temps, start=1):
             e = energy.block_energy(ser, vp, float(temp), cfg, t)
+            v_dh = float(cfg["deadhead_speed_kmh"])
             bat = battery_fade(e["soc"], ser["t"].to_numpy(), cfg["soc_start"], e["charge_h"], e_use,
-                               t["e_nom"], t["chem"], lw)
+                               t["e_nom"], t["chem"], lw, soc0=e["soc0"], soc_end=e["soc_end"],
+                               dh_start_s=3600.0 * e["d_start_km"] / v_dh, dh_end_s=3600.0 * e["d_end_km"] / v_dh)
             dmg, dtm, _ = inverter_damage(p["cycles"], vp, kth, float(temp), lw)
             rows.append(dict(block=block, type=key, seed=seed, week=w, km=p["km"], dmu_cyc=bat["cyc"], dmu_cal=bat["cal"],
                              n_cycles=bat["n_cycles"], max_dod=bat["max_dod"],
