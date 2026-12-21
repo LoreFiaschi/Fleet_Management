@@ -21,7 +21,7 @@ VP = {"frontal_area_m2": 7.0, "cd": 0.6, "crr": 0.008, "rot_mass_factor": 0.05, 
       "v_dc": 600.0, "cos_phi": 0.9, "f_sw_hz": 4000.0, "vce0": 1.0,
       "rce": 0.005, "vf0": 1.0, "rf": 0.004, "e_sw_j": 0.05, "e_rr_j": 0.02, "i_ref": 400.0, "v_ref": 600.0,
       "kv": 1.3, "foster_igbt": [[0.05, 0.1], [0.1, 1.0]], "foster_diode": [[0.06, 0.1], [0.12, 1.0]],
-      "dT_cool": 5.0}
+      "dT_cool": 5.0, "min_turn_radius_m": 10.0}
 CFG = {"line": "83", "load_spread_sigma": 0.0, "pax_mass_kg": 68.0, "rho_air": 1.2, "g": 9.81, "hvac_standing": True,
        "depot_xy": [0.0, 0.0], "deadhead_detour": 1.3, "deadhead_speed_kmh": 25.0, "soc_start": 1.0, "soc_min": 0.0,
        "depot_charge_kw": 150.0, "charge_eff": 0.9, "terminus_charge_kw": None, "fcd_period_s": 1,

@@ -5,6 +5,7 @@ day from the floating car data of SUMO (blockseries/<block>_<type>_s<seed>.csv.g
 Step 6 applies `block_energy` to each series, type and weekly air temperature (energy.csv).
 Powers are in kW, forces in N, energies in kWh, times in s.
 """
+import functools
 import gzip
 import math
 import os
@@ -20,7 +21,8 @@ SERIES_COLUMNS = ["t", "v", "a", "theta", "x", "y", "n", "F", "Fx", "Pw", "Ptr",
 BASE_COLUMNS = ["t", "v", "a", "theta", "x", "y", "n", "dist_m", "stand", "terminus", "depot", "dh_km"]
 FORCE_KEYS = ("frontal_area_m2", "cd", "crr", "rot_mass_factor", "eta_drive", "eta_regen", "regen_max_kw",
               "traction_max_kw", "aux_kw", "capacity_pax")
-ENERGY_COLUMNS = ["block", "type", "seed", "week", "km", "E_kwh", "e_kwh_per_km", "soc_min", "soc_end", "charge_h", "flags"]
+PART_COLUMNS = ["e_drive_kwh", "e_regen_kwh", "e_aux_kwh", "e_hvac_moving_kwh", "e_hvac_standing_kwh", "h_moving", "h_standing"]
+ENERGY_COLUMNS = ["block", "type", "seed", "week", "km", "E_kwh", "e_kwh_per_km", "soc_min", "soc_end", "charge_h", "flags"] + PART_COLUMNS
 DAY_S = 86400.0
 
 
@@ -278,6 +280,43 @@ def _soc_path(delta, gain, charging, soc0):
     return soc
 
 
+def line_speed_kmh(cfg, t, temp_c):
+    """The line's speed v_j (km/h) of the instance generator, only where p_hvac needs it (a MAN type below
+    HP_T_DIESEL); None elsewhere."""
+    if t.get("name") not in laws.HP_TYPES or temp_c >= laws.HP_T_DIESEL:
+        return None
+    return float(_lines()[str(cfg["line"])]["v"])
+
+
+@functools.lru_cache(maxsize=1)
+def _lines():
+    return laws.read_lines()
+
+
+def energy_parts(series, ptr, aux, hvac_row, depot, dh, idle, dt, dead_ratio):
+    """Split of the block's net battery energy E_kwh (kWh) and of its time (h) into the parts of step 5.
+
+    The rows that carry their own power (not in the depot, not a run to or from it) give e_drive (positive Ptr),
+    e_regen (-Ptr while negative, as a positive number), e_aux, and the HVAC energy, e_hvac_moving for v > 0.1 m/s and
+    e_hvac_standing otherwise; h_moving and h_standing are the hours of those rows. The energy of the deadhead
+    runs is d * e_bar. It is added to the energy parts in the proportion of the trip rows (the rows that are not
+    idle: not at a terminus, in the depot or on a run): dead_ratio (the deadhead km over the trip km) times the
+    parts of the trip rows. Then
+    e_drive - e_regen + e_aux + e_hvac_moving + e_hvac_standing = E_kwh.
+    """
+    k = dt / 3600.0
+    mov = series["v"].to_numpy(float) > 0.1 if "v" in series else series["terminus"].to_numpy(int) != 1   # no v: moving unless at a terminus
+    own = ~depot & ~dh
+    trip = ~idle
+    comp = {"e_drive_kwh": np.maximum(ptr, 0.0), "e_regen_kwh": np.maximum(-ptr, 0.0),
+            "e_aux_kwh": np.full(len(ptr), float(aux)), "e_hvac_moving_kwh": np.where(mov, hvac_row, 0.0),
+            "e_hvac_standing_kwh": np.where(mov, 0.0, hvac_row)}
+    out = {name: float(x[own].sum()) * k + dead_ratio * float(x[trip].sum()) * k for name, x in comp.items()}
+    out["h_moving"] = float(mov[own].sum()) * k
+    out["h_standing"] = float((~mov)[own].sum()) * k
+    return out
+
+
 def block_energy(series, vparams, temp_c, cfg, t):
     """Step 6 for one block, one bus type and one temperature.
 
@@ -291,8 +330,10 @@ def block_energy(series, vparams, temp_c, cfg, t):
     the depot (column `dh_km`, km per row) carry the energy dh_km * e_bar, and their km are added to km.
     The depot-time flag: charge_h exceeds the free time from the return to the depot (last row plus the end deadhead
     run, d_end / deadhead_speed_kmh) to the next start at the depot (first row of the next day less the start run).
+    A MAN type below laws.HP_T_DIESEL has the HVAC power of a heat pump, laws.p_hvac(T, name, v_j) (see there).
     Returns dict: pb (kW per row), soc (per row), E_kwh, km, e_kwh_per_km, soc_min, soc_end, charge_h, flags, e_bar
-    (the block's mean kWh per km over its trip rows), soc0, d_start_km, d_end_km.
+    (the block's mean kWh per km over its trip rows), soc0, d_start_km, d_end_km, and the parts PART_COLUMNS of
+    `energy_parts` (E_kwh = e_drive - e_regen + e_aux + e_hvac_moving + e_hvac_standing).
     """
     aux = config.need(vparams, "aux_kw", "the vehicle parameters")
     eta = config.need(cfg, "charge_eff")
@@ -301,7 +342,7 @@ def block_energy(series, vparams, temp_c, cfg, t):
     soc_lim = config.need(cfg, "soc_min")
     dt = float(cfg.get("fcd_period_s", 1.0))
     eu = laws.USABLE_SHARE * float(t["e_nom"])
-    hvac = laws.p_hvac(temp_c)
+    hvac = laws.p_hvac(temp_c, t.get("name"), line_speed_kmh(cfg, t, temp_c))
     term = series["terminus"].to_numpy(int) == 1
     depot = (series["depot"].to_numpy(int) == 1) if "depot" in series else np.zeros(len(series), dtype=bool)
     dhk = series["dh_km"].to_numpy(float) if "dh_km" in series else np.zeros(len(series))
@@ -324,6 +365,7 @@ def block_energy(series, vparams, temp_c, cfg, t):
     e_dead_start, e_dead_end = d_start * e_bar, d_end * e_bar
     e_total = float(pb.sum()) * dt / 3600.0 + e_dead_start + e_dead_end
     km = trip_km + d_start + d_end + float(dhk.sum())
+    parts = energy_parts(series, ptr, aux, hvac * hvac_on, depot, dh, idle, dt, (km - trip_km) / trip_km if trip_km > 0 else 0.0)
 
     soc0 = soc_start - e_dead_start / eu
     p_ch = terminus_kw(cfg)
@@ -347,7 +389,7 @@ def block_energy(series, vparams, temp_c, cfg, t):
     return {"pb": pb, "soc": soc, "E_kwh": e_total, "km": km,
             "e_kwh_per_km": e_total / km if km > 0 else float("nan"), "soc_min": soc_min,
             "soc_end": float(soc_end), "charge_h": float(charge_h), "flags": flags, "e_bar": e_bar,
-            "soc0": float(soc0), "d_start_km": d_start, "d_end_km": d_end}
+            "soc0": float(soc0), "d_start_km": d_start, "d_end_km": d_end, **parts}
 
 
 # ---------------------------------------------------------------------------------- the steps
@@ -608,7 +650,7 @@ def energy_rows(cfg, series, seed, temps=None):
             r = block_energy(s, vp, float(temp), cfg, t)
             rows.append({"block": bus, "type": key, "seed": seed, "week": w, "km": r["km"], "E_kwh": r["E_kwh"],
                          "e_kwh_per_km": r["e_kwh_per_km"], "soc_min": r["soc_min"], "soc_end": r["soc_end"],
-                         "charge_h": r["charge_h"], "flags": ";".join(r["flags"])})
+                         "charge_h": r["charge_h"], "flags": ";".join(r["flags"]), **{c: r[c] for c in PART_COLUMNS}})
     return rows
 
 

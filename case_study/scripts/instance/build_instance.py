@@ -114,6 +114,11 @@ T_ANN = 10.70                                   # annual mean air temperature, Z
 WEEKS = 52
 P_HVAC_WINTER_SLOPE = 0.48                      # kW per K below 10 C: 4.8 + 0.48 (10 - T), 14.4 kW at -10 C
 T_HVAC = 10.0
+# Heat pump of the VBZ MAN Lion's City 12 E and 18 E: a diesel heater takes over "at temperatures below 7 C"; the heat
+# pump used 0.84 kWh on a 44 km winter round trip (bus_types_vbz.md, source B9, Table 1)
+HP_TYPES = ("MAN Lion's City 12 E", "MAN Lion's City 18 E")
+HP_T_DIESEL = 7.0                               # C
+HP_KWH_PER_KM = 0.84 / 44.0                     # 0.0191 kWh/km, electric HVAC energy of a MAN type below HP_T_DIESEL
 T_OFF_MIN = 10.0                                # a parked bus in the garage does not fall below 10 C
 TJMIN_REF = 60.0                                # reference minimum junction temperature (C), nf default
 # Calendar temperature factor f_cal(T): linear between the points (types_battery.md s. 2, T1a-T1e)
@@ -255,8 +260,14 @@ def read_weekly_temperature():
     return np.array([float(r["mean_c"]) for r in rows])
 
 
-def p_hvac(temp):
-    """Heating and cooling power (kW): 4.8 at T >= 10 C, 4.8 + 0.48 (10 - T) below (design s. 8.1)."""
+def p_hvac(temp, type_name=None, v=None):
+    """Heating and cooling power (kW): 4.8 at T >= 10 C, 4.8 + 0.48 (10 - T) below (design s. 8.1).
+
+    A MAN type (`type_name`, the name of TYPES) at T < 7 C needs v (km/h, the line's speed v_j): its heating is a heat
+    pump with a diesel heater from 7 C downwards, and its electric energy is HP_KWH_PER_KM kWh/km, so the power is
+    HP_KWH_PER_KM v kW (design s. 8)."""
+    if type_name in HP_TYPES and temp < HP_T_DIESEL:
+        return HP_KWH_PER_KM * v
     return P_HVAC + P_HVAC_WINTER_SLOPE * max(0.0, T_HVAC - temp)
 
 
@@ -268,7 +279,7 @@ def f_cal(chem, temp):
 def energy_per_km_week(t, line, temp):
     ratio = t["mass"] / MAN12_MASS
     w = PAX_MASS * (LOAD_SHARE * line["peak"]) / t["mass"]
-    return ratio * (E0 + K_THETA * line["theta"]) * (1.0 + w) + p_hvac(temp) / line["v"]
+    return ratio * (E0 + K_THETA * line["theta"]) * (1.0 + w) + p_hvac(temp, t["name"], line["v"]) / line["v"]
 
 
 def battery_increment_week(t, line, temp):
@@ -993,8 +1004,9 @@ def report_text_week(args, data, ctx, rows):
                                        f"T_ann = {T_ANN} C; week 52 has 8 days", "source (`weather.md`)"),
         ("km per bus-week K_j", "(5 veh_km_wd + veh_km_sa + veh_km_su) / n_j_wd of the line table", "our design"),
         ("Demand d_jw", f"n_j_wd for every week ({sum(lines[ln]['n'][0] for ln in LINES)} of {F} buses on a mission)", "our design"),
-        ("P_HVAC(T)", f"{P_HVAC} kW at T >= {T_HVAC:g} C; {P_HVAC} + {P_HVAC_WINTER_SLOPE} (10 - T) kW below (14.4 kW at -10 C)",
-         "our estimate through two values of scoping"),
+        ("P_HVAC(T)", f"{P_HVAC} kW at T >= {T_HVAC:g} C; {P_HVAC} + {P_HVAC_WINTER_SLOPE} (10 - T) kW below (14.4 kW at -10 C); "
+                         f"MAN types at T < {HP_T_DIESEL:g} C: {HP_KWH_PER_KM:.4f} kWh/km (heat pump, diesel heater below 7 C)",
+         "our estimate through two values of scoping; MAN rule: B9 (`bus_types_vbz.md`)"),
         ("Battery, mission week", "mu = 7 c_cal + k_EFC(DOD) K_j e_bj(T_w) / E_nom; e_bj(T) = r_b (e_0 + k_theta theta_j)(1 + w_j) "
                                   "+ P_HVAC(T) / v_j; DOD = (K_j / 7) e_bj(T_w) / usable energy; no calendar temperature factor",
          "our estimate (design s. 8.1)"),

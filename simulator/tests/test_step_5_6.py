@@ -204,6 +204,34 @@ def test_hvac_follows_the_instance_function_below_10_degrees():
     assert r["pb"][0] == pytest.approx(20.2 + 5.0 + 14.4)
 
 
+def series_split():
+    """Moving trip rows, a stand at the terminus, a stay in the depot and a run to the depot (0.5 km, Ptr ignored)."""
+    return pd.DataFrame({"t": [0.0, 3600.0, 7200.0, 10800.0, 14400.0, 18000.0],
+                         "v": [5.0, 5.0, 0.0, 0.0, 0.0, 5.0], "Ptr": [20.0, -10.0, 0.0, 0.0, 7.0, 10.0],
+                         "x": [3000.0, 3000.0, 3000.0, 3000.0, 3000.0, 6000.0],
+                         "y": [4000.0, 4000.0, 4000.0, 4000.0, 4000.0, 8000.0],
+                         "dist_m": [0.0, 5000.0, 5000.0, 5000.0, 5000.0, 15000.0],
+                         "terminus": [0, 0, 1, 0, 0, 0], "depot": [0, 0, 0, 1, 0, 0],
+                         "dh_km": [0.0, 0.0, 0.0, 0.0, 0.5, 0.0]})
+
+
+@pytest.mark.parametrize("temp", [10.0, -10.0])
+def test_energy_parts_add_up_to_the_net_energy(temp):
+    r = energy.block_energy(series_split(), VP, temp, CFG, TYPE)
+    hv = 4.8 + 0.48 * max(0.0, 10.0 - temp)
+    net = r["e_drive_kwh"] - r["e_regen_kwh"] + r["e_aux_kwh"] + r["e_hvac_moving_kwh"] + r["e_hvac_standing_kwh"]
+    assert net == pytest.approx(r["E_kwh"], rel=1e-12)
+    # own rows 0, 1, 2, 5 (the depot row 3 and the run row 4 are left out); the deadhead (5 + 10 + 0.5 km over the 15 trip km)
+    # takes the parts of the trip rows 0, 1, 5 in proportion
+    ratio = 15.5 / 15.0
+    assert r["e_drive_kwh"] == pytest.approx(30.0 * (1.0 + ratio))
+    assert r["e_regen_kwh"] == pytest.approx(10.0 * (1.0 + ratio))
+    assert r["e_aux_kwh"] == pytest.approx(5.0 * 4 + 5.0 * 3 * ratio)
+    assert r["e_hvac_moving_kwh"] == pytest.approx(hv * 3 * (1.0 + ratio))
+    assert r["e_hvac_standing_kwh"] == pytest.approx(hv)
+    assert (r["h_moving"], r["h_standing"]) == (pytest.approx(3.0), pytest.approx(1.0))
+
+
 def test_terminus_charging():
     cfg = dict(CFG, terminus_charge_kw=50.0)
     r = energy.block_energy(series4(), VP, 10.0, cfg, TYPE)
@@ -302,7 +330,7 @@ def test_step_5_series_blocks_km_and_step_6_table(line_dir):
     assert km.iloc[0]["deadhead_km"] == pytest.approx(2 * 2.0 * 0.5)  # (300, 400) is 500 m from the depot, detour 2
     en = energy.run_energy_table(cfg, series)
     assert list(en.columns) == ["block", "type", "seed", "week", "km", "E_kwh", "e_kwh_per_km", "soc_min", "soc_end",
-                                "charge_h", "flags"]
+                                "charge_h", "flags"] + energy.PART_COLUMNS
     assert len(en) == 52 and list(en["week"]) == list(range(1, 53))
     assert en["km"].iloc[0] == pytest.approx(2.07)
     assert (pd.read_csv(line_dir / "energy.csv")["type"] == "MAN_18_E").all()

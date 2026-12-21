@@ -22,7 +22,7 @@
 \pagestyle{fancy}
 \fancyhf{}
 \rhead{\textit{Fleet Management --- Simulator SDD}}
-\lhead{\textit{v0.14 $\cdot$ \today}}
+\lhead{\textit{v0.15 $\cdot$ \today}}
 \cfoot{\thepage}
 
 \lstset{basicstyle=\ttfamily\small, breaklines=true, frame=single, backgroundcolor=\color{gray!8}, rulecolor=\color{gray!40}}
@@ -46,7 +46,7 @@
   \vspace{0.3cm}
   {\large Bus-days, drive cycles, energy and component damage from the Zurich digital twin\par}
   \vspace{1cm}
-  {\large Version 0.14 $\cdot$ \today\par}
+  {\large Version 0.15 $\cdot$ \today\par}
 \end{titlepage}
 \hypersetup{pageanchor=true}
 
@@ -215,7 +215,15 @@ With the mass $m_t = m_v + m_p\, n_t$ ($m_v$ the empty mass of type $v$, $m_p$ t
   P^{\mathrm{tr}}_t &= \begin{cases} \min\bigl(P^w_t,\; P^{m}_{\max,v}\bigr) / \eta_{d,v} & P^w_t \ge 0, \\ -\min\bigl(\eta_{r,v}\, |P^w_t|,\; P^{r}_{\max,v}\bigr) & P^w_t < 0, \end{cases} \\
   P^{b}_t(T) &= P^{\mathrm{tr}}_t + P^{\mathrm{aux}}_v + P_{\mathrm{HVAC}}(T),
 \end{align}
-with $P_{\mathrm{HVAC}}$ the instance's function \texttt{p\_hvac}. A standing bus has $P^b_t = P^{\mathrm{aux}}_v + P_{\mathrm{HVAC}}(T)$ if \texttt{hvac\_standing} is true, and $P^{\mathrm{aux}}_v$ otherwise. The braking power that recuperation does not take goes to the friction brakes. $P^m_{\max,v}$ is the peak power of the type's motors: SUMO~1.22 accelerates the bus at the constant \texttt{accel} at every speed, so a few seconds demand more than the motors give; the energy keeps the cap, the trace keeps its speed, and the check reports the seconds above the cap. The energy of the block $E_b(T) = \sum_t P^b_t\, \Delta t$ plus the deadhead energy, and the energy per km $e_b(T) = E_b(T)/\text{km}_b$, with $\text{km}_b$ the trip and deadhead distance.
+with $P_{\mathrm{HVAC}}(T) = $ \texttt{p\_hvac}$(T, v, \bar v_j)$ the instance's function ($\bar v_j$ the mean speed of the line in km/h). For the two MAN types, a week with mean air temperature $T < 7.0\,^\circ$C has $P_{\mathrm{HVAC}} = (0.84/44)\,\bar v_j$ kW, that is $0.84/44 \approx 0.0191$ kWh/km: the heat pump alone, because a diesel heater takes over below $7\,^\circ$C (source B9 of \texttt{case\_study/bus\_types\_vbz.md}; the heat pump used $0.84$ kWh on a $44$ km winter round trip). At $T \ge 7.0\,^\circ$C, and for the HESS type at every $T$, $P_{\mathrm{HVAC}}(T) = 4.8 + 0.48\max(0, 10 - T)$ kW. The simulator calls the generator's function \texttt{p\_hvac} with the type's name and the line's $\bar v_j$; it holds no copy. A standing bus has $P^b_t = P^{\mathrm{aux}}_v + P_{\mathrm{HVAC}}(T)$ if \texttt{hvac\_standing} is true, and $P^{\mathrm{aux}}_v$ otherwise. The braking power that recuperation does not take goes to the friction brakes. $P^m_{\max,v}$ is the peak power of the type's motors: SUMO~1.22 accelerates the bus at the constant \texttt{accel} at every speed, so a few seconds demand more than the motors give; the energy keeps the cap, the trace keeps its speed, and the check reports the seconds above the cap. The energy of the block $E_b(T) = \sum_t P^b_t\, \Delta t$ plus the deadhead energy, and the energy per km $e_b(T) = E_b(T)/\text{km}_b$, with $\text{km}_b$ the trip and deadhead distance.
+
+The energy of a block is split into parts, with the sums over the rows that are not a stay in the depot and not a run to or from it, and the speed threshold $0.1$ m/s:
+\begin{align}
+  E^{\mathrm{drive}} &= \textstyle\sum_t \max(P^{\mathrm{tr}}_t, 0)\,\Delta t, \quad E^{\mathrm{regen}} = \textstyle\sum_t \max(-P^{\mathrm{tr}}_t, 0)\,\Delta t, \quad E^{\mathrm{aux}} = \textstyle\sum_t P^{\mathrm{aux}}_v\,\Delta t, \\
+  E^{\mathrm{hvac,mov}} &= \textstyle\sum_{t:\, v_t > 0.1} P_{\mathrm{HVAC}}\,\Delta t, \quad E^{\mathrm{hvac,st}} = \textstyle\sum_{t:\, v_t \le 0.1} P_{\mathrm{HVAC}}\,\Delta t, \\
+  h^{\mathrm{mov}}, h^{\mathrm{st}} &= \text{the hours of the rows with } v_t > 0.1 \text{ and } v_t \le 0.1.
+\end{align}
+The deadhead energy $d\,\bar e$ is added to the five energy parts in the proportion of the trip rows (the rows that are not standing at a terminus, not in the depot and not on a run), so that $E^{\mathrm{drive}} - E^{\mathrm{regen}} + E^{\mathrm{aux}} + E^{\mathrm{hvac,mov}} + E^{\mathrm{hvac,st}} = E_b(T)$.
 
 \blockhead{Output}
 For each block and type, the series that do not depend on the temperature, in the file \texttt{blockseries/<part>\_<type>\_s<seed>.csv.gz} (\texttt{<part>} the block, or its part after the split of Step~6), with $t$, $v_t$, $a_t$, $\theta_t$ (radians), $x_t$, $y_t$, $n_t$, $F_t$, $F^x_t$, $P^w_t$, $P^{\mathrm{tr}}_t$, the recuperated power, the distance travelled, and the flags ``standing'' and ``standing at a terminus'', the stay in the depot, the deadhead km of the row and the traction-cap flag;\texttt{blocks\_km.csv} with the seed, the trip and deadhead distances, the depot returns and the seconds above the cap of each block.
@@ -231,7 +239,7 @@ where the deadhead energy is taken at the start and at the end of the block. $P^
 \begin{equation}
   h_{\mathrm{free}} = \frac{(t_0 + 86\,400) - 3600\, d_{\mathrm{start}}/v_{\mathrm{dh}} - \bigl(t_{\mathrm{last}} + 3600\, d_{\mathrm{end}}/v_{\mathrm{dh}}\bigr)}{3600},
 \end{equation}
-with $t_0$, $t_{\mathrm{last}}$ the times of the first and the last row, $d_{\mathrm{start}}$, $d_{\mathrm{end}}$ the km of the deadhead runs and $v_{\mathrm{dh}} = \texttt{deadhead\_speed\_kmh}$. Output \texttt{energy.csv}: block, type, seed, week, km, $E_b$, $e_b$, minimum and final SOC, charging time, flags.
+with $t_0$, $t_{\mathrm{last}}$ the times of the first and the last row, $d_{\mathrm{start}}$, $d_{\mathrm{end}}$ the km of the deadhead runs and $v_{\mathrm{dh}} = \texttt{deadhead\_speed\_kmh}$. Output \texttt{energy.csv}: block, type, seed, week, km, $E_b$, $e_b$, minimum and final SOC, charging time, flags, and the parts of Step~5 in kWh (\texttt{e\_drive\_kwh}, \texttt{e\_regen\_kwh}, \texttt{e\_aux\_kwh}, \texttt{e\_hvac\_moving\_kwh}, \texttt{e\_hvac\_standing\_kwh}) and in hours (\texttt{h\_moving}, \texttt{h\_standing}).
 
 \blockhead{Blocks longer than the range}
 Before the series of steps 5 to 7 are written, each block of step~1 is split for each bus type, at the coldest of the 52 weekly temperatures and with seed~1: its trips are taken in order, with the depot returns of step~5 and their charging, and the block is cut before the first trip after which the state of charge, less the energy of the deadhead run from that trip's last stop to the depot, would fall below \texttt{soc\_min}. The bus returns to the depot after the previous trip; the trips from the cut on form a new block, which starts from the depot with \texttt{soc\_start} and may be cut again. The parts are named \texttt{<block>.1}, \texttt{<block>.2}, and so on (a block that needs no cut keeps its name), and every later step treats a part as a block. The cuts are the same for every week and seed. A single trip that the range cannot cover is kept as one part and flagged. \texttt{blocks\_split.csv} lists, per type, each part with its trips; the report gives the number of cuts per type.
@@ -251,7 +259,7 @@ The SOC series of the block-day is $[\texttt{soc\_start},\, \mathrm{SOC}_0,\, \m
 the cycle and calendar fade of a service day; as in the instance, a service day has no calendar temperature factor. With one discharge a day and no recuperation, $\Delta\mu^{\mathrm{cyc}}_b$ is the instance's daily cycle fade $k_{\mathrm{EFC}}(\mathrm{DOD})\, E_b / E_{\mathrm{nom},v}$.
 
 \blockhead{Tires}
-Each axle $a$ (steer, drive~1, drive~2) has $n_a$ tires ($2$ on the steer axle, $4$ on a drive axle with twin tires; scoping document, ``Tires'') and the load share $s_{v,a}$ of the instance, so the normal force $F^z_{a,t} = s_{v,a}\, m_t\, g$. The longitudinal force at the tires is $F^x_t = F_t - c_{\mathrm{rr},v}\, m_t\, g \cos\theta_t$. A traction force goes to the driven axles of type $v$ in proportion to their load shares. A braking force goes, for its recuperated part ($|P^{\mathrm{tr}}_t| \eta_{r,v}^{-1} / v_t$ while recuperating), to the driven axles, and for the rest to all axles in proportion to their load shares. The lateral force is $F^y_t = m_t\, v_t^2\, \kappa_t$, split by the load shares, with $\kappa_t$ the curvature of the path through the positions \texttt{curvature\_window\_m} before and after the bus. The tread lost by one tire of axle $a$ in second $t$ is
+Each axle $a$ (steer, drive~1, drive~2) has $n_a$ tires ($2$ on the steer axle, $4$ on a drive axle with twin tires; scoping document, ``Tires'') and the load share $s_{v,a}$ of the instance, so the normal force $F^z_{a,t} = s_{v,a}\, m_t\, g$. The longitudinal force at the tires is $F^x_t = F_t - c_{\mathrm{rr},v}\, m_t\, g \cos\theta_t$. A traction force goes to the driven axles of type $v$ in proportion to their load shares. A braking force goes, for its recuperated part ($|P^{\mathrm{tr}}_t| \eta_{r,v}^{-1} / v_t$ while recuperating), to the driven axles, and for the rest to all axles in proportion to their load shares. The lateral force is $F^y_t = m_t\, v_t^2\, \kappa_t$, split by the load shares, with $\kappa_t$ the curvature of the circle through the positions at the arc lengths $s_t \mp \texttt{curvature\_window\_m}$ and $s_t$. The arc length is the length of the path of the positions, $s_0 = 0$, $s_t = s_{t-1} + \lVert (x_t, y_t) - (x_{t-1}, y_{t-1}) \rVert$, not the integral of the speed. The curvature is at most $1/R_{\min,v}$, with $R_{\min,v}$ the minimum turning radius \texttt{min\_turn\_radius\_m} of the type; it cuts the artefacts of kinks in the stored positions. The tread lost by one tire of axle $a$ in second $t$ is
 \begin{equation}
   \Delta w_{a,t} = k_{a}\, \frac{(F^x_{a,t})^2 + (F^y_{a,t})^2}{n_a\, F^z_{a,t}}\, v_t\, \Delta t ,
 \end{equation}
@@ -441,6 +449,7 @@ Per bus type, \texttt{sim.yaml} holds the vehicle parameters below; their values
 \rejrow{\texttt{traction\_max\_kw}}{$P^m_{\max,v}$, the peak power of the motors at the wheel}
 \rejrow{\texttt{aux\_kw}}{$P^{\mathrm{aux}}_v$, constant auxiliaries}
 \rejrow{\texttt{capacity\_pax}}{largest number of passengers}
+\rejrow{\texttt{min\_turn\_radius\_m}}{$R_{\min,v}$ (m), the smallest turning radius; the curvature of the path in step~7 is at most $1/R_{\min,v}$; no default, a missing value is an error}
 \rejrow{\texttt{driven\_axles}}{the driven axles among drive~1 and drive~2}
 \rejrow{\texttt{motors}}{per motor: \texttt{p\_max\_kw}, \texttt{t\_max\_nm}, \texttt{share} ($P_{\max,q}$, $T_{\max,q}$, $s_q$); one inverter each}
 \rejrow{\texttt{gear\_ratio}, \texttt{wheel\_radius\_m}, \texttt{eta\_gear}, \texttt{eta\_motor}}{$G_v$, $r_v$, $\eta_g$, $\eta_m$}

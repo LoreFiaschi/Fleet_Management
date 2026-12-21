@@ -281,7 +281,8 @@ def test_damage_writes_tire_scale(tmp_path):
         raw = damage.tire_wear_raw(ser["Fx"].to_numpy(), ser["Ptr"].to_numpy(), ser["v"].to_numpy(), m,
                                    ser["x"].to_numpy(), ser["y"].to_numpy(), t["shares"],
                                    damage.driven_indices(cfg["vehicles"][r.type], t["axles"]),
-                                   cfg["vehicles"][r.type]["eta_regen"], cfg["g"], cfg["curvature_window_m"])
+                                   cfg["vehicles"][r.type]["eta_regen"], cfg["g"], cfg["curvature_window_m"],
+                                   cfg["vehicles"][r.type]["min_turn_radius_m"])
         per_km = raw / (ser["v"].sum() * damage.DT / 1000.0)
         km = r.trip_km + r.deadhead_km
         raw_all.append(per_km)

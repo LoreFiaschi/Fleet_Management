@@ -2,7 +2,7 @@
 
 `case_study/scripts/instance/build_instance.py` is loaded by its path relative to the repository.
 This module exposes its names (TYPES, USABLE_SHARE, RESTRICTED_LINES, PAX_MASS, G_ACC, SAMPLE_WEEKS,
-p_hvac, read_weekly_temperature, read_lines, eligibility, energy_per_km_week, battery_increment_week,
+p_hvac (with the heat-pump rule of the MAN types: HP_TYPES, HP_T_DIESEL, HP_KWH_PER_KM), read_weekly_temperature, read_lines, eligibility, energy_per_km_week, battery_increment_week,
 inverter_increment_week, k_efc, f_cal, nf, axle_q, tire_kind, C_CAL, K_THICKNESS, TIRE_R, F_BEB, ...),
 plus `types_for_line` and `type_key`.
 """
@@ -35,7 +35,7 @@ NAMES = ("TYPES", "USABLE_SHARE", "RESTRICTED_LINES", "PAX_MASS", "G_ACC", "SAMP
          "read_weekly_temperature", "read_lines", "eligibility", "energy_per_km_week", "battery_increment_week",
          "inverter_increment_week", "k_efc", "f_cal", "nf", "axle_q", "tire_kind", "C_CAL", "K_THICKNESS",
          "TIRE_R", "F_BEB", "STEER", "DRIVE1", "DRIVE2", "T_ANN", "WEEKS", "LINES",
-         "GAMMA_BETA", "TIRE_ETA", "TIRE_TAU", "tire_increment_week")
+         "GAMMA_BETA", "TIRE_ETA", "TIRE_TAU", "tire_increment_week", "HP_TYPES", "HP_T_DIESEL", "HP_KWH_PER_KM")
 for _n in NAMES:
     globals()[_n] = getattr(_bi, _n)
 

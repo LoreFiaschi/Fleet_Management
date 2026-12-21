@@ -115,12 +115,50 @@ def test_curvature_and_curve_wear():
     # wear of a bus on the circle at v = 1 m/s: Fx = 0, Fy_a = share m v^2 kappa
     m, g, v = 10000.0, 9.81, 1.0
     raw = dm.tire_wear_raw(np.zeros(n), np.zeros(n), np.full(n, v), np.full(n, m), x, y, SH, (1, 2), 0.8, g,
-                           10.0, tires=(2, 4, 4))
+                           10.0, 1.0, tires=(2, 4, 4))
     nn = len(k[k > 0])
     for a, na in enumerate((2, 4, 4)):
         fy = SH[a] * m * v ** 2 / R
         per_sample = fy ** 2 / (na * SH[a] * m * g) * v
         assert raw[a] == pytest.approx(per_sample * nn, rel=1e-9)
+
+
+def test_curvature_of_a_jittered_circle_is_near_one_over_r():
+    R, n = 20.0, 600
+    rng = np.random.default_rng(0)
+    th = np.arange(n) * 0.5 / R                          # 0.5 m between samples
+    x = R * np.cos(th) + rng.normal(0.0, 0.005, n)       # 5 mm jitter
+    y = R * np.sin(th) + rng.normal(0.0, 0.005, n)
+    k = dm.curvature(x, y, dm.path_length(x, y), 10.0)
+    assert np.median(k[40:560]) == pytest.approx(1.0 / R, rel=0.05)
+
+
+def test_curvature_is_capped_at_one_over_r_min():
+    # a zigzag with 5 cm kinks, driven at 7 m/s: the three-point curvature of the kinks is far above 1 / r_min
+    n, r_min, v = 400, 12.0, 7.0
+    x = np.arange(n) * 1.0
+    y = np.where(np.arange(n) % 2 == 0, 0.0, 0.05)
+    s = dm.path_length(x, y)
+    assert dm.curvature(x, y, s, 1.5).max() > 1.0 / r_min           # the artefact, uncapped (window of 1.5 m)
+    m = np.full(n, 10000.0)
+    raw = dm.tire_wear_raw(np.zeros(n), np.zeros(n), np.full(n, v), m, x, y, SH, (1, 2), 0.8, 9.81, 1.5, r_min)
+    fy_max = v ** 2 / r_min                                          # Fy_a = share m v^2 kappa, kappa <= 1 / r_min
+    for a, na in enumerate((2, 4, 4)):
+        bound = n * (SH[a] * 10000.0 * fy_max) ** 2 / (na * SH[a] * 10000.0 * 9.81) * v
+        assert raw[a] <= bound * (1 + 1e-9)
+    assert raw[1] > 0.0
+
+
+def test_arc_length_follows_the_positions_not_the_speed():
+    n = 101
+    x = np.arange(n) * 2.0                                # 2 m per sample: 200 m
+    y = np.zeros(n)
+    v = np.full(n, 5.0)                                   # the speed integral says 5 m per sample
+    s = dm.path_length(x, y)
+    assert s[-1] == pytest.approx(200.0)
+    assert np.cumsum(v[:-1])[-1] == pytest.approx(500.0) and s[-1] != pytest.approx(500.0)
+    # a straight line has no curvature whatever the speed, and the window is measured on the positions
+    assert dm.curvature(x, y, s, 10.0) == pytest.approx(0.0)
 
 
 def test_scale_k():

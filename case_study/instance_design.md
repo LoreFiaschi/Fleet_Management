@@ -1,6 +1,6 @@
-Status: the generator of daily periods is built (`scripts/instance/`, spec version 1.1). The user then chose
-weekly periods with a one-year operating phase, seasonal increments, and cycles for the long-lived cells
-(section 8, 11 Dec 2026); these need spec version 1.2 and a new version of the generator, not yet built.
+Status: the generator (`scripts/instance/build_instance.py`) builds daily instances (sections 1-7) and weekly
+instances (`--period week`, section 8: a one-year operating phase, seasonal increments, cycles for the long-lived
+cells, user's choice of 11 Dec 2026), and calibrated weekly instances (`--calibration`, section 8.3).
 
 # Design of the input generator of the case study
 
@@ -175,6 +175,8 @@ annual mean.
 | Tires | mu = r_a f_BEB K_j q_b,a; no season | `types_tires.md`: no source gives a seasonal effect |
 | C_M | 600 EUR per depot week | our estimate, as for a day (one working day of a mechanic; the bus waits as reserve the rest of the week) |
 | Initial states | battery and inverter: 3.75 years x 52 x the mean weekly increment over the eligible lines (battery at most 0.15, inverter at most 0.5 tau); tires staggered as in section 5 | our estimate |
+
+Heating rule of the MAN types (main session, 21 Dec 2026). The VBZ MAN Lion's City 12 E carries a heat pump and a diesel heater, "activated at temperatures below 7 C", and the heat pump used 0.84 kWh on a 44 km winter round trip (`bus_types_vbz.md`, source B9, Table 1). For the two MAN types, in a week with T_w < 7.0 C, the electric HVAC energy is therefore 0.84 / 44 = 0.0191 kWh/km (constants `HP_KWH_PER_KM`, `HP_T_DIESEL`, `HP_TYPES` in `build_instance.py`), instead of P_HVAC(T) / v_j. At 7.0 C and above, and for the HESS type always, P_HVAC(T) is unchanged. The simulator uses the same function (`p_hvac(temp, type_name, v)`).
 
 ### 8.2 Linear rows, units and big-M constants (user's decisions, 12 Dec 2026)
 

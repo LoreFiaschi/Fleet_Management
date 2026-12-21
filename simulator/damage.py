@@ -136,15 +136,23 @@ def curvature(x, y, s, window):
     return k
 
 
-def tire_wear_raw(fx, ptr, v, m, x, y, shares, driven, eta_r, g, window, tires=TIRES_PER_AXLE):
+def path_length(x, y):
+    """Arc length (m) of the samples: s_0 = 0, s_t = s_(t-1) + the distance between the positions t-1 and t."""
+    x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+    return np.concatenate(([0.0], np.cumsum(np.hypot(np.diff(x), np.diff(y)))))
+
+
+def tire_wear_raw(fx, ptr, v, m, x, y, shares, driven, eta_r, g, window, r_min, tires=TIRES_PER_AXLE):
     """Unscaled wear (sum over the series of the slip energy per distance of one tire) of each axle, (3,).
 
     wear_a = sum_t (Fx_a^2 + Fy_a^2) / (n_a Fz_a) v dt, Fz_a = share_a m g, Fy_a = share_a m v^2 kappa.
+    kappa is the curvature of the path with the arc length of the positions (`path_length`) and the window `window`,
+    at most 1 / r_min (r_min: the type's min_turn_radius_m).
     """
     v = np.asarray(v, dtype=float)
     m = np.asarray(m, dtype=float)
-    s = np.concatenate(([0.0], np.cumsum(v[:-1] * DT)))
-    kap = curvature(x, y, s, window)
+    s = path_length(x, y)
+    kap = np.minimum(curvature(x, y, s, window), 1.0 / r_min)
     fxa = axle_forces(fx, ptr, v, shares, driven, eta_r)
     fy = m * v ** 2 * kap
     out = np.zeros(3)
@@ -358,7 +366,9 @@ def run(cfg, line, out):
         driven = driven_indices(vp, t["axles"])
         raw = tire_wear_raw(ser["Fx"].to_numpy(), ser["Ptr"].to_numpy(), ser["v"].to_numpy(), m,
                             ser["x"].to_numpy(), ser["y"].to_numpy(), t["shares"], driven, vp["eta_regen"],
-                            cfg["g"], cfg["curvature_window_m"], TIRES_PER_AXLE)
+                            cfg["g"], cfg["curvature_window_m"],
+                            float(config.need(vp, "min_turn_radius_m", "vehicles.%s of sim.yaml" % r.type)),
+                            TIRES_PER_AXLE)
         trip_km = float(ser["v"].sum() * DT / 1000.0)
         pre[(r.block, r.type, int(r.seed))] = dict(      # the series is read again in pass 2 (memory)
             km=float(r.trip_km + r.deadhead_km), trip_km=trip_km,

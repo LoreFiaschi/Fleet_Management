@@ -60,6 +60,7 @@ vehicles:
     regen_max_kw: 230           # motor peak power, section 1 row "Motor, power"; main-session estimate (section 8)
     traction_max_kw: 230         # the motors' peak power, case_study/vehicle_parameters.md section 1
     aux_kw: 2.0                 # section 1 row "Constant auxiliary power"
+    min_turn_radius_m: 5.3      # curvature cap 1/R_min: inner radius of the EU turning ring, Directive 96/53/EC Annex I 1.5 (no maker value found, 21 Dec 2026)
     capacity_pax: 82            # section 1 (register places minus the driver)
     driven_axles: [1]           # section 1
     motors: [{p_max_kw: 230, t_max_nm: 3000, share: 1.0}]   # section 1; one inverter each (section 5.2)
@@ -92,6 +93,7 @@ vehicles:
     regen_max_kw: 240           # motor peak power, section 1 row "Motor, power"; main-session estimate (section 8)
     traction_max_kw: 240         # the motors' peak power, case_study/vehicle_parameters.md section 1
     aux_kw: 2.2                 # section 1 row "Constant auxiliary power"
+    min_turn_radius_m: 5.3      # curvature cap 1/R_min: inner radius of the EU turning ring, Directive 96/53/EC Annex I 1.5 (no maker value found, 21 Dec 2026)
     capacity_pax: 75            # section 1 (register places minus the driver)
     driven_axles: [1]           # section 1
     motors: [{p_max_kw: 240, t_max_nm: 2100, share: 1.0}]   # section 1; one inverter each (section 5.2)
@@ -126,6 +128,7 @@ vehicles:
     regen_max_kw: 400           # motors' peak power, section 1 row "Motor, power"; main-session estimate (section 8)
     traction_max_kw: 320         # maker 2023, user's choice of 14 Dec 2026 (was 400), case_study/vehicle_parameters.md section 1
     aux_kw: 3.0                 # section 1 row "Constant auxiliary power"
+    min_turn_radius_m: 5.3      # curvature cap 1/R_min: inner radius of the EU turning ring, Directive 96/53/EC Annex I 1.5 (no maker value found, 21 Dec 2026)
     capacity_pax: 112           # section 1 (register places minus the driver)
     driven_axles: [1, 2]        # section 1
     motors: [{p_max_kw: 160, t_max_nm: 1400, share: 0.40}, {p_max_kw: 240, t_max_nm: 2100, share: 0.60}]   # approval A2 160 kW, A3 240 kW; force split 0.40/0.60, section 4; one inverter each (section 5.2)
