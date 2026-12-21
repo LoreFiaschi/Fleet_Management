@@ -5462,6 +5462,7 @@ Its values per type are in the records \nolinkurl{case_study/instance_design.md}
     So one maker offers it and one fleet practises it; no source shows it as established or measures its gain.
     The law is $\text{ARD}_\infty$ with $\rho = k/n$ for $k$ of $n$ equally aged packs: $\rho = 0.17$ for one of six packs of 98\,kWh~\cite{DaimlerTruck2022eCitaro}, and $0.25$ for one of four.
     This rests on our inference that the packs are wired in parallel; the maker does not state it.
+    The law assumes that the changed packs are new; a used pack of damage $D_u$ would add $\rho\, D_u$, which the law leaves out.
     The law is exact for the mean, not for the spread: with independent packs the variance falls by the factor $1-\rho$, not $(1-\rho)^2$ (Section~\ref{sec:ev_focus}, worked example).
     One module of a series string gives a much smaller~$\rho$, about $0.03$ (our estimate).
     One pack costs about $C_{\mathrm{rep}}/6 \approx 10{,}000$\,EUR plus labour (no source); at $D = 0.15$ it removes $0.025$, so $C_R \approx 400{,}000$\,EUR per unit of fade (our computation).
@@ -5874,6 +5875,7 @@ The simulator of Section~\ref{sec:cs_simulation} validated two depot-rotation sc
 In 1,000 runs, no component passed its risk level in any week (Euler jobs 24871460--96, 14 Dec 2026).
 For the weekly instance, the largest share of failed units was 0.00085 for the battery (level 0.001) and 0.00088 for the inverter (level 0.011).
 These results inherit the limits of the simulator (Section~\ref{sec:cs_calibration}).
+In these runs one day of a bus was one simulated block, with fewer km than a bus of the instance runs (Section~\ref{sec:cs_plausibility}), so their shares of failed units are too low.
 
 \subsection{Validation and simulation}
 
@@ -5939,7 +5941,7 @@ Junction temperature: the temperature of the semiconductor chip.}
 7a. Battery & Rainflow count of the SOC series; cycle fade by the depth of each cycle, and calendar fade, with the law of the instance (user, 14 Dec 2026). & own code \\
 7b. Tires & Tread wear per second from the slip energy (force squared over normal load), scaled to the wear rate of Section~\ref{sec:cs_components}; lateral force from the curvature of the path. & own code \\
 7c. Inverter & Motor current, losses, junction temperature from a thermal network, rainflow count and Miner sum with the power-cycling model of Section~\ref{sec:cs_components}. & own code \\
-8. Failures & Follow each bus of a schedule day by day; each day of a mission week draws a block and a seed. Draw a random factor per unit: fade rate, wear rate per tire, module strength (Weibull law). Apply the planned repairs and replacements. A unit fails when its damage passes its limit. & own code \\
+8. Failures & Follow each bus of a schedule day by day; each day of a mission week draws the block parts of one bus-day, with their seeds (Section~\ref{sec:cs_calibration}). Draw a random factor per unit: fade rate, wear rate per tire, module strength (Weibull law). Apply the planned repairs and replacements. A unit fails when its damage passes its limit. & own code \\
 9. Monte Carlo & Repeat step 8, 1,000 times by default. Compare the share of failed units in each week with the risk level. & own code \\
 10. Calibration & Fit the mean and spread of the weekly increments of the instance to the daily damage of step~7, per bus type, line and week (Section~\ref{sec:cs_calibration}). & own code \\
 \bottomrule
@@ -6003,11 +6005,15 @@ Once checked, the simulator is the reference of the degradation calibration, and
 \paragraph{Calibration of the degradation.}
 The scheduling model gives each component of a bus on mission~$j$ in week~$k$ a random increment with a mean and a spread (Section~\ref{sec:cs_components}).
 The degradation calibration takes both from the simulator.
-For one bus type, line and week, the simulator gives the daily damage $D$ of every block and seed.
-A mission week adds seven such days, each a draw of a block and a seed, as in the simulator's failure step.
+For one bus type, line and week, the simulator gives the daily damage of every block part and seed.
+A day of a bus does the work of $k = P/n_j$ parts, where $P$ is the number of parts of the type on the line and $n_j$ the number of buses of the line in the instance.
+So a simulated bus runs the km per bus of the instance.
+The bus-day takes $\lfloor k \rfloor$ or $\lceil k \rceil$ independent parts, with mean~$k$, and the calendar fade of the battery once; its damage is~$D$.
+A mission week adds seven bus-days, as in the simulator's failure step.
 Its increment $W$ then has the variance $\operatorname{Var}(W) = 7 \operatorname{Var}(D)$ if the days are independent.
 \begin{itemize}
   \item \textbf{Mean.} The mean of $W$ is $7\,A(D)$, with $A$ one of three aggregations of the daily damage over the traces: the mean, a quantile (0.9 by default), or the pointwise worst case (the largest daily damage).
+    For the quantile and the worst case, the $k$ parts of a day count as equally bad.
     The days of one bus are not independent: a bus may serve similar blocks for a whole week.
     The scheduling model assumes independent increments (Gamma model, assumption G1 of the specification).
     A conservative aggregation absorbs this correlation without a change of the model (user, 15 December 2026).
@@ -6035,9 +6041,7 @@ Its increment $W$ then has the variance $\operatorname{Var}(W) = 7 \operatorname
     So every result of the degradation calibration inherits the simulator's energy model, and states this limit.
   \item \textbf{Flagged blocks are left out.} The calibration leaves out the blocks that step~6 flags.
     A combination of bus type, line and week without a row keeps the generator's value.
-  \item \textbf{A block part is one bus-day.} Steps 8 and 10 give each day of a bus one part of a block, drawn from the parts of the line.
-    The twin's timetable has more blocks than the instance has buses on most lines, and the split of long blocks adds parts.
-    So on these lines a simulated bus-day has fewer km than a day of a bus of the instance, and the calibrated increments and the simulated failures are too low (Section~\ref{sec:cs_plausibility}, \emph{Output of the degradation calibration}).
+  \item \textbf{A bus-day is a random set of parts.} The $k$ parts of a bus-day are drawn independently from the parts of the line; they are not chained into the duty of a real bus.
   \item \textbf{Weekdays only.} Every simulated day is a weekday; the weekend blocks are not simulated.
   \item \textbf{Mean weather.} Each week has the mean temperature of 2016--2025; weather years are not drawn.
   \item \textbf{The tires keep their fleet level.} The tire law gives the wear from the slip energy, up to a constant. The constant is set so that the mean wear per km over all simulated lines equals the instance's wear rate of each bus type and axle (Section~\ref{sec:cs_components}; Table~\ref{tab:cs_sim_chain}, step 7b). So the calibration moves wear between the lines, by their driving, and keeps the level of each type and axle. Tire wear does not depend on the temperature, so it is the same in every week.
@@ -6050,7 +6054,7 @@ Its increment $W$ then has the variance $\operatorname{Var}(W) = 7 \operatorname
 In this subsection, we report the plausibility check of the simulator and the output of the degradation calibration.
 The check takes the place of the calibration of the simulator (Section~\ref{sec:cs_calibration}).
 It compares the outputs of the simulator with measurements and published evidence, and it holds no fit and no tuning (user, 15 Dec 2026).
-All values come from the calibration run of 21 Dec 2026 (Euler jobs 25510441--25510477); the energy values come from the script \nolinkurl{case_study/scripts/plausibility/energy_split_report.py}.
+All values come from the calibration run of 21 Dec 2026 (Euler jobs 25510441--25510477, and job 25527504 for the degradation calibration with bus-days of $k$ parts); the energy values come from the script \nolinkurl{case_study/scripts/plausibility/energy_split_report.py}.
 
 \paragraph{Energy per km.}
 Two measurements give the energy per km of the MAN Lion's City 12\,E at the battery.
@@ -6118,27 +6122,27 @@ Table~\ref{tab:cs_cal_output} gives the ratio of the simulated mean increment to
 \rowcolor{headgrey}
 \textbf{Component} & \textbf{Ratio} & \textbf{Quantile 0.9} & \textbf{Worst case} & \textbf{Spread} \\
 \midrule
-Battery & 0.94 to 2.02 & 1.01 to 1.57 & 1.01 to 1.58 & Gamma rate 59.98 to 60.00 \\
-Inverter & 0.12 to 3.30 & 1.05 to 2.11 & 1.07 to 2.68 & $b$ 0.14 to 2.66 \\
-Tires & 0.26 to 1.92 & 1.04 to 1.90 & 1.07 to 2.02 & $\eta$ 0.0901 to 0.0907 \\
+Battery & 1.33 to 2.82 & 1.01 to 1.79 & 1.02 to 1.79 & Gamma rate 59.97 to 60.00 \\
+Inverter & 0.21 to 9.07 & 1.05 to 2.11 & 1.07 to 2.68 & $b$ 0.14 to 2.66 \\
+Tires & 0.71 to 2.56 & 1.04 to 1.90 & 1.07 to 2.02 & $\eta$ 0.0903 to 0.0907 \\
 \bottomrule
 \end{tabularx}
 \end{table}
 The ratio splits into factors (an analysis of the same run, with aggregates only).
 \begin{itemize}
-  \item \textbf{km factor, 0.42 to 1.59.} It is the simulated km of a bus-week over the generator's km per bus-week~$K_j$, and it enters every component.
-    A simulated bus-day is one part of a block (Section~\ref{sec:cs_calibration}, \emph{Limits of the degradation calibration}).
-    The simulator has 1.2 to 3.2 parts per bus of the instance: on line 31, the twin's timetable gives 21 blocks, the split gives 37 parts, and the instance has about 15 buses.
-    The total km of service agree within 15\,\%.
-    Two causes raise the factor: the runs to and from the depot add 6 to 78\,\% to the km of a part (78\,\% on line 99), and the simulated days are weekdays, while $K_j$ includes the thinner weekend service (lines 42, 76 and 99).
+  \item \textbf{km factor, 1.2 to 2.2.} It is the simulated km of a bus-week over the generator's km per bus-week~$K_j$, and it enters every component.
+    A bus-day does the work of $k = 1.2$ to $3.2$ parts (Section~\ref{sec:cs_calibration}): on line 31, the twin's timetable gives 21 blocks, the split gives 37 parts, and the instance has 15 buses, so $k = 2.47$.
+    With this~$k$, the km of service per bus agree with the instance within 15\,\%.
+    Two causes raise the factor: the runs to and from the depot add 6 to 78\,\% to the km (78\,\% on line 99), and the simulated days are weekdays, while $K_j$ includes the thinner weekend service (up to 40\,\% on line 42).
   \item \textbf{Battery.} The ratio is $s + (1 - s)\, f_{\mathrm{km}} f_{\mathrm{e}} f_{\mathrm{c}}$, where $s$ is the share of the calendar fade (0.28 to 0.90), the same law in both models.
     The energy factor $f_{\mathrm{e}}$, the simulated energy per km over the generator's, is 1.2 to 2.35 as a median over the weeks.
     The cycle factor $f_{\mathrm{c}}$ is 1.2 to 1.8: the rainflow count finds 550 to 1,830 cycles per part, most of them very small (mean depth about 0.001), against one discharge per day in the generator, and their charge throughput is 1.3 to 1.7 times the net energy of the part.
+    All three factors exceed~1 on every line, so the simulated fade is higher than the generator's everywhere.
   \item \textbf{Tires.} The ratio is the tire factor of the line times the km factor; the level factor is 1.000 in all 48 cells.
   \item \textbf{Inverter.} The ratio is the km factor times a ratio per km of 0.17 to 6.5.
     The generator's grade factor rises from 1.2 on flat lines to 8.1 on steep lines.
     The simulated damage per stop does not follow it: for the HESS it is $1.2$ to $1.5 \cdot 10^{-7}$ on three flat lines and $7 \cdot 10^{-8}$ on two steep lines.
-    So the ratio is high for the HESS on the flat lines 89 and 67 (6.0 and 6.5 per km) and low for the MAN 18\,E on the steep line 70 (0.20 per km).
+    So the ratio is high for the HESS on the flat lines 89 and 67 (8.5 and 9.1; 6.0 and 6.5 per km) and low for the MAN 18\,E on the steep line 70 (0.24; 0.20 per km).
     The cause is not established.
 \end{itemize}
 The operational spread is small against the spread between units.

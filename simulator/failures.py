@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 BAT, INV, STEER, DRIVE1, DRIVE2 = range(5)
+CAL = 5                                                     # slot of the battery's calendar fade in a damage table
 KINDS = ("battery", "inverter", "tire_steer", "tire_drive1", "tire_drive2")
 N_TIRES = (1, 1, 2, 4, 4)                                   # units of a cell on one bus (n_a for the tires)
 UNIT_CELL = np.repeat(np.arange(5), N_TIRES)                # cell of each of the 12 unit slots
@@ -75,12 +76,13 @@ class Model:
     inv_tau: np.ndarray              # (F,) Miner sum of the inverter's limit (100 percent)
     inv_shape: np.ndarray            # (F,) Weibull shape k
     off_day: np.ndarray              # (F, W) off-mission fade of the battery per day (physical)
-    tables: dict                     # (line index j, type name) -> (B, S, W, 5) daily damage (physical)
+    tables: dict                     # (line index j, type name) -> (B, S, W, 6) daily damage (physical), slot CAL apart
     type_name: list                  # (F,) type of every bus
     epsilon: np.ndarray              # (F, L)
     lines: list = field(default_factory=list)
     battery_cv: float = 0.29
     tire_cv: float = 0.30
+    n_bus: dict = field(default_factory=dict)   # line index j -> n_j, the buses of the line's demand (k = B / n_j)
 
     @property
     def F(self):
@@ -181,8 +183,10 @@ def run_realisations(model, rng, n_runs, record_first=True, trace=None):
     """Step 8 for ``n_runs`` independent runs, vectorised over the runs, the buses and the units.
 
     Each week: planned replacements (state to its replacement value, new factors, the failed mark cleared) and
-    repairs (state times 1 - rho) at its start; then the 7 days add the damage of a block and seed drawn uniformly
-    (mission week) or the off-mission law of the battery. A unit fails the first day its state reaches its limit
+    repairs (state times 1 - rho) at its start; then the 7 days add the damage of a bus-day (mission week) or the
+    off-mission law of the battery. A bus-day sums the use-dependent damage of K parts, K = floor(k) + Bernoulli(k -
+    floor(k)), k = parts of the table / buses n_j of the line, each part a block and seed drawn uniformly, and adds
+    the calendar fade once. A unit fails the first day its state reaches its limit
     (100 percent; the strength S for the inverter) and counts as failed until its next replacement.
     ``trace`` (a ``Trace``) records the daily states of one cell of one bus; it changes no draw and no result.
     """
@@ -240,9 +244,20 @@ def run_realisations(model, rng, n_runs, record_first=True, trace=None):
                     raise KeyError("no damage table for line index %d and type %s" % (j, tname))
                 tab = model.tables[(int(j), str(tname))]
                 B, S = tab.shape[:2]
-                bi = np.minimum((rng.random((R, len(sel), DAYS)) * B).astype(int), B - 1)
-                si = np.minimum((rng.random((R, len(sel), DAYS)) * S).astype(int), S - 1)
-                phys[:, sel] = tab[bi, si, wk_year]
+                k = B / float(model.n_bus.get(int(j), B))              # parts per bus-day
+                k_lo = int(math.floor(k + 1e-12))
+                f = k - k_lo if k - k_lo > 1e-12 else 0.0
+                k_max = max(1, k_lo + (f > 0.0))
+                n_part = np.full((R, len(sel), DAYS), k_lo)
+                if f > 0.0:
+                    n_part = n_part + (rng.random((R, len(sel), DAYS)) < f)
+                bi = np.minimum((rng.random((R, len(sel), DAYS, k_max)) * B).astype(int), B - 1)
+                si = np.minimum((rng.random((R, len(sel), DAYS, k_max)) * S).astype(int), S - 1)
+                part = tab[bi, si, wk_year]                            # (R, n_sel, 7, K_max, 6)
+                keep = np.arange(k_max) < n_part[..., None]            # parts beyond K do not count
+                use = (part[..., :5] * keep[..., None]).sum(axis=3)    # cycle fade, D, wear: sum over the K parts
+                use[..., BAT] += part[:, :, :, 0, CAL]                 # the calendar fade once per bus-day
+                phys[:, sel] = use
         idle = np.nonzero(flown < 0)[0]
         if len(idle):
             battery = phys[..., BAT]                                 # a view: (R, F, 7)
@@ -322,9 +337,9 @@ def write_failures_csv(model, res, path, run=0):
 # Damage tables and the model of an instance
 # ---------------------------------------------------------------------------
 def damage_table(df, type_name, year_weeks=52):
-    """Daily damage of one bus type of a damage.csv: array (B, S, W, 5) of battery fade (cyc + cal), inverter D,
-    wear of the steer, drive-1 and drive-2 axle (mm). Rows are blocks and seeds (a missing ``seed`` column is
-    seed 1); every block, seed and week must be present."""
+    """Daily damage of one bus type of a damage.csv: array (B, S, W, 6) of battery cycle fade, inverter D, wear of
+    the steer, drive-1 and drive-2 axle (mm), and (slot CAL) the battery's calendar fade. Rows are blocks and seeds
+    (a missing ``seed`` column is seed 1); every block, seed and week must be present."""
     d = df[df["type"] == type_name]
     if len(d) == 0:
         raise ValueError("damage.csv has no rows of type %s" % type_name)
@@ -333,11 +348,12 @@ def damage_table(df, type_name, year_weeks=52):
         d["seed"] = 1
     blocks = sorted(d["block"].astype(str).unique())
     seeds = sorted(d["seed"].unique())
-    tab = np.full((len(blocks), len(seeds), year_weeks, 5), np.nan)
+    tab = np.full((len(blocks), len(seeds), year_weeks, 6), np.nan)
     bi = d["block"].astype(str).map({b: i for i, b in enumerate(blocks)}).to_numpy()
     si = d["seed"].map({s: i for i, s in enumerate(seeds)}).to_numpy()
     wi = d["week"].to_numpy().astype(int) - 1
-    tab[bi, si, wi, BAT] = (d["dmu_cyc"] + d["dmu_cal"]).to_numpy()
+    tab[bi, si, wi, BAT] = d["dmu_cyc"].to_numpy()
+    tab[bi, si, wi, CAL] = d["dmu_cal"].to_numpy()
     tab[bi, si, wi, INV] = d["inv_D"].to_numpy()
     tab[bi, si, wi, STEER] = d["wear_steer_mm"].to_numpy()
     tab[bi, si, wi, DRIVE1] = d["wear_drive1_mm"].to_numpy()
@@ -399,6 +415,7 @@ def model_from_instance(cfg, sched, tables_by_line, temps, lines, battery_cv=0.2
         for name in sorted(set(names)):
             if any(names[i] == name and cfg.eligible[i, j] for i in range(F)) and ln in tables_by_line:
                 tables[(j, name)] = damage_table(tables_by_line[ln], name, W)
+    n_bus = {j: max(1, int(np.asarray(cfg.vehicles_per_mission)[j, :].max())) for j in range(M)}   # the demand of mission j
     rc = np.asarray(sched["r_cycles"], dtype=float)
     return Model(x=np.asarray(sched["x"], dtype=float), m=np.asarray(sched["m"], dtype=float),
                  r=np.asarray(sched["r"], dtype=float), rc=np.nan_to_num(rc), cycles=np.asarray(cfg.cycles),
@@ -406,4 +423,4 @@ def model_from_instance(cfg, sched, tables_by_line, temps, lines, battery_cv=0.2
                  new=np.asarray(cfg.replacement_mu, dtype=float), rho=np.asarray(cfg.rho, dtype=float),
                  conv=conv, unit_valid=valid, inv_tau=inv_tau, inv_shape=shape, off_day=off, tables=tables,
                  type_name=names, epsilon=np.asarray(cfg.epsilon, dtype=float), lines=list(lines),
-                 battery_cv=battery_cv, tire_cv=tire_cv)
+                 battery_cv=battery_cv, tire_cv=tire_cv, n_bus=n_bus)

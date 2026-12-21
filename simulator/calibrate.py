@@ -4,6 +4,7 @@ Reads damage.csv and tire_scale.csv of step 7 for each line, sets the tire const
 the daily damage per type, line, week and component, and writes calibration.csv, eta.csv, tire_fleet_scale.csv and
 report.md into <out_dir>/calibration/<name>/. The functions are pure (tables in, tables out); `run` reads and writes.
 """
+import math
 import os
 
 import numpy as np
@@ -17,7 +18,7 @@ COMPONENTS = ("battery", "inverter", "tire_steer", "tire_drive1", "tire_drive2")
 WEAR_COLUMN = {"tire_steer": "wear_steer_mm", "tire_drive1": "wear_drive1_mm", "tire_drive2": "wear_drive2_mm"}
 AGGREGATIONS = ("mean", "quantile", "max")
 CALIBRATION_COLUMNS = ["type", "line", "week", "component", "n", "m", "s2", "q", "dmax", "dmin",
-                       "mu_mean", "mu_quantile", "mu_max", "V", "beta_mean", "beta_quantile", "beta_max", "b"]
+                       "mu_mean", "mu_quantile", "mu_max", "V", "beta_mean", "beta_quantile", "beta_max", "b", "k_parts"]
 
 
 def read_line_table(cfg, line, name, dtype=None):
@@ -38,9 +39,10 @@ def has_axle(t, axle):
 
 
 def component_values(df, key, t):
-    """Daily damage of each row of df (type `key`), per component: the battery's cycle plus calendar fade, the
-    inverter's D and the wear of each axle that the type has (mm)."""
-    out = {"battery": df["dmu_cyc"] + df["dmu_cal"], "inverter": df["inv_D"]}
+    """Use-dependent daily damage of each row of df (type `key`) of one part, per component: the battery's cycle
+    fade (the calendar fade is added once per bus-day), the inverter's D and the wear of each axle that the type
+    has (mm)."""
+    out = {"battery": df["dmu_cyc"], "inverter": df["inv_D"]}
     for axle in AXLES:
         if has_axle(t, axle):
             out["tire_" + axle] = df[WEAR_COLUMN["tire_" + axle]]
@@ -81,12 +83,31 @@ def battery_rate(beta_u, v, mu):
     return 1.0 / (1.0 / beta_u + v / mu) if mu > 0 else float(beta_u)
 
 
-def calibration_row(key, line, week, comp, st, beta_u):
-    """One row of calibration.csv from the statistics st of a sample (seven days of a mission week)."""
+def bus_day_stats(st, k, cal=0.0):
+    """Statistics of a bus-day from those of the use-dependent damage of one part (sample st), k parts per bus-day and
+    the calendar fade cal per day. With f = k - floor(k): m = cal + k m_use; s2 = k s2_use + f (1 - f) m_use^2 (exact
+    for floor(k) + Bernoulli(f) independent parts); q, dmax, dmin = cal + k times those of the part (the k parts of a
+    day taken equally bad)."""
+    f = k - math.floor(k)
+    out = dict(st)
+    out.update(m=cal + k * st["m"], s2=k * st["s2"] + f * (1.0 - f) * st["m"] ** 2, q=cal + k * st["q"],
+               dmax=cal + k * st["dmax"], dmin=cal + k * st["dmin"])
+    return out
+
+
+def weekday_buses(lw, line):
+    """n_j: the weekday buses (n_j_wd of the line table) of the line, at least 1."""
+    return max(1, int(lw.read_lines()[str(line)]["n"][0]))
+
+
+def calibration_row(key, line, week, comp, st, beta_u, k=1.0):
+    """One row of calibration.csv from the statistics st of a sample of bus-days (seven days of a mission week) and
+    the parts per bus-day k."""
     mu = {"mean": DAYS * st["m"], "quantile": DAYS * st["q"], "max": DAYS * st["dmax"]}
     v = DAYS * st["s2"]
     row = dict(type=key, line=line, week=week, component=comp, n=st["n"], m=st["m"], s2=st["s2"], q=st["q"],
-               dmax=st["dmax"], dmin=st["dmin"], mu_mean=mu["mean"], mu_quantile=mu["quantile"], mu_max=mu["max"], V=v)
+               dmax=st["dmax"], dmin=st["dmin"], mu_mean=mu["mean"], mu_quantile=mu["quantile"], mu_max=mu["max"], V=v,
+               k_parts=k)
     for a in AGGREGATIONS:
         row["beta_" + a] = battery_rate(beta_u, v, mu[a]) if comp == "battery" else np.nan
     row["b"] = DAYS * (st["dmax"] - st["dmin"]) if comp == "inverter" else np.nan
@@ -140,10 +161,13 @@ def ratio_table(cal, types, lw, lines):
     return pd.DataFrame(rows, columns=["type", "line", "component", "median", "min", "max", "weeks"])
 
 
-def calibrate(damages, scales, lw, quantile=QUANTILE):
+def calibrate(damages, scales, lw, quantile=QUANTILE, buses=None):
     """The tables of step 10 from the damage tables {line: damage.csv} and the tire scales {line: tire_scale.csv}.
 
-    Returns dict(calibration, eta, fleet_scale, counts, left_out_rows); counts: rows (type, line, n_rows, left_out)."""
+    ``buses``: {line: n_j}, the weekday buses of each line (default: n_j_wd of the generator's line table). The parts
+    per bus-day of a type are k = P / n_j, P the distinct blocks of the type in the line's damage.csv.
+    Returns dict(calibration, eta, fleet_scale, counts, types); counts: rows (type, line, n_rows, left_out, parts,
+    buses, k_parts)."""
     if not 0.0 <= quantile <= 1.0:
         raise ValueError("The quantile level must lie in [0, 1], got %r." % quantile)
     types = {lw.type_key(t): t for t in lw.TYPES}
@@ -157,10 +181,14 @@ def calibrate(damages, scales, lw, quantile=QUANTILE):
     rows, counts = [], []
     for line, df in damages.items():
         left = df["flagged"].astype(int) != 0
+        n_j = int((buses or {}).get(line) or weekday_buses(lw, line))
         for key in dict.fromkeys(df["type"]):
             t = types[key]
             sel = df["type"] == key
-            counts.append(dict(type=key, line=line, n_rows=int((sel & ~left).sum()), left_out=int((sel & left).sum())))
+            parts = int(df.loc[sel, "block"].astype(str).nunique())
+            k = parts / n_j
+            counts.append(dict(type=key, line=line, n_rows=int((sel & ~left).sum()), left_out=int((sel & left).sum()),
+                               parts=parts, buses=n_j, k_parts=k))
             sub = df[sel & ~left]
             vals = component_values(sub, key, t)
             for comp in vals:
@@ -168,8 +196,9 @@ def calibrate(damages, scales, lw, quantile=QUANTILE):
                 if comp.startswith("tire_"):
                     x = x * factor.get((line, key, comp[len("tire_"):]), 1.0)
                 for w in sorted(sub["week"].unique()):
-                    rows.append(calibration_row(key, line, int(w), comp, sample_stats(x[sub["week"] == w], quantile),
-                                                float(lw.GAMMA_BETA)))
+                    cw = float(sub.loc[sub["week"] == w, "dmu_cal"].mean()) if comp == "battery" else 0.0
+                    st = bus_day_stats(sample_stats(x[sub["week"] == w], quantile), k, cw)
+                    rows.append(calibration_row(key, line, int(w), comp, st, float(lw.GAMMA_BETA), k))
     cal = pd.DataFrame(rows, columns=CALIBRATION_COLUMNS)
     eta = eta_table(cal, types, float(lw.TIRE_ETA), lambda t, axle: lw.TIRE_TAU[lw.tire_kind(t, lw.STEER + AXLES.index(axle))])
     fs = pd.DataFrame([dict(type=v, axle=a, k=k, **{"factor_line" + str(j): factor[(j, v, a)]
@@ -193,6 +222,12 @@ def write_report(path, lines, tag, quantile, counts, ratios):
            % (", ".join(lines), tag or "-", quantile), "",
            "## Sample size", "", "| type | line | rows used | rows left out |", "|---|---|---|---|"]
     out += ["| %s | %s | %d | %d |" % (r.type, r.line, r.n_rows, r.left_out) for r in counts.itertuples(index=False)]
+    out += ["", "## Parts per bus-day", "",
+            "k = parts P of the type on the line / weekday buses n_j of the line; a bus-day sums K parts, "
+            "K = floor(k) + Bernoulli(k - floor(k)).", "",
+            "| type | line | parts P | buses n_j | k |", "|---|---|---|---|---|"]
+    out += ["| %s | %s | %d | %d | %.4g |" % (r.type, r.line, r.parts, r.buses, r.k_parts)
+            for r in counts.itertuples(index=False)]
     out += ["", "## Ratio of the weekly mean of the simulation to the generator's own increment", "",
             "Mu^mean over the generator's increment (battery_increment_week, inverter_increment_week, "
             "tire_increment_week), median and range over the weeks.", "",

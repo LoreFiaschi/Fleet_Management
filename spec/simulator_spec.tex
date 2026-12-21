@@ -22,7 +22,7 @@
 \pagestyle{fancy}
 \fancyhf{}
 \rhead{\textit{Fleet Management --- Simulator SDD}}
-\lhead{\textit{v0.16 $\cdot$ \today}}
+\lhead{\textit{v0.17 $\cdot$ \today}}
 \cfoot{\thepage}
 
 \lstset{basicstyle=\ttfamily\small, breaklines=true, frame=single, backgroundcolor=\color{gray!8}, rulecolor=\color{gray!40}}
@@ -46,7 +46,7 @@
   \vspace{0.3cm}
   {\large Bus-days, drive cycles, energy and component damage from the Zurich digital twin\par}
   \vspace{1cm}
-  {\large Version 0.16 $\cdot$ \today\par}
+  {\large Version 0.17 $\cdot$ \today\par}
 \end{titlepage}
 \hypersetup{pageanchor=true}
 
@@ -300,7 +300,10 @@ with $N_f$ the instance's function \texttt{nf} (the power-cycling model of sinte
 A schedule in the format of the warm-start sources of the instance generator (\texttt{.npz} with $H_1$, $H_2$, \texttt{x}, \texttt{m}, \texttt{r}, \texttt{r\_cycles}) and its instance (\texttt{.h5}): buses and their types, lines, cells, cycles $C$, initial states, repair laws and factors, replacement values, limits $\tau$ and risk levels $\varepsilon$. The daily damage of every block, type, seed and week from step~7 (\texttt{damage.csv}) of every line of the schedule.
 
 \blockhead{Time line}
-Each bus is followed day by day: the $H_1$ transitory weeks once, then the operating year $C_{\max}$ times, $C_{\max}$ the largest number of cycles of the instance. A cell with $C$ cycles reads in repetition $c$ the replacements of cycle $((c-1) \bmod C) + 1$ (\texttt{r\_cycles}); a cell with one cycle repeats its operating year. A week whose assignment is line $j$ is a mission week: each of its 7 days draws a block of line $j$ for the bus's type and a seed, both uniformly. A depot or idle week is an off-mission week.
+Each bus is followed day by day: the $H_1$ transitory weeks once, then the operating year $C_{\max}$ times, $C_{\max}$ the largest number of cycles of the instance. A cell with $C$ cycles reads in repetition $c$ the replacements of cycle $((c-1) \bmod C) + 1$ (\texttt{r\_cycles}); a cell with one cycle repeats its operating year. A week whose assignment is line $j$ is a mission week. A depot or idle week is an off-mission week.
+
+\blockhead{Bus-day}
+Step~6 splits long blocks, so a line has more parts than buses. For bus type $v$ on line $j$, let $P_{v,j}$ be the number of parts of type $v$ in the damage table of $(j, v)$ (flagged parts included) and $n_j$ the largest value over the periods of \texttt{vehicles\_per\_mission}$[j, \cdot]$ (the demand of mission $j$; for a generated instance, $n_{j,\mathrm{wd}}$ of the line table). Then $k_{v,j} = P_{v,j}/n_j$ parts per bus-day. Each of the 7 days of a mission week draws $K = \lfloor k \rfloor + \mathrm{Bernoulli}(k - \lfloor k \rfloor)$ parts, each an independent uniform draw of a block of line $j$ for the type and of a seed. The use-dependent damage of the day is the sum over the $K$ parts: the battery's $\Delta\mu^{\mathrm{cyc}}$, the inverter's $D$, the wear of each axle. The battery's calendar fade $\Delta\mu^{\mathrm{cal}}$ is added once per day, from one drawn part ($\Delta\mu^{\mathrm{cal}}_b = c_{\mathrm{cal}}$ of the type does not depend on the part); a day with $K = 0$ adds only $\Delta\mu^{\mathrm{cal}}$. The damage table keeps $\Delta\mu^{\mathrm{cyc}}$ and $\Delta\mu^{\mathrm{cal}}$ apart. Without $n_j$ (a model built by hand), $k = 1$.
 
 \blockhead{Random factors}
 Each component unit gets factors drawn once, for its whole life, with the spreads the instance uses:
@@ -314,7 +317,7 @@ Each component unit gets factors drawn once, for its whole life, with the spread
 \end{itemize}
 
 \blockhead{States}
-Each cell starts at the instance's initial state. A mission day adds the daily damage of the drawn block at the week's temperature, multiplied by the unit's factor: the battery's $\xi(\Delta\mu^{\mathrm{cyc}} + \Delta\mu^{\mathrm{cal}})$, each tire's $\zeta$ times the wear of its axle, the inverter's $D$. An off-mission day adds the battery's $\xi\, c_{\mathrm{cal}} f_{\mathrm{cal}}(\max(T, 10\,^\circ\mathrm{C}))$ (the instance's off-mission law) and nothing to tires and inverter. A planned repair applies the instance's repair map of the cell to the state (only the proportional repair law, \texttt{ardinf}, is supported; an instance with the anchored law \texttt{ard1} is rejected); a planned replacement sets the state to its replacement value and draws new factors. The planned actions of week $k$ take place at its start.
+Each cell starts at the instance's initial state. A mission day adds the damage of the bus-day at the week's temperature, multiplied by the unit's factor: the battery's $\xi(\sum_{K}\Delta\mu^{\mathrm{cyc}} + \Delta\mu^{\mathrm{cal}})$, each tire's $\zeta$ times the wear of its axle, the inverter's $D$. An off-mission day adds the battery's $\xi\, c_{\mathrm{cal}} f_{\mathrm{cal}}(\max(T, 10\,^\circ\mathrm{C}))$ (the instance's off-mission law) and nothing to tires and inverter. A planned repair applies the instance's repair map of the cell to the state (only the proportional repair law, \texttt{ardinf}, is supported; an instance with the anchored law \texttt{ard1} is rejected); a planned replacement sets the state to its replacement value and draws new factors. The planned actions of week $k$ take place at its start.
 
 \blockhead{Failures}
 A unit fails when its state reaches its limit before its next replacement: the battery when its fade reaches $\tau$; a tire when its tread loss reaches $\tau$ of its axle; the inverter when $D \ge S$. A failed unit counts as failed until its next planned replacement, which then restores it. Output \texttt{failures.csv}: bus, cell, repetition, week, day of the first failure of each unit, its state over $\tau$ at the planned actions, and the largest state over $\tau$ of each cell and repetition.
@@ -322,7 +325,7 @@ A unit fails when its state reaches its limit before its next replacement: the b
 \section{Step 9: Monte Carlo}
 \label{sec:montecarlo}
 
-Step~8 is repeated \texttt{n\_runs} times with independent draws of the factors, the blocks and the seeds (random generator seeded by \texttt{mc\_seed}). For each component kind (battery, inverter, each tire axle) and each week of the time line: the share $p_k$ of units, over buses and runs, that are failed at the end of week $k$, with a 95\,\% Wilson interval; the largest $p_k$ over the weeks of each repetition; and the share of units with at least one failure over the whole time line. Each $p_k$ is compared with the risk level of each kind: $\varepsilon$ (battery and each tire; the failure rate of one unit), and $\delta + \varepsilon$ for the inverter with $\delta = 0.01$. The $\varepsilon$ of the validator is an input, independent of the solver's: the option \texttt{--epsilon} of \texttt{validate} (key \texttt{epsilon} of \texttt{sim.yaml}), a number in $(0,1)$ that holds for every kind; by default it is the $\varepsilon$ of the cell in the instance. Outputs \texttt{montecarlo.csv} (kind, repetition, week, $p_k$, interval, level) and \texttt{montecarlo.md} (per kind: the largest $p_k$ and its week, the level, and whether $p_k$ exceeds it; the share failed over the time line).
+Step~8 is repeated \texttt{n\_runs} times with independent draws of the factors, the parts, the numbers of parts per day and the seeds (random generator seeded by \texttt{mc\_seed}). For each component kind (battery, inverter, each tire axle) and each week of the time line: the share $p_k$ of units, over buses and runs, that are failed at the end of week $k$, with a 95\,\% Wilson interval; the largest $p_k$ over the weeks of each repetition; and the share of units with at least one failure over the whole time line. Each $p_k$ is compared with the risk level of each kind: $\varepsilon$ (battery and each tire; the failure rate of one unit), and $\delta + \varepsilon$ for the inverter with $\delta = 0.01$. The $\varepsilon$ of the validator is an input, independent of the solver's: the option \texttt{--epsilon} of \texttt{validate} (key \texttt{epsilon} of \texttt{sim.yaml}), a number in $(0,1)$ that holds for every kind; by default it is the $\varepsilon$ of the cell in the instance. Outputs \texttt{montecarlo.csv} (kind, repetition, week, $p_k$, interval, level) and \texttt{montecarlo.md} (per kind: the largest $p_k$ and its week, the level, and whether $p_k$ exceeds it; the share failed over the time line).
 
 \blockhead{Test schedule}
 Two schedules are validated: \texttt{line83e\_start} on \texttt{line83e.h5} (line~83 alone, built with \texttt{--lines 83} and \texttt{rotation\_start.py}) and \texttt{week65e\_start} on \texttt{week65e.h5} (65 buses, eight lines).
@@ -347,10 +350,18 @@ Step~7 writes, per line, \texttt{tire\_scale.csv}: type $v$, axle $a$, the const
 with $r_{v,a}$ the instance's wear per km of the axle, and multiplies the wear of line $j$ by $k_{v,a}/k^{(j)}_{v,a}$. Since $k^{(j)}_{v,a} = r_{v,a} L_{j,v,a}/R_{j,v,a}$, the factor is exactly $1$ for one line, and the mean wear per km over all lines equals $r_{v,a}$.
 
 \blockhead{Sample and statistics}
-For each type $v$, line $j$, week $w = 1, \ldots, 52$ and component, the sample is the daily damage $d$ of all blocks and seeds of the line and type at week $w$: the battery's $\Delta\mu^{\mathrm{cyc}} + \Delta\mu^{\mathrm{cal}}$ (share of the capacity), the inverter's $D$ (Miner sum), the wear of each tire axle (mm). An axle that the type lacks is skipped. Statistics: the size $n$, the mean $m$, the unbiased variance $s^2$, the quantile $q_Q$ at level \texttt{--quantile} (default $0.9$; linear interpolation), the largest $d_{\max}$ and the smallest $d_{\min}$.
+For each type $v$, line $j$, week $w = 1, \ldots, 52$ and component, the sample is the use-dependent daily damage $d$ of one part, over all unflagged parts and seeds of the line and type at week $w$: the battery's $\Delta\mu^{\mathrm{cyc}}$ (share of the capacity), the inverter's $D$ (Miner sum), the wear of each tire axle (mm). An axle that the type lacks is skipped. Statistics of the sample: the size $n$, the mean $m_u$, the unbiased variance $s^2_u$, the quantile $q_{u}$ at level \texttt{--quantile} (default $0.9$; linear interpolation), the largest $d_{u,\max}$ and the smallest $d_{u,\min}$. The calendar fade $c$ of the battery is the mean of $\Delta\mu^{\mathrm{cal}}$ over the sample (it does not depend on the part); $c = 0$ for the other components.
+
+\blockhead{Bus-day}
+As in step~8, $k = P_{v,j}/n_j$ with $P_{v,j}$ the number of distinct blocks of type $v$ in the \texttt{damage.csv} of line $j$ (flagged included) and $n_j$ the weekday buses of the line, $n_{j,\mathrm{wd}}$ of the generator's line table (\texttt{read\_lines}). With $f = k - \lfloor k \rfloor$, the statistics of a bus-day (the sum of $K = \lfloor k \rfloor + \mathrm{Bernoulli}(f)$ independent parts, plus $c$) are
+\begin{gather}
+  m = c + k\, m_u, \qquad s^2 = k\, s^2_u + f(1-f)\, m_u^2, \\
+  q_Q = c + k\, q_u, \qquad d_{\max} = c + k\, d_{u,\max}, \qquad d_{\min} = c + k\, d_{u,\min}.
+\end{gather}
+The variance is exact for the random number of parts; the quantile and the extremes take the $k$ parts of a day equally bad (the conservative choice, as the aggregation is for the days of a week). The tire factor $k_{v,a}/k^{(j)}_{v,a}$ multiplies the use-dependent part. For $k = 1$ the statistics are those of the sample plus $c$.
 
 \blockhead{Mean and spread of a mission week}
-A mission week is seven days, each with a block and a seed drawn uniformly (step~8). For the aggregation $A \in \{\text{mean}, \text{quantile}, \text{max}\}$:
+A mission week is seven days of bus-days (step~8). For the aggregation $A \in \{\text{mean}, \text{quantile}, \text{max}\}$:
 \begin{equation}
   \mu^{A} = 7\,A, \quad A \in \{m,\, q_Q,\, d_{\max}\}; \qquad V = 7\, s^2 .
 \end{equation}
@@ -361,7 +372,7 @@ A mission week is seven days, each with a block and a seed drawn uniformly (step
 \end{itemize}
 
 \blockhead{Outputs}
-In \texttt{<out\_dir>/calibration/<name>/} (default name: the lines joined by \texttt{-}, then the tag): \texttt{calibration.csv} (type, line, week, component, $n$, $m$, $s^2$, $q_Q$, $d_{\max}$, $d_{\min}$, $\mu^{\text{mean}}$, $\mu^{\text{quantile}}$, $\mu^{\max}$, $V$, $\beta^{\text{mean}}$, $\beta^{\text{quantile}}$, $\beta^{\max}$, $b$), \texttt{eta.csv} (type, axle, $\eta^{\text{mean}}$, $\eta^{\text{quantile}}$, $\eta^{\max}$), \texttt{tire\_fleet\_scale.csv} (type, axle, $k_{v,a}$, and $k_{v,a}/k^{(j)}_{v,a}$ per line), and \texttt{report.md}: the sample size of each type and line, the rows left out, the quantile level, and, per type, line and component, the ratio of $\mu^{\text{mean}}$ to the generator's own increment, as median and range over the weeks.
+In \texttt{<out\_dir>/calibration/<name>/} (default name: the lines joined by \texttt{-}, then the tag): \texttt{calibration.csv} (type, line, week, component, $n$, $m$, $s^2$, $q_Q$, $d_{\max}$, $d_{\min}$, $\mu^{\text{mean}}$, $\mu^{\text{quantile}}$, $\mu^{\max}$, $V$, $\beta^{\text{mean}}$, $\beta^{\text{quantile}}$, $\beta^{\max}$, $b$, \texttt{k\_parts} $= k$; $m$, $s^2$, $q_Q$, $d_{\max}$, $d_{\min}$ are per bus-day), \texttt{eta.csv} (type, axle, $\eta^{\text{mean}}$, $\eta^{\text{quantile}}$, $\eta^{\max}$), \texttt{tire\_fleet\_scale.csv} (type, axle, $k_{v,a}$, and $k_{v,a}/k^{(j)}_{v,a}$ per line), and \texttt{report.md}: the sample size of each type and line, the rows left out, the quantile level, the parts $P_{v,j}$, the buses $n_j$ and $k$ of each type and line, and, per type, line and component, the ratio of $\mu^{\text{mean}}$ to the generator's own increment, as median and range over the weeks.
 
 \blockhead{Use in the instance generator}
 \begin{lstlisting}

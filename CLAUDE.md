@@ -37,7 +37,7 @@ Details: `records/project_history.md`, section "Commands".
 | Specification | `spec/spec.tex`, version 2.3 |
 | Scoping document | `scoping.tex`, restructured in the project-scoping layout; removed parts in `scoping_archive.tex` |
 | Case study | the VBZ garage Hardau (see above); dossiers, line tables and scripts in `case_study/`. A weekly instance (`case_study/scripts/instance/`, design in `case_study/instance_design.md`) has linear rows (inverter Chernoff row), damage in percent of its limit, and a rotation schedule as a feasible start; runs in `results/case_runs/` (git-ignored). Solver state (overnight campaign of 14-15 Dec 2026, `experiments/campaign_2026-12-14/campaign_plan.tex`, runs in `EULER.md`): with the cost tie-break between identical buses, the root LP of the strong rows (V3+) solves, the search leaves the root after about 4 hours, and with the feasibility focus (`--fast`) the best gap is about 16 % (15.8 % with the ordering rows O1, follow-up runs of 15 Dec 2026); the tree is slow (a few nodes per hour); the best schedule costs about 6 % less than the start. Open points: `Things to change.txt`, item "Gap of the weekly case-study solve". Since 21 Dec 2026 the generator applies the heating rule of the MAN types (no electric heating below 7 C): base instance `week65f.h5` (`week65e.h5` kept for the solver results above), and calibrated instances `week65f_cal_{mean,quantile,max}.h5` in the confidential folder on Euler (`EULER.md`) |
-| Simulator for validating a schedule | exists: `simulator/`, `spec/simulator_spec.tex` version 0.16, steps 1-10 (blocks to degradation calibration); runs on the eight lines in `EULER.md` |
+| Simulator for validating a schedule | exists: `simulator/`, `spec/simulator_spec.tex` version 0.17, steps 1-10 (blocks to degradation calibration); runs on the eight lines in `EULER.md` |
 | Merge of the branches `lore` and `main` | done; records in `archive/merge-2026/`, not a guide to the current code |
 
 ## Folders and files
@@ -54,7 +54,7 @@ Details: `records/project_history.md`, section "Commands".
 | `results/` | git-ignored outputs; `validator_tests/` holds test fixtures |
 | `scoping.tex`, `scoping.pdf`, `scoping_bib.bib` | the research scoping document |
 | `scoping_archive.tex` | the parts removed from the scoping document |
-| `spec/` | `spec.tex` (the library), `simulator_spec.tex` (the simulator, version 0.16), `references.bib` |
+| `spec/` | `spec.tex` (the library), `simulator_spec.tex` (the simulator, version 0.17), `references.bib` |
 | `simulator/` | the simulator package (steps 1-10 of the simulation chain), its README, tests and Euler jobs |
 | `reports/` | `solver_improvements.tex`: the improvements to the solve of the weekly instance, why and what they gave |
 | `case_study/` | the case study: dossiers, line tables, `scripts/` with its README |

@@ -30,7 +30,7 @@ def two_week_model():
     mod.m[0, fl.BAT, 1] = 1.0
     mod.r[0, fl.STEER, 2] = 1.0
     mod.rc[0, fl.STEER, 0, 1] = 1.0
-    tab = np.zeros((1, 1, 2, 5))
+    tab = np.zeros((1, 1, 2, 6))
     tab[0, 0, :, fl.BAT] = [3.0, 4.0]          # daily fade in the year weeks 0 and 1
     tab[0, 0, :, fl.STEER] = [1.0, 12.0]
     mod.tables[(0, "T")] = tab

@@ -24,6 +24,9 @@ TYPES = {K18: T18, K12: T12}
 WEAR = ("wear_steer_mm", "wear_drive1_mm", "wear_drive2_mm")
 
 
+N2 = {"83": 2, "89": 2}                  # two weekday buses and two blocks per line in the tables below: k = 1
+
+
 def damage_table(rng, types=(K18, K12), weeks=(1, 2, 3), scale=1.0):
     """Rows of two blocks and two seeds per type and week, with random positive values."""
     rows = []
@@ -66,7 +69,7 @@ def one_cell_table(flagged=(0, 0, 0, 0)):
 # Statistics, means, rates
 # ---------------------------------------------------------------------------
 def test_statistics_and_means_by_hand():
-    res = cal.calibrate({"83": one_cell_table()}, {"83": unit_scale((K18,))}, LW)
+    res = cal.calibrate({"83": one_cell_table()}, {"83": unit_scale((K18,))}, LW, buses=N2)
     bat = cell(res["calibration"], K18, "83", 1, "battery")
     # values 1.1, 2.1, 3.1, 4.1 (1e-3): mean 2.6, deviations 1.5, 0.5: s2 = 5 / 3, quantile 0.9 at position 2.7
     assert bat["n"] == 4
@@ -76,12 +79,49 @@ def test_statistics_and_means_by_hand():
     assert bat["mu_mean"] == pytest.approx(7 * 2.6e-3) and bat["mu_quantile"] == pytest.approx(7 * 3.8e-3)
     assert bat["mu_max"] == pytest.approx(7 * 4.1e-3) and bat["V"] == pytest.approx(7 * 5e-6 / 3)
     # the same statistics with the quantile level 0.5: the median
-    res5 = cal.calibrate({"83": one_cell_table()}, {"83": unit_scale((K18,))}, LW, quantile=0.5)
+    res5 = cal.calibrate({"83": one_cell_table()}, {"83": unit_scale((K18,))}, LW, quantile=0.5, buses=N2)
     assert cell(res5["calibration"], K18, "83", 1, "battery")["q"] == pytest.approx(2.6e-3)
 
 
+def test_k_parts_two_and_a_half_by_hand():
+    # one_cell_table has the blocks a, b (4 rows). Three more blocks of the type, flagged, count in P = 5 but not
+    # in the sample. n_j = 2: k = 2.5, f = 0.5. One part (battery use = cyc, 1e-3 * 1, 2, 3, 4): m = 2.5e-3,
+    # s2 = 5e-6 / 3, q = 3.7e-3, dmax = 4e-3, dmin = 1e-3; cal = 1e-4.
+    df = one_cell_table()
+    extra = df.iloc[[0, 0, 0]].copy()
+    extra["block"] = ["c", "d", "e"]
+    extra["flagged"] = 1
+    df = pd.concat([df, extra], ignore_index=True)
+    res = cal.calibrate({"83": df}, {"83": unit_scale((K18,))}, LW, buses={"83": 2})
+    tab = res["calibration"]
+    bat = cell(tab, K18, "83", 1, "battery")
+    assert bat["k_parts"] == 2.5 and bat["n"] == 4
+    assert bat["m"] == pytest.approx(1e-4 + 2.5 * 2.5e-3)                            # 6.35e-3
+    assert bat["s2"] == pytest.approx(2.5 * 5e-6 / 3 + 0.25 * 2.5e-3 ** 2)           # 5.729167e-6
+    assert bat["q"] == pytest.approx(1e-4 + 2.5 * 3.7e-3) and bat["dmax"] == pytest.approx(1e-4 + 2.5 * 4e-3)
+    assert bat["dmin"] == pytest.approx(1e-4 + 2.5 * 1e-3)
+    assert bat["mu_mean"] == pytest.approx(7 * 6.35e-3) and bat["V"] == pytest.approx(7 * bat["s2"])
+    assert bat["mu_max"] == pytest.approx(7 * 1.01e-2)
+    inv = cell(tab, K18, "83", 1, "inverter")                    # inverter D: 1, 2, 3, 5 (1e-6): no calendar term
+    assert inv["m"] == pytest.approx(2.5 * 2.75e-6) and inv["b"] == pytest.approx(7 * 2.5 * 4e-6)
+    steer = cell(tab, K18, "83", 1, "tire_steer")                # wear 1, 2, 3, 4: m = 2.5, s2 = 5 / 3
+    assert steer["m"] == pytest.approx(6.25) and steer["s2"] == pytest.approx(2.5 * 5 / 3 + 0.25 * 6.25)
+    assert (tab["k_parts"] == 2.5).all()
+    # k = 1 (P = 5, n_j = 5) reproduces the sample statistics exactly
+    one = cell(cal.calibrate({"83": df}, {"83": unit_scale((K18,))}, LW, buses={"83": 5})["calibration"],
+               K18, "83", 1, "battery")
+    assert one["m"] == pytest.approx(1e-4 + 2.5e-3) and one["s2"] == pytest.approx(5e-6 / 3)
+    assert one["q"] == pytest.approx(1e-4 + 3.7e-3) and one["k_parts"] == 1.0
+    # k = 0.4 < 1: f = 0.4, s2 = k s2 + f (1 - f) m^2
+    small = cell(cal.calibrate({"83": df}, {"83": unit_scale((K18,))}, LW, buses={"83": 12})["calibration"],
+                 K18, "83", 1, "battery")
+    k = 5 / 12
+    assert small["m"] == pytest.approx(1e-4 + k * 2.5e-3)
+    assert small["s2"] == pytest.approx(k * 5e-6 / 3 + k * (1 - k) * 2.5e-3 ** 2)
+
+
 def test_battery_rate_inverter_support_and_eta_by_their_formulas():
-    res = cal.calibrate({"83": one_cell_table()}, {"83": unit_scale((K18,))}, LW)
+    res = cal.calibrate({"83": one_cell_table()}, {"83": unit_scale((K18,))}, LW, buses=N2)
     tab = res["calibration"]
     bat = cell(tab, K18, "83", 1, "battery")
     for a in ("mean", "quantile", "max"):
@@ -104,7 +144,7 @@ def test_eta_is_the_maximum_over_lines_and_weeks():
     rng = np.random.default_rng(3)
     dams = {"83": damage_table(rng, (K18,)), "89": damage_table(rng, (K18, K12), scale=2.0)}
     scales = {"83": unit_scale((K18,)), "89": unit_scale()}
-    res = cal.calibrate(dams, scales, LW, quantile=0.8)
+    res = cal.calibrate(dams, scales, LW, quantile=0.8, buses=N2)
     tab, eta = res["calibration"], res["eta"].set_index(["type", "axle"])
     for key in (K18, K12):
         for axle, col in zip(damage.AXLES, WEAR):
@@ -126,7 +166,7 @@ def test_eta_is_the_maximum_over_lines_and_weeks():
 def test_zero_mean_keeps_the_generator_values():
     df = one_cell_table()
     df[["dmu_cyc", "dmu_cal", "wear_steer_mm", "wear_drive1_mm"]] = 0.0
-    res = cal.calibrate({"83": df}, {"83": unit_scale((K18,))}, LW)
+    res = cal.calibrate({"83": df}, {"83": unit_scale((K18,))}, LW, buses=N2)
     bat = cell(res["calibration"], K18, "83", 1, "battery")
     assert bat["beta_mean"] == bat["beta_quantile"] == bat["beta_max"] == LW.GAMMA_BETA
     eta = res["eta"].set_index(["type", "axle"])
@@ -139,19 +179,19 @@ def test_zero_mean_keeps_the_generator_values():
 def test_flagged_rows_are_left_out_and_counted():
     df = one_cell_table(flagged=(0, 0, 0, 1))
     df.loc[3, ["dmu_cyc", "wear_steer_mm", "inv_D"]] = [9.0, 99.0, 9.0]        # an extreme value, flagged
-    res = cal.calibrate({"83": df}, {"83": unit_scale((K18,))}, LW)
+    res = cal.calibrate({"83": df}, {"83": unit_scale((K18,))}, LW, buses=N2)
     steer = cell(res["calibration"], K18, "83", 1, "tire_steer")
     assert steer["n"] == 3 and steer["m"] == pytest.approx(2.0) and steer["dmax"] == pytest.approx(3.0)
     c = res["counts"].iloc[0]
     assert (c["n_rows"], c["left_out"]) == (3, 1)
     df["flagged"] = 1                                       # every row flagged: no sample, no row
-    res = cal.calibrate({"83": df}, {"83": unit_scale((K18,))}, LW)
+    res = cal.calibrate({"83": df}, {"83": unit_scale((K18,))}, LW, buses=N2)
     assert res["calibration"].empty and res["counts"].iloc[0]["left_out"] == 4
 
 
 def test_axle_that_the_type_lacks_is_skipped():
     rng = np.random.default_rng(5)
-    res = cal.calibrate({"89": damage_table(rng)}, {"89": unit_scale()}, LW)
+    res = cal.calibrate({"89": damage_table(rng)}, {"89": unit_scale()}, LW, buses=N2)
     tab = res["calibration"]
     assert set(tab[tab["type"] == K12]["component"]) == {"battery", "inverter", "tire_steer", "tire_drive1"}
     assert set(tab[tab["type"] == K18]["component"]) == set(cal.COMPONENTS)
@@ -187,7 +227,7 @@ def test_wear_of_a_line_is_rescaled_by_the_factor():
     rng = np.random.default_rng(11)
     dams = {"83": damage_table(rng, (K18,)), "89": damage_table(rng, (K18,))}
     scales = {"83": unit_scale((K18,), k=0.5, L=100.0), "89": unit_scale((K18,), k=2.0, L=300.0)}
-    res = cal.calibrate(dams, scales, LW)
+    res = cal.calibrate(dams, scales, LW, buses=N2)
     _, factor = cal.fleet_scale(scales, {(K18, a): r for a, r in zip(damage.AXLES, damage.tire_rates(T18, LW))})
     for line in ("83", "89"):
         raw = dams[line][(dams[line]["week"] == 2)]["wear_drive2_mm"].mean()
@@ -207,7 +247,7 @@ def test_ratio_to_the_generator_increment():
         g = LW.inverter_increment_week(T12, ln, float(temps[w - 1]))
         rows += [dict(block="a", type=K12, seed=sd, week=w, km=100.0, dmu_cyc=1e-3, dmu_cal=1e-5, wear_steer_mm=1.0,
                       wear_drive1_mm=1.0, wear_drive2_mm=0.0, inv_D=g / 7.0, flagged=0) for sd in (1, 2)]
-    res = cal.calibrate({"89": pd.DataFrame(rows)}, {"89": unit_scale((K12,))}, LW)
+    res = cal.calibrate({"89": pd.DataFrame(rows)}, {"89": unit_scale((K12,))}, LW, buses={"89": 1})
     rt = cal.ratio_table(res["calibration"], res["types"], LW, ["89"])
     inv = rt[(rt["component"] == "inverter")].iloc[0]
     assert inv["median"] == pytest.approx(1.0) and inv["min"] == pytest.approx(1.0) and inv["weeks"] == 3
@@ -239,6 +279,7 @@ def test_run_writes_the_files_and_the_tag_falls_back(tmp_path):
     assert list(pd.read_csv(os.path.join(folder, "tire_fleet_scale.csv")).columns)[:5] == [
         "type", "axle", "k", "factor_line83", "factor_line89"]
     report = open(os.path.join(folder, "report.md"), encoding="utf-8").read()
+    assert "## Parts per bus-day" in report and "| type | line | parts P | buses n_j | k |" in report
     assert "Quantile level: 0.9" in report and "| MAN_18_E | 83 | 12 | 0 |" in report and "tire_drive2" in report
     folder = cal.run(dict(cfg, tag="x"), ["83", "89"], quantile=0.75, name="n")
     assert folder == os.path.join(str(tmp_path), "calibration", "n")

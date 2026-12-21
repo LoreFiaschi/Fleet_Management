@@ -92,7 +92,7 @@ def two_week_model():
     mod.m[0, fl.BAT, 1] = 1.0
     mod.r[0, fl.STEER, 2] = 1.0
     mod.rc[0, fl.STEER, 0, 1] = 1.0
-    tab = np.zeros((1, 1, 2, 5))
+    tab = np.zeros((1, 1, 2, 6))
     tab[0, 0, :, fl.BAT] = [3.0, 4.0]          # daily fade in week of the year 1 and 2 (index 0 and 1)
     tab[0, 0, :, fl.STEER] = [1.0, 12.0]
     mod.tables[(0, "T")] = tab
@@ -140,7 +140,7 @@ def test_inverter_failure_when_d_reaches_strength(monkeypatch):
     mod = make_model(valid_cells=(1,))
     mod.x[0, 1, :] = 1.0
     mod.conv[0, fl.INV] = 100.0                                 # percent per Miner unit
-    tab = np.zeros((1, 1, 2, 5))
+    tab = np.zeros((1, 1, 2, 6))
     tab[0, 0, :, fl.INV] = 0.25                                 # 25 percent a day
     mod.tables[(0, "T")] = tab
     res = fl.run_realisations(mod, np.random.default_rng(1), 1)
@@ -159,7 +159,7 @@ def test_initial_inverter_strength_is_conditional_on_start(monkeypatch):
     mod = make_model(valid_cells=(1,))
     mod.mu0[0, fl.INV] = 40.0
     mod.inv_tau[0] = 0.5
-    mod.tables[(0, "T")] = np.zeros((1, 1, 2, 5))
+    mod.tables[(0, "T")] = np.zeros((1, 1, 2, 6))
     fl.run_realisations(mod, np.random.default_rng(1), 1)
     assert seen["d0"].ravel()[0] == pytest.approx(0.2)         # 40 percent of 0.5 Miner units
     assert seen["k"].ravel()[0] == 5.0
@@ -207,7 +207,7 @@ def test_timeline_weeks_of_the_year():
 def test_battery_share_failed_matches_gamma_law():
     mod = make_model(valid_cells=(0,), H1=1, H2=1)
     mod.x[0, 1, :] = 1.0
-    tab = np.zeros((1, 1, 1, 5))
+    tab = np.zeros((1, 1, 1, 6))
     tab[0, 0, 0, fl.BAT] = 20.0                                 # 140 percent of the limit per week at factor 1
     mod.tables[(0, "T")] = tab
     mod.off_day = np.zeros((1, 1))
@@ -222,7 +222,7 @@ def test_battery_share_failed_matches_gamma_law():
 def test_runs_are_independent_and_reproducible():
     mod = make_model(valid_cells=(0,), H1=1, H2=1)
     mod.x[0, 1, :] = 1.0
-    tab = np.zeros((1, 1, 1, 5))
+    tab = np.zeros((1, 1, 1, 6))
     tab[0, 0, 0, fl.BAT] = 20.0
     mod.tables[(0, "T")] = tab
     a = fl.run_realisations(mod, np.random.default_rng(7), 50)
@@ -232,13 +232,77 @@ def test_runs_are_independent_and_reproducible():
 
 
 # ---------------------------------------------------------------------------
+# Bus-day: K = floor(k) + Bernoulli(k - floor(k)) parts, k = B / n_j; the calendar fade once
+# ---------------------------------------------------------------------------
+def bus_day_model(B, n_j, use, cal):
+    """One bus on line 0 all three weeks; B identical parts with battery cycle fade `use` and calendar fade `cal`."""
+    mod = make_model(valid_cells=(0,))
+    mod.x[0, 1, :] = 1.0
+    tab = np.zeros((B, 1, 2, 6))
+    tab[..., fl.BAT], tab[..., fl.CAL] = use, cal
+    mod.tables[(0, "T")] = tab
+    mod.n_bus = {0: n_j}
+    return mod
+
+
+def week_battery(mod, n_runs, seed=1):
+    """Battery state at the end of the transitory week (mu0 = 0, factor 1): (n_runs,) in percent of the limit."""
+    res = fl.run_realisations(mod, np.random.default_rng(seed), n_runs)
+    return res.max_ratio[:, 0, 0, 0] * 100.0
+
+
+@pytest.mark.parametrize("B, n_j, k", [(5, 2, 2.5), (3, 3, 1.0), (4, 2, 2.0), (2, 5, 0.4)])
+def test_bus_day_weekly_damage_mean_is_seven_cal_plus_k_use(monkeypatch, B, n_j, k):
+    force_factors(monkeypatch)
+    mod = bus_day_model(B, n_j, use=1.0, cal=0.1)
+    got = week_battery(mod, 20_000)
+    # E[week] = 7 (cal + k use); the std of one run is sqrt(7 f (1 - f)) use, at most 1.32; the std of the mean over
+    # 20 000 runs is below 0.01: the tolerance 0.05 is five sigma
+    assert abs(got.mean() - 7 * (0.1 + k)) < 0.05
+    if k == int(k):
+        assert got.std() < 1e-9                                   # K is not random: every run gives the same
+    else:
+        assert got.std() > 0.5                                    # K is random
+
+
+def test_bus_day_with_no_part_adds_only_the_calendar_fade(monkeypatch):
+    force_factors(monkeypatch)
+    mod = bus_day_model(1, 1000, use=1.0, cal=0.1)                 # k = 0.001: K = 0 on almost every day
+    got = week_battery(mod, 200)
+    # a week of 7 days with K = 0: exactly 7 * 0.1 = 0.7, or 0.7 + 1.0 per day with a part (about 0.7 % of the runs)
+    assert (got >= 0.7 - 1e-9).all() and np.mean(np.isclose(got, 0.7)) > 0.97
+
+
+def test_bus_day_default_is_one_part_per_bus_day(monkeypatch):
+    force_factors(monkeypatch)
+    mod = bus_day_model(3, 3, use=2.0, cal=0.5)
+    mod.n_bus = {}                                                # no n_j given: k = 1
+    assert week_battery(mod, 5) == pytest.approx([7 * 2.5] * 5)
+
+
+def test_bus_day_adds_the_use_of_each_part_and_masks_the_others(monkeypatch):
+    force_factors(monkeypatch)
+    # two parts with use 1 and 10, k = 2 (B = 2, n_j = 1): every day draws two parts independently;
+    # the week is 7 cal + sum of 14 draws, each 1 or 10 with probability 1/2: mean 14 * 5.5 = 77
+    mod = make_model(valid_cells=(0,))
+    mod.x[0, 1, :] = 1.0
+    tab = np.zeros((2, 1, 2, 6))
+    tab[:, 0, :, fl.BAT] = np.array([[1.0], [10.0]])
+    tab[..., fl.CAL] = 0.2
+    mod.tables[(0, "T")] = tab
+    mod.n_bus = {0: 1}
+    got = week_battery(mod, 20_000)
+    assert abs(got.mean() - (7 * 0.2 + 77.0)) < 0.2               # std of one run 4.5 * sqrt(14) = 16.8; of the mean 0.12
+
+
+# ---------------------------------------------------------------------------
 # Mapping of the cells and units of the instance
 # ---------------------------------------------------------------------------
 def fake_cfg(packs=(8, 4)):
     F = len(packs)
     rho = np.tile([0.0, 1.0, 0.2, 0.15, 0.15], (F, 1))
     rho[:, 0] = [1.0 / p for p in packs]
-    return SimpleNamespace(F=F, L=5, M=1, H1=1, H2=2, cycles=np.ones((F, 5), dtype=int), rho=rho,
+    return SimpleNamespace(F=F, L=5, M=1, H1=1, H2=2, vehicles_per_mission=np.array([[3, 7]]), cycles=np.ones((F, 5), dtype=int), rho=rho,
                            tau=np.full((F, 5), 100.0), mu_0=np.zeros((F, 5)), replacement_mu=np.zeros((F, 5)),
                            epsilon=np.full((F, 5), 0.001), eligible=np.ones((F, 1), dtype=bool),
                            repair_model=np.full((F, 5), "ardinf", dtype=object))
@@ -261,6 +325,7 @@ def test_conversion_to_percent_of_each_limit_and_units():
     assert mod.inv_shape.tolist() == [5.0, 3.0]
     assert mod.off_day[0] == pytest.approx([2.3e-5 * 0.375, 2.3e-5 * 1.0])
     assert mod.off_day[1] == pytest.approx([1.0e-5 * 0.37, 1.0e-5 * 1.0])
+    assert mod.n_bus == {0: 7}                                   # the largest demand over the periods of mission 0
 
 
 def test_damage_table_columns_and_default_seed():
@@ -272,14 +337,14 @@ def test_damage_table_columns_and_default_seed():
                              inv_D=1e-6 * w + (block == "b") * 1e-7))
     df = pd.DataFrame(rows)                                       # no seed column: seed 1
     tab = fl.damage_table(df, "T", 2)
-    assert tab.shape == (2, 1, 2, 5)
-    assert tab[0, 0, 1, fl.BAT] == pytest.approx(0.002 + 0.0001)
+    assert tab.shape == (2, 1, 2, 6)
+    assert tab[0, 0, 1, fl.BAT] == pytest.approx(0.002) and tab[0, 0, 1, fl.CAL] == pytest.approx(0.0001)
     assert tab[1, 0, 0, fl.INV] == pytest.approx(1e-6 + 1e-7)
     assert tab[0, 0, 1, fl.STEER] == pytest.approx(0.2) and tab[0, 0, 0, fl.DRIVE2] == 0.0
     df2 = df.copy()
     df2["seed"] = 1
     df2 = pd.concat([df2, df2.assign(seed=2)])
-    assert fl.damage_table(df2, "T", 2).shape == (2, 2, 2, 5)
+    assert fl.damage_table(df2, "T", 2).shape == (2, 2, 2, 6)
     with pytest.raises(ValueError):
         fl.damage_table(df.iloc[:-1], "T", 2)
 
