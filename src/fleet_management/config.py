@@ -56,6 +56,8 @@ REQUIRED_KEYS = ("F", "M", "H", "model", "tau", "epsilon", "rho", "mu_0", "mu",
 
 _ABSENT = object()      # marks a key that is not in the input (null is a value, not absence)
 
+RELAXATION_ROW_NAMES = ("v1", "v2", "v3")
+
 RUN_OPTION_DEFAULTS = {
     "verbose": 1,
     "mip_gap": 0.1,
@@ -69,6 +71,7 @@ RUN_OPTION_DEFAULTS = {
     "relaxation_time_limit": 60.0,
     "symmetry_breaking": False,
     "relaxation_rows": False,
+    "relaxation_row_set": ("v1", "v2", "v3"),
     "v3_offmission": "daily",
     "v3_form": "plus",
     "mean_dynamics": "rows",
@@ -480,6 +483,21 @@ def _run_options(data: dict, H1: int, F=None) -> dict:
             fail(key, "a number > 0")
     for key in ("fast", "relaxation_warm_start", "symmetry_breaking", "relaxation_rows"):
         options[key] = _flag(options[key], key)
+    chosen = options["relaxation_row_set"]
+    if isinstance(chosen, str):
+        chosen = [name.strip() for name in chosen.split(",")]
+    if not isinstance(chosen, (list, tuple, set, frozenset)):
+        fail("relaxation_row_set", "a list or a comma-separated string of 'v1', 'v2', 'v3'")
+    if len(chosen) == 0 or any(not isinstance(name, str) for name in chosen):
+        fail("relaxation_row_set", "a non-empty subset of 'v1', 'v2', 'v3'")
+    chosen = [name.lower() for name in chosen]
+    for name in chosen:
+        if name not in RELAXATION_ROW_NAMES:
+            raise ValueError(f"'relaxation_row_set' holds the unknown name {name!r}; "
+                             f"the names are {RELAXATION_ROW_NAMES}.")
+    options["relaxation_row_set"] = tuple(name for name in RELAXATION_ROW_NAMES if name in chosen)
+    if "relaxation_row_set" in data and not options["relaxation_rows"]:
+        raise ValueError("'relaxation_row_set' needs 'relaxation_rows' = true.")
     if options["v3_offmission"] not in ("daily", "max"):
         fail("v3_offmission", "'daily' or 'max'")
     if options["mean_dynamics"] not in ("rows", "removal"):

@@ -1118,7 +1118,10 @@ def add_quantity_rows(ctx: FleetModel, i: int, l: int, q: str, increments,
     H1 = ctx.H1
     # Relaxation rows V1 and V2 (spec, "Relaxation rows"): at a cell with repair, not for the
     # Wiener variance (no x^m in its single row, and V2 follows from that row)
-    relax = bool(ctx.opts.get("relaxation_rows", False)) and can_repair and not repair_keeps_state
+    relax_set = ctx.opts.get("relaxation_row_set", ("v1", "v2", "v3"))
+    relax_all = bool(ctx.opts.get("relaxation_rows", False)) and can_repair and not repair_keeps_state
+    relax = relax_all and "v1" in relax_set           # V1 rows
+    relax_v2 = relax_all and "v2" in relax_set        # V2 rows
     if relax:
         s_base = _cell_value(ctx.base_range[q], i, l, f"base range {q}")   # S_s
         m_repair = (1.0 - a) * s_base + (big_m - s_base)                   # M^m_s, Eq. a_v1
@@ -1211,7 +1214,7 @@ def add_quantity_rows(ctx: FleetModel, i: int, l: int, q: str, increments,
                     md.addConstr(s - g <= big_m * (1 - e), name=f"g{q}_set_ub_{i}_{l}_{k}")
                 md.addConstr(g - g_prev <= big_m * e, name=f"g{q}_keep_lb_{i}_{l}_{k}")
                 md.addConstr(g_prev - g <= big_m * e, name=f"g{q}_keep_ub_{i}_{l}_{k}")
-            if relax and not removal_day:
+            if relax_v2 and not removal_day:
                 # Eq. a_v2: no drop below a * s_{k-1} without a replacement
                 md.addConstr(s >= a * s_prev - big_m * xr, name=f"v2_{q}_{i}_{l}_{k}")
         else:
@@ -1232,7 +1235,7 @@ def add_quantity_rows(ctx: FleetModel, i: int, l: int, q: str, increments,
                     md.addGenConstrIndicator(xm, True, g == s, name=f"g{q}_setm_{i}_{l}_{k}")
                 if can_replace:
                     md.addGenConstrIndicator(xr, True, g == s, name=f"g{q}_setr_{i}_{l}_{k}")
-            if relax:
+            if relax_v2:
                 # Eq. a_v2 (both forms)
                 md.addConstr(s >= a * s_prev - big_m * xr, name=f"v2_{q}_{i}_{l}_{k}")
 
@@ -1257,7 +1260,8 @@ def add_repair_cost_rows(ctx: FleetModel, i: int, l: int) -> None:
     ard1 = str(ctx.repair_of[i, l]) == "ard1"
     rho, tau = float(ctx.rho[i, l]), float(ctx.tau[i, l])
     G = ctx.anchor_vars["mu"]
-    relax = bool(ctx.opts.get("relaxation_rows", False))
+    relax = (bool(ctx.opts.get("relaxation_rows", False))
+             and "v3" in ctx.opts.get("relaxation_row_set", ("v1", "v2", "v3")))   # V3 rows
     m_mu = _cell_value(ctx.state_range["mu"], i, l, "range_mu")       # M_mu, Eq. a_v3
     mu_start = _cell_value(ctx.initial["mu"], i, l, "initial mu")
     if ard1:

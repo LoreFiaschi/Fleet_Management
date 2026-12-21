@@ -138,6 +138,8 @@ written beside the input as `<input stem>_<tag>_result.h5` and `<input stem>_<ta
 - `--symmetry-breaking`: run option `symmetry_breaking = true`: one ordering row per consecutive pair of identical vehicles;
   a warm-start source is relabelled inside each class, with `f` computed on the depot binaries mapped to the days of the model.
 - `--gurobi-symmetry N`: Gurobi parameter `Symmetry` (-1 automatic, 0 off, 1 conservative, 2 aggressive).
+- `--relaxation-set v1,v2,v3`: run option `relaxation_row_set`, a comma-separated subset of `v1`, `v2`, `v3` (default: all three).
+  It needs `--relaxation-rows`; for example `--relaxation-rows --relaxation-set v3` adds only the V3 rows.
 
 `run_case.sbatch` is the Slurm job that runs `solve_case.py` on one input on Euler: `sbatch --time=<limit+30 min>
 run_case.sbatch INPUT [TIME_LIMIT_SECONDS] [EXTRA_OPTIONS]` (32 cores, 2 GB per core, default limit 3600 s, log in

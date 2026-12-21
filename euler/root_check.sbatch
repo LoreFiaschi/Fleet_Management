@@ -18,6 +18,8 @@
 # Dry-run stall tests: ROOTCHECK_STALL_READS=N makes the first N reads of the log stall (sleep longer than the 2 s deadline);
 # ROOTCHECK_DRY_RETRY_MAX=S is the time (default 6 s) during which a stalled read is retried every second.
 # Exit code 0 in all cases.
+# Cancel (since 21 Dec 2026): scancel --signal=INT --full JOBID first (Gurobi stops, solve_case.py writes the result file with the
+# best schedule), then up to 300 s of waiting for the job to end (CANCEL_INT_WAIT, CANCEL_INT_POLL for tests), then the plain scancel.
 #
 # Robustness against a hanging scratch disk (15 Dec 2026): on the night of 14-15 Dec 2026 the previous version blocked while
 # reading a solver log on /cluster/scratch (Lustre) until Slurm cancelled it at the time limit ("Container ... has 2 processes,
@@ -102,6 +104,31 @@ retry() {   # retry SECS CMD... : bounded, repeated every RETRY_STEP s after a s
     done
 }
 
+INT_WAIT=${CANCEL_INT_WAIT:-300}; INT_POLL=${CANCEL_INT_POLL:-10}   # time (s) that the job gets to end after SIGINT; poll step (s)
+
+cancel_job() {   # cancel_job JOB : SIGINT first (solve_case.py then writes its best schedule), plain scancel if the job is still running after INT_WAIT s
+    # --full sends the signal to every process of the batch step, so also to the Python process (--batch would reach only the shell).
+    # Returns 0 if the job ended or the plain scancel completed, else the status of the plain scancel.
+    local job=$1 rc=0 t0
+    bounded "$B_CANCEL" scancel --signal=INT --full "$job" || rc=$?
+    if (( rc == 0 )); then
+        echo "SIGINT sent to job $job; waiting up to $INT_WAIT s for it to end"
+        t0=$(date +%s)
+        while (( $(date +%s) - t0 < INT_WAIT )); do
+            sleep "$INT_POLL"
+            rc=0; bounded "$B_SLURM" squeue -h -j "$job" || rc=$?
+            if (( rc == 0 )) && [ -z "$(cat "$BFILE" 2>/dev/null)" ]; then echo "job $job ended after SIGINT"; return 0; fi
+            if (( rc != 0 && rc != 124 )) && grep -qi 'invalid job id' "${BFILE%.out}.err" 2>/dev/null; then echo "job $job ended after SIGINT"; return 0; fi
+        done
+        echo "job $job still running $INT_WAIT s after SIGINT: plain scancel"
+    else
+        echo "scancel --signal=INT did not complete (status $rc): plain scancel"
+    fi
+    rc=0
+    retry "$B_CANCEL" scancel "$job" || rc=$?
+    return "$rc"
+}
+
 readfile() {   # readfile FILE : prints the log; status 3 if it does not exist; in the dry run the first reads can be made to stall
     local n
     if (( DRY )); then
@@ -163,7 +190,7 @@ LOGFILE="logs/case_${JOBID}.out"
 if getlog "$LOGFILE"; then
     if decide "$LOCALLOG"; then :; else
         rc=0
-        retry "$B_CANCEL" scancel "$JOBID" || rc=$?
+        cancel_job "$JOBID" || rc=$?
         if (( rc == 0 )); then
             echo "cancelled: has not left the root after $WAIT s"
         else

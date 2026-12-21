@@ -30,7 +30,7 @@
 \pagestyle{fancy}
 \fancyhf{}
 \rhead{\textit{Fleet Management --- SDD}}
-\lhead{\textit{v2.3 $\cdot$ \today}}
+\lhead{\textit{v2.4 $\cdot$ \today}}
 \cfoot{\thepage}
 
 \definecolor{todo}{RGB}{180,0,0}
@@ -87,7 +87,7 @@
   \vspace{0.3cm}
   {\large Multi-Component Stochastic Degradation MILP\par}
   \vspace{1cm}
-  {\large Version 2.3 $\cdot$ \today\par}
+  {\large Version 2.4 $\cdot$ \today\par}
 \end{titlepage}
 \hypersetup{pageanchor=true}
 
@@ -594,6 +594,7 @@ An inverse Gaussian off-mission term has the same $\eta_{i\ell}$ as the mission 
 \optrow{\texttt{vehicle\_groups}}{list of lists}{none}{the parts when \texttt{partition} is \texttt{vehicles}: vehicle indices (0-based), each vehicle in at most one list}
 \optrow{\texttt{partition\_place}}{integer}{none}{Gurobi \texttt{PartitionPlace} (bit vector of the moments at which the heuristic runs); none leaves Gurobi's default}
 \optrow{\texttt{relaxation\_rows}}{flag}{\texttt{false}}{If \texttt{true}: the rows V1, V2 and V3 that tighten the relaxation (Section~\ref{sec:relaxation_rows})}
+\optrow{\texttt{relaxation\_row\_set}}{subset of \texttt{"v1"}, \texttt{"v2"}, \texttt{"v3"} (list or comma-separated string)}{all three}{The rows among V1, V2 and V3 that are added; it needs \texttt{relaxation\_rows = true} (input error otherwise); an empty set or an unknown name is an input error}
 \optrow{\texttt{v3\_offmission}}{\texttt{"daily"}, \texttt{"max"}}{\texttt{"daily"}}{The off-mission term of V3: $\mu^{\off}_k x^m_k$ (Eq.~\eqref{eq:a_v13r}) or the constant $\widehat{\mu}^{\off}$ (Eq.~\eqref{eq:a_v3max})}
 \optrow{\texttt{mean\_dynamics}}{\texttt{"rows"}, \texttt{"removal"}}{\texttt{"rows"}}{The rows of the mean of a cell with repair cost: the encoding of Section~\ref{sec:encoding} with the relaxation rows, or the removal form (Section~\ref{sec:removal_form})}
 \optrow{\texttt{v3\_form}}{\texttt{"plus"}, \texttt{"drop"}}{\texttt{"plus"}}{V3 against the day increment (Eq.~\eqref{eq:a_v13r}) or against the net drop of the mean only (Eq.~\eqref{eq:a_v3drop}); \texttt{"drop"} is not allowed with \texttt{mean\_dynamics = "removal"}}
@@ -1049,7 +1050,7 @@ For \texttt{exact} this is $V_{\max} = \tau^2/\kappa_G^2$ (G, W), $V^{\mathrm{C}
 An intervention day is a depot day (Eq.~\eqref{eq:a_depot}), so its increment is the off-mission increment. Hence the carry row~\eqref{eq:a_bigm_carry} is slack on every intervention day, and the repair, replacement and anchor rows are slack when their binary is off. An anchor has the range of its quantity.
 
 \textbf{Relaxation rows} (only if the run option \texttt{relaxation\_rows} is \texttt{true}).\label{sec:relaxation_rows}
-For a tracked quantity $s$ of a cell with \texttt{allow\_repair = true}, with the repair factor $a$ of Eq.~\eqref{eq:a_psi} and $S_s = M_s - \widehat{\delta s}^{\off} = \max(s_0, s^{\new}, \bar s_{\mathrm{row}})$ (Eq.~\eqref{eq:a_mmu}), on every day of both phases and of every cycle:
+For a tracked quantity $s$ of a cell with \texttt{allow\_repair = true}, with the repair factor $a$ of Eq.~\eqref{eq:a_psi} and $S_s = M_s - \widehat{\delta s}^{\off} = \max(s_0, s^{\new}, \bar s_{\mathrm{row}})$ (Eq.~\eqref{eq:a_mmu}), on every day of both phases and of every cycle, only the rows named in the run option \texttt{relaxation\_row\_set} (default: all three, \texttt{"v1"}, \texttt{"v2"} and \texttt{"v3"}) are added; without V1 the carry row~\eqref{eq:a_bigm_carry} is kept, and V3 defines $r_k$ itself:
 \begin{itemize}[leftmargin=1.5em, nosep]
   \item \textbf{V1} (big-M form only): the carry row~\eqref{eq:a_bigm_carry} takes a smaller constant on the repair binary,
   \begin{equation}

@@ -21,6 +21,8 @@
 # The variant CONTINUES if root_solved and gap_variant <= gap_reference + MARGIN (percentage points), else it is CANCELLED.
 # Never cancels on missing information. Robustness against a hanging scratch disk: as in euler/root_check.sbatch (bounded
 # commands in the background, retries every 60 s for up to 30 min). Exit code 0 in all cases.
+# Cancel (since 21 Dec 2026): scancel --signal=INT --full VARIANT_JOB first (Gurobi stops, solve_case.py writes the result file with
+# the best schedule), then up to 300 s of waiting for the job to end (CANCEL_INT_WAIT, CANCEL_INT_POLL for tests), then plain scancel.
 # Output and error go to /cluster/home/lfiaschi/fleet_logs/ (create it with mkdir -p before the first submission).
 
 NODELINE='^[[:space:]]*[H*]?[[:space:]]*[0-9]+[kKmM]?[[:space:]]+[0-9]+[kKmM]?[[:space:]].*[0-9]s$'
@@ -55,6 +57,7 @@ if [ "${1:-}" = "--dry-run" ]; then
     DRY=1
     B_READ=2; B_SLURM=2; B_CANCEL=3; RETRY_STEP=1; RETRY_MAX=${CMPCHECK_DRY_RETRY_MAX:-6}
 fi
+INT_WAIT=${CANCEL_INT_WAIT:-300}; INT_POLL=${CANCEL_INT_POLL:-10}   # time (s) that the variant gets to end after SIGINT; poll step (s)
 NLD=${TMPDIR:-/tmp}/cmpcheck_${SLURM_JOB_ID:-$$}
 mkdir -p "$NLD"
 BSEQ=0; BFILE=""
@@ -210,7 +213,25 @@ done
 decide "$NLD/vlog" "$NLD/rlog" "$T" "$MARGIN"
 if [ "$DECISION" = cancel ]; then
     ok=0
+    # SIGINT first (--full: to every process of the batch step, so to the Python process): Gurobi stops and solve_case.py writes
+    # the result file with its best schedule. Then up to INT_WAIT s of waiting; the plain scancel follows if the job still runs.
+    rc=0
+    bounded "$B_CANCEL" scancel --signal=INT --full "$VJOB" || rc=$?
+    if (( rc == 0 )); then
+        echo "SIGINT sent to job $VJOB; waiting up to $INT_WAIT s for it to end"
+        t0=$(date +%s)
+        while (( $(date +%s) - t0 < INT_WAIT )); do
+            sleep "$INT_POLL"
+            rc=0; bounded "$B_SLURM" squeue -h -j "$VJOB" || rc=$?
+            if (( rc == 0 )) && [ -z "$(cat "$BFILE" 2>/dev/null)" ]; then ok=1; break; fi
+            if (( rc != 0 && rc != 124 )) && grep -qi 'invalid job id' "${BFILE%.out}.err" 2>/dev/null; then ok=1; break; fi
+        done
+        if (( ok )); then echo "job $VJOB ended after SIGINT"; else echo "job $VJOB still running $INT_WAIT s after SIGINT: plain scancel"; fi
+    else
+        echo "scancel --signal=INT did not complete (status $rc): plain scancel"
+    fi
     for i in 1 2 3 4 5 6 7 8 9 10; do
+        if (( ok )); then break; fi
         rc=0
         bounded "$B_CANCEL" scancel "$VJOB" || rc=$?
         if (( rc == 0 )); then ok=1; break; fi

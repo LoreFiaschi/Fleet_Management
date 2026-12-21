@@ -1,7 +1,7 @@
 """Solve one case-study input with fleet_management and check the result.
 
 Usage: python solve_case.py INPUT [--time-limit SECONDS] [--threads N] [--iis] [--fast] [--greedy-start] [--rotation-start] [--start PATH]
-       [--symmetry-breaking] [--gurobi-symmetry N] [--relaxation-rows] [--lp-only]
+       [--symmetry-breaking] [--gurobi-symmetry N] [--relaxation-rows] [--relaxation-set v1,v2,v3] [--lp-only]
        [--branch-priority "replacement=30,repair=20,depot=10,mission=0"] [--partition {none,vehicles,days}]
        [--partition-parts N] [--partition-place N] [--vehicle-groups-by-type] [--tag NAME] [--tie-break EPS[,SEED]]
 
@@ -605,6 +605,9 @@ def main():
                         help="set the Gurobi parameter Symmetry to N (-1 automatic, 0 off, 1 conservative, 2 aggressive)")
     parser.add_argument("--relaxation-rows", action="store_true",
                         help="set the run option relaxation_rows = true (rows V1, V2, V3 that tighten the relaxation)")
+    parser.add_argument("--relaxation-set", default=None, metavar="NAMES",
+                        help="set the run option relaxation_row_set, a comma-separated subset of v1,v2,v3 "
+                             "(default: all three); needs --relaxation-rows")
     parser.add_argument("--v3-offmission", choices=("daily", "max"), default=None,
                         help="set the run option v3_offmission: the off-mission term of row V3 is the daily increment "
                              "(default) or the largest one of the cell, a constant (spec Eq. a_v3max)")
@@ -689,6 +692,8 @@ def main():
             data["symmetry_breaking"] = True
         if args.relaxation_rows:
             data["relaxation_rows"] = True
+        if args.relaxation_set is not None:
+            data["relaxation_row_set"] = args.relaxation_set
         if args.v3_offmission is not None:
             data["v3_offmission"] = args.v3_offmission
         if args.v3_form is not None:
@@ -760,6 +765,19 @@ def main():
         t0 = time.perf_counter()
         warm_start, rotation = build_rotation_warm_start(load_config(data))
         print(f"rotation start built in {time.perf_counter() - t0:.1f} s", flush=True)
+    # SIGINT (sent by `scancel --signal=INT`, see EULER.md) stops Gurobi, which returns with status INTERRUPTED and keeps its
+    # best solution; the result is then written and validated as after the time limit. This handler does not raise, so a
+    # SIGINT that arrives after optimize() returns cannot cancel the writing of the result; a second SIGINT raises.
+    import signal
+    sigints = []
+
+    def on_sigint(signum, frame):
+        sigints.append(time.perf_counter())
+        if len(sigints) > 1:
+            raise KeyboardInterrupt
+        print("SIGINT received: Gurobi stops the search; the best solution found is written", flush=True)
+
+    signal.signal(signal.SIGINT, on_sigint)
     start = time.perf_counter()
     if warm_start is not None:
         result = solve_mapping(data, result_path, warm_start=warm_start, warm_start_mode="start")
@@ -798,6 +816,12 @@ def main():
     elif args.start:
         print(f"warm start   : {result.get('warm_start')}")
     print(f"result file  : {result_path}")
+    if sigints or str(result.get("status")) == "interrupted":
+        print(f"interrupted  : status {result.get('status')}, SIGINT received {len(sigints)} time(s); "
+              f"objective {result.get('objective')}")
+    if str(result.get("status")) in ("interrupted", "time_limit") and result.get("objective") is None:
+        print("no solution was found before the end of the run: the result file holds no schedule, no validation")
+        return
 
     if args.iis and str(result.get("status")) in ("infeasible", "inf_or_unbounded", "infeasible_or_unbounded"):
         compute_iis(settings(read_input(input_path)), args.time_limit, threads, ilp_path)
