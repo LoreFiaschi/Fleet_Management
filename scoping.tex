@@ -285,7 +285,7 @@ The depot, its lines, their timetables, their road lengths and their height prof
     The model tracks the damage that the missions cause (Section~\ref{sec:scope}).
   \item \textbf{Other gaps.}
     Section~\ref{sec:literature} states the gaps that the literature leaves.
-    It covers stochastic degradation models, maintenance strategies and the background on electric vehicles.
+    It covers stochastic degradation models, maintenance strategies, the background on electric vehicles, and the works on degradation-aware fleet management and similar applications (Sections~\ref{sec:fleet_methods}, \ref{sec:similar_applications} and~\ref{sec:novelty}).
 \end{itemize}
 
 \section{Scope and Boundaries}
@@ -1357,6 +1357,330 @@ On a round trip of 44~km, the largest deviation of the state of charge was $1.44
 The telemetry is not public, and the paper does not publish the model code.
 VBZ runs this bus type (Section~\ref{sec:cs_buses}).
 
+\subsubsection{Degradation-aware fleet management}
+\label{sec:fleet_methods}
+
+In this subsubsection, we review works that decide jointly how a fleet or a set of assets is used and when it is maintained.
+We first review models of plants and power systems, which join the maintenance of the units with their operation.
+Then, we review models that assign vehicles to missions under limits on their use.
+Finally, we review a model of fleet maintenance that balances the workload across the fleet.
+
+\paragraph{Operations and maintenance of plants and power systems.}
+In \cite{Wiebe2018}, the authors investigate the joint scheduling of production and maintenance of the units of a chemical batch plant.
+Each unit degrades as a L\'evy process, such as a Wiener or a Gamma process.
+The law of the increment depends on the operating mode of the task that the unit runs \cite[eq.~(5), p.~6]{Wiebe2018}.
+They replace each random increment by an uncertain parameter in a box, and they require the health constraints for every value in the box (robust optimisation) \cite[eqs.~(7)--(9), pp.~7--8]{Wiebe2018}.
+They show that, for nonnegative increments, the deterministic model with the largest increments gives a feasible schedule of the robust model \cite[Thm.~1, p.~9]{Wiebe2018}.
+The probability of failure is estimated after the solve, by Monte Carlo simulation.
+The size of the box is then tuned to trade the cost of the schedule against the expected cost of failures \cite[eqs.~(12) and~(16), pp.~10 and~15]{Wiebe2018}.
+Maintenance resets a unit to as good as new \cite[p.~6]{Wiebe2018}, and the instances have two to six units \cite[Table~1]{Wiebe2018}.
+
+In \cite{Basciftci2020}, the authors investigate the maintenance and the operations of a fleet of power generators over one year.
+The degradation signal of a generator is a Wiener process with a random initial level and a random drift.
+The load of the generator scales its time, so a generator at high load ages faster \cite[Def.~1, p.~7, and Sec.~2.3]{Basciftci2020}.
+A chance constraint requires that, with a given probability, at most a given number of generators fail before their scheduled maintenance \cite[eq.~(4c)]{Basciftci2020}.
+The failure probabilities depend on the power output of the generators, so the uncertainty depends on the decisions.
+They replace the chance constraint by a bound on the sum of the failure probabilities \cite[Prop.~2]{Basciftci2020}.
+They linearise each failure probability piecewise, and they obtain a mixed-integer linear program (MILP) \cite[Sec.~3.2]{Basciftci2020}.
+They show savings of up to 20\,\% of the maintenance cost against models where the load does not change the degradation, on systems with 10 and 19 generators \cite[pp.~23--25]{Basciftci2020}.
+Each generator is maintained exactly once in the horizon \cite[eq.~(4e)]{Basciftci2020}.
+
+In \cite{Okumusoglu2022}, the authors investigate a weekly plan for the maintenance of generators and transmission lines, together with the hourly operation of the power network.
+A joint chance constraint bounds the number of generators and the number of lines that fail before their maintenance \cite[eq.~(1b)]{Okumusoglu2022}.
+Each number is a sum of independent Bernoulli variables.
+The authors give an exact reformulation by cover inequalities, a family of linear cuts, and a conservative convex approximation \cite[Props.~2--6, pp.~22--25]{Okumusoglu2022}.
+The failure times are drawn from inverse Gaussian laws of the remaining life, which are fitted to sensor data before the optimisation \cite[Prop.~1, p.~15]{Okumusoglu2022}.
+So the operation does not change the degradation.
+They show savings of 14--31\,\% against a model that ignores failures \cite[Table~8]{Okumusoglu2022}.
+
+However, these works do not consider several features that our setup has.
+The reliability enters as a robust bound on each increment, or as a chance constraint on the number of failures over the horizon.
+It never bounds the failure probability of each component on each day.
+Each unit carries one degradation signal.
+No work of this strand has imperfect repair, and none has a condition that makes the schedule repeatable.
+
+\paragraph{Assignment of vehicles to missions under limits on their use.}
+In \cite{Peschiera2021}, the authors investigate the long-term flight and maintenance planning of a fleet of military aircraft.
+Each aircraft is assigned to missions, and each mission consumes a fixed number of flight hours per month \cite[p.~637]{Peschiera2021}.
+A check resets the remaining flight hours and the remaining calendar time of the aircraft \cite[p.~637]{Peschiera2021}.
+A secondary objective balances the flight load, so that the time between two checks varies little across the fleet \cite[p.~637]{Peschiera2021}.
+They solve a mixed-integer program with cuts that a quantile regression learns from 5{,}000 solved instances \cite[Secs.~6--7]{Peschiera2021}.
+Without these cuts, the model finds no integer solution within one hour on 384 of 981 instances with 30 aircraft \cite[Table~2]{Peschiera2021}.
+With the cuts, the schedules are within 5--6\,\% of the optimum, for fleets of up to 60 aircraft \cite[Sec.~8.4]{Peschiera2021}.
+The authors also report that most air forces spread the remaining flight hours of their fleet with a simple heuristic, the sliding scale scheduling method \cite[p.~636]{Peschiera2021}.
+
+In \cite{Lin2017}, the author investigates the daily assignment of high-speed trains to routes, together with their monthly maintenance.
+The routes differ in length, and the model tracks the mileage of each train since its last maintenance \cite[eq.~(9)]{Lin2017}.
+The mileage must stay below the maintenance interval, and the objective minimises the mileage lost by early maintenance \cite[eqs.~(1) and~(5)]{Lin2017}.
+The model is a binary non-linear program, and the paper reports no solution method and no computation \cite[p.~10]{Lin2017}.
+
+However, these works do not consider stochastic degradation.
+The wear of a mission is a deterministic number of flight hours or kilometres, and the reliability is a fixed limit on this number.
+Usage counters drive the maintenance of a vehicle, and a check resets them all.
+Our setup has random damage that differs between missions and between components, and it bounds the probability of failure.
+
+\paragraph{Fleet maintenance with predicted remaining life.}
+In \cite{CrespoDelCastillo2024}, the authors investigate a fleet that must provide a number of assets in operation on each day.
+On each day, an asset operates, receives a predictive intervention during a fixed preventive stoppage, or stays idle \cite[pp.~5--6 and~9]{CrespoDelCastillo2024}.
+The remaining useful life (RUL) of an asset is the minimum over its monitored components, and it follows a Weibull law \cite[p.~5]{CrespoDelCastillo2024}.
+Each day of operation consumes a fixed part of the RUL.
+The probability of failure is the distribution function of the RUL at the accumulated days of operation.
+It enters the objective as an expected cost of corrective maintenance \cite[eqs.~(5)--(6), p.~7]{CrespoDelCastillo2024}.
+They show that the criticality of the component changes the timing of the interventions and the allocation of the fleet, on an example with 10 assets and 30 days \cite[pp.~10--15]{CrespoDelCastillo2024}.
+They state that the joint assignment of operations with preventive and predictive maintenance has not been deeply explored \cite[p.~3]{CrespoDelCastillo2024}.
+They also note that a solution for one horizon is ``agnostic to the periods that follow'' \cite[p.~13]{CrespoDelCastillo2024}.
+However, they do not consider missions that wear an asset at different rates: every day of operation adds the same damage.
+The risk enters the cost, not a constraint with a risk level.
+Each asset receives at most one intervention in the horizon \cite[p.~6]{CrespoDelCastillo2024}, and no condition makes the schedule repeatable.
+Our setup has these features.
+
+\subsubsection{Similar applications}
+\label{sec:similar_applications}
+
+This subsection reviews fleets whose schedule accounts for the degradation of their vehicles.
+We first treat battery-electric buses over one operating day, then over several days or years.
+Finally, we treat rail fleets, where the assignment of vehicles to trips meets maintenance needs.
+
+\paragraph{Battery-electric buses over one operating day.}
+In \cite{Zhang2021scheduling}, the authors investigate the scheduling of battery-electric buses from one terminal with few chargers.
+They choose the chain of trips of each bus, the charging times and the fleet size.
+The battery fades by cycle ageing only, through an empirical law in the mean and the swing of the state of charge (SoC) of each cycle \cite[Sec.~2.2, Eqs.~(10)--(12)]{Zhang2021scheduling}.
+The fade enters the objective as a share of the battery cost.
+A branch-and-price algorithm solves instances of up to 160 trips and 49 buses within 2.4 hours \cite[Sec.~5.2, Table~3]{Zhang2021scheduling}.
+They show that the ageing cost in the objective lowers the total daily cost by 10.1--27.3\,\%, mainly through a longer battery life, at the price of more buses \cite[Sec.~6]{Zhang2021scheduling}.
+In the preprint \cite{Ricard2025}, the authors investigate the electric vehicle scheduling problem (E-VSP) with a random energy consumption of each trip.
+They find only two earlier E-VSP works that account for battery degradation, and both are deterministic \cite[Sec.~1, p.~3]{Ricard2025}.
+They use no fade law in the optimisation.
+Instead, a chance constraint bounds by $\alpha$ the probability that one bus or more falls below a recommended SoC range, such as 20--80\,\% \cite[Sec.~2.3, Eqs.~(6)--(10)]{Ricard2025}.
+They show that a small $\alpha$ lowers the cost, mainly through fewer buses \cite[Sec.~4.2, Table~5]{Ricard2025}.
+With a narrower range and a small $\alpha$, both the cost and the simulated fade fall below those of the deterministic baseline \cite[Sec.~4.3]{Ricard2025}.
+However, both works plan one operating day, and neither carries the state of the battery from one day to the next.
+The chance constraint of \cite{Ricard2025} acts on the trip energy and the SoC range, not on the accumulated damage.
+Both works model one component, without repairs.
+Our setup bounds the failure probability of the accumulated damage of several components, with repairs, over a horizon of many days.
+
+\paragraph{Battery-electric buses over several days or years.}
+In \cite[Ch.~2]{Vende2024}, the authors investigate the assignment of battery-electric buses to fixed daily blocks over three or five days, together with the overnight charging at a depot with fewer chargers than buses.
+The SoC of each bus carries over from one day to the next \cite[Sec.~2.4, Eqs.~(2.5)--(2.7)]{Vende2024}.
+Battery ageing enters as a calendar cost for each minute that a charged bus waits before its block, and cycle ageing is left out \cite[Sec.~2.3]{Vende2024}.
+They show that the day-by-day practice of operators finds a feasible plan less often than the plan over several days: 206 against 255 of 264 instances \cite[Secs.~2.6.4,~2.7]{Vende2024}.
+In \cite{Zhang2021lifecycle}, the authors investigate the lifecycle cost of a battery-electric bus fleet over 12 years.
+Each month, a fixed rule allocates the daily kilometres to the cohorts of batteries.
+The capacity of each cohort fades by a cycle-ageing law, and a battery that reaches its end of life (70\,\% of its capacity) is retired and replaced \cite[Sec.~III, Eqs.~(14)--(21), Algorithm~1]{Zhang2021lifecycle}.
+They show that a SoC range of 20--90\,\% instead of 10--100\,\% extends the battery life from 20 to 55 months and lowers the lifecycle cost by 24.7\,\% \cite[Secs.~IV--V]{Zhang2021lifecycle}.
+Their model simulates fixed rules and does not optimise, and it ignores random failures \cite[Sec.~III-D]{Zhang2021lifecycle}.
+However, neither work makes the health of a battery a random state with a bound on its failure probability.
+The horizon of \cite{Vende2024} has an open end, and the authors name a target SoC at the end, for plans that repeat, as future work \cite[Sec.~2.7]{Vende2024}.
+Neither work tracks a component other than the battery, and neither has repairs.
+Our setup has a loop constraint that makes the schedule safe to repeat, several components and imperfect repairs.
+
+\paragraph{Rail fleets with maintenance.}
+Rail operators assign train units to trips so that each unit meets its maintenance needs.
+In \cite{Wang2019routing}, the authors investigate the routing of high-speed train units in China under the daily check, due every 4000\,km or 48\,h, whichever comes first.
+The routings are cycles over a daily timetable that repeats, and the distance since the last check is a resource that each check resets \cite[Secs.~3--4, Eqs.~(4)--(17)]{Wang2019routing}.
+Integer programs solve real instances of up to 188 trips per day and 30 units \cite[Sec.~6, Tables~2--4]{Wang2019routing}.
+They note that most earlier works treat at most one maintenance resource, distance or time \cite[Sec.~2]{Wang2019routing}.
+In the preprint \cite{Prause2024}, the authors investigate the rolling stock rotation problem with predictive maintenance.
+The health of each vehicle is a random variable from a parametric family, each trip maps its parameters to new values, and the expected failure cost enters the objective \cite[Secs.~2,~3.4,~5]{Prause2024}.
+A graph of rounded health states gives lower bounds that converge to the optimum as the rounding is refined \cite[Thms.~12--13]{Prause2024}.
+On one-week instances of a German railway, with up to 919 trips and 29 vehicles, the gap between the best solution and the best bound is at most 3.1\,\% \cite[Sec.~8, Table~1]{Prause2024}.
+However, in \cite{Wang2019routing} the wear is a deterministic counter, and in \cite{Prause2024} the failure probability is a cost, not a bound that holds on every day.
+Both works track one health quantity per vehicle, and in both a maintenance returns the vehicle to the new state.
+In \cite{Prause2024}, the positions of the vehicles balance at the end of the week, but the model has no condition on their health at the end, so a repeated week is not shown to be safe.
+Our setup bounds the failure probability of each component on every day, has several components with imperfect repairs, and has a loop constraint on the damage.
+
+\subsubsection{Novelty and placement}
+\label{sec:novelty}
+
+In this subsubsection, we compare our setup with the works of Sections~\ref{sec:fleet_methods} and~\ref{sec:similar_applications}.
+We first list seven features of our setup.
+Then, Table~\ref{tab:novelty} marks each feature in each work that we read.
+Finally, we state what our setup combines, and what some works have that our setup does not have.
+
+\paragraph{Features of our setup.}
+Each feature below is a column of Table~\ref{tab:novelty}.
+\begin{itemize}
+  \item \textbf{Usage decided.} The model decides how each unit is used: the mission, route, task or load that it serves.
+  \item \textbf{Random damage from usage.} The damage of a unit is random, and its law depends on the usage that the model decides.
+  \item \textbf{Failure-probability bound.} A constraint keeps the probability that a component fails below a risk level~$\varepsilon$, for each component and on each day.
+  \item \textbf{Several components.} The model tracks several components of a unit, each with its own damage.
+  \item \textbf{Imperfect repair.} A repair removes a part of the damage and does not return the component to the new state.
+  \item \textbf{Safe to repeat.} A condition on the end of the plan lets the plan repeat without end and keep its reliability.
+  \item \textbf{Exact method or MILP.} The work writes its model as a mixed-integer linear program (MILP), or as another mixed-integer program (MIP), and solves it with a bound on the optimum.
+\end{itemize}
+
+\paragraph{How to read the table.}
+Each row is a work that we read, and the last row is our setup.
+Each cell gives a verdict and the location of the evidence in the work.
+\begin{itemize}
+  \item \textbf{Verdicts.} ``Partly'' marks a weaker form of the feature, which the cell names.
+    ``Not stated'' means that our reading did not record the feature.
+  \item \textbf{Locations.} They refer to the versions read, which the bibliography names.
+    A dagger~(\dag) marks a fact that our reading records without its location.
+    Of the thesis \cite{Vende2024}, we read Chapter~2 only.
+\end{itemize}
+
+\begin{table}[htbp]
+\centering
+\caption{The features of our setup in the works read. SoC: state of charge.}
+\label{tab:novelty}
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabularx}{\linewidth}{@{}>{\hsize=0.98\hsize\raggedright\arraybackslash}X*{7}{>{\hsize=1.0029\hsize\raggedright\arraybackslash}X}@{}}
+\toprule
+\rowcolor{headgrey}
+\textbf{Work} & \textbf{Usage decided} & \textbf{Random damage from usage} & \textbf{Failure-probability bound} & \textbf{Several components} & \textbf{Imperfect repair} & \textbf{Safe to repeat} & \textbf{Exact method or MILP} \\
+\midrule
+\multicolumn{8}{@{}l}{\textit{Degradation-aware fleet management (Section~\ref{sec:fleet_methods})}} \\
+Wiebe~\cite{Wiebe2018}
+  & yes: task and mode of each unit, p.~5
+  & yes: law set by the mode, eq.~(5)
+  & no: robust box, eqs.~(7)--(9)
+  & no: one signal per unit, eq.~(5)
+  & no: as good as new, pp.~5--6
+  & no: rolling horizon, pp.~16--20
+  & yes: MILP, pp.~16--20 \\
+Basciftci~\cite{Basciftci2020}
+  & yes: commitment and load, model~(4)
+  & yes: the load scales the time, Def.~1
+  & partly: failures over the horizon, eq.~(4c)
+  & no: one signal per generator, eq.~(1)
+  & no: as good as new, p.~22
+  & no: one maintenance per generator, eq.~(4e)
+  & yes: MILP~(11), p.~18 \\
+Okumu\c{s}o\u{g}lu\newline\cite{Okumusoglu2022}
+  & yes: commitment and dispatch, p.~1
+  & no: independent of operation, Sec.~3.1
+  & partly: failures over the horizon, eq.~(1b)
+  & no: one signal per generator or line, eq.~(2)
+  & no\textsuperscript{\dag}: as good as new
+  & no: one maintenance per unit, eqs.~(1c)--(1d)
+  & yes: decomposition, Sec.~4 \\
+Peschiera~\cite{Peschiera2021}
+  & yes: aircraft to missions, Sec.~5.1
+  & no: fixed flight hours, p.~637
+  & no: limits on hours and time, p.~637
+  & no: one pair of counters, p.~637
+  & no: reset by a check, p.~637
+  & no: soft floor on flight hours, eq.~(9)
+  & yes: MIP with learned cuts, Secs.~5--7 \\
+Lin~\cite{Lin2017}
+  & yes: trains to routes, Table~1
+  & no: fixed mileage, eq.~(9)
+  & no: mileage limit, constraint~(5)
+  & no: one mileage per train, eq.~(9)
+  & no: reset by maintenance, eq.~(9)
+  & no: one maintenance per train, p.~6
+  & no: no solution method, p.~10 \\
+Crespo del Castillo~\cite{CrespoDelCastillo2024}
+  & yes: operate or not on each day, p.~6
+  & partly: fixed counter, random life, eq.~(6)
+  & no: expected cost of failure, eq.~(5)
+  & partly: not in the tests, pp.~5, 16--17
+  & no\textsuperscript{\dag}: one intervention per asset, p.~6
+  & no: the plan ignores later periods, p.~13
+  & partly: no solver named, p.~9 \\
+\midrule
+\multicolumn{8}{@{}l}{\textit{Similar applications (Section~\ref{sec:similar_applications})}} \\
+Zhang~\cite{Zhang2021scheduling}
+  & yes: trip chains of the buses, Sec.~2.1
+  & no: deterministic fade, Sec.~2.2
+  & no: fade as a cost, eqs.~(11)--(12)
+  & no: battery only, Sec.~2.2
+  & no: no repair, eqs.~(9)--(12)
+  & no: one day, Sec.~2.1
+  & yes: branch-and-price, Sec.~4 \\
+Ricard~\cite{Ricard2025}
+  & yes: bus schedules, eqs.~(2)--(7)
+  & no: random trip energy, no fade law, Sec.~1
+  & partly: SoC range, eq.~(6)
+  & no: battery SoC only, eq.~(6)
+  & no: no repair, eqs.~(1)--(7)
+  & no: one day, Secs.~2.1--2.2
+  & yes: column generation, Sec.~3 \\
+Vend\'e~\cite[Ch.~2]{Vende2024}
+  & yes: buses to daily blocks, Sec.~2.3
+  & no: deterministic cost, Sec.~2.3
+  & no: ageing as a cost, eq.~(2.1)
+  & no: battery only, Sec.~2.3
+  & no: no repair, Sec.~2.3
+  & no: open end, Sec.~2.7
+  & yes: MILP, Sec.~2.4 \\
+Zhang~\cite{Zhang2021lifecycle}
+  & partly: fixed rule, Alg.~1
+  & no: deterministic fade, eq.~(14)
+  & no: no random failures, Sec.~III-D
+  & no: battery only, Sec.~III
+  & no: replacement only, eqs.~(7)--(13)
+  & not stated
+  & no: no optimisation, Sec.~III-B \\
+Wang~\cite{Wang2019routing}
+  & partly: routings, not units, p.~8
+  & no: fixed km and time, p.~8
+  & no: resource limits, eqs.~(4)--(17)
+  & no: km and time per unit, eqs.~(4)--(17)
+  & no: reset by a check, eqs.~(4)--(17)
+  & partly: deterministic cycles, eq.~(3)
+  & yes: integer program, Sec.~6 \\
+Prause~\cite{Prause2024}
+  & yes: trips to vehicles, p.~13
+  & yes: trips map the health law, Sec.~2
+  & no: expected cost of failure, Sec.~3.4
+  & no: one health state per vehicle, Sec.~2
+  & no: maintenance renews, Sec.~3.2
+  & partly: positions only, Sec.~2
+  & yes: converging bounds, Alg.~1 \\
+\midrule
+Our setup
+  & yes: \eqref{eq:one_activity}, \eqref{eq:mission_coverage}
+  & yes: \eqref{eq:dyn_mission}
+  & yes: \eqref{eq:abs_rel}, by bounds (Sec.~\ref{sec:cons_surrogates})
+  & yes: $L$ per member (Table~\ref{tab:notation})
+  & yes: $\text{ARD}_1$, $\text{ARD}_\infty$, \eqref{eq:dyn_repair}
+  & yes: \eqref{eq:abs_loop}, Thm.~\ref{thm:perpetual}
+  & yes: MIP, Sec.~\ref{sec:algorithmic} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Placement among the works read.}
+Among the works we read, none bounds the failure probability of each component on each day.
+Three works bound a weaker probability: that of the number of failures over the horizon \cite[eq.~(4c)]{Basciftci2020}, \cite[eq.~(1b)]{Okumusoglu2022}, or that of a bus falling below a range of its state of charge \cite[eq.~(6)]{Ricard2025}.
+None of the works read has imperfect repair.
+Only one work takes the life of an asset from several components, and its tests monitor one component \cite[pp.~5 and~16--17]{CrespoDelCastillo2024}.
+Random damage whose law depends on the usage appears in three works \cite[eq.~(5)]{Wiebe2018}, \cite[Def.~1]{Basciftci2020}, \cite[Sec.~2]{Prause2024}.
+These three works have neither several components nor a plan that is safe to repeat.
+Only one work read has a plan that repeats, and it holds only for a deterministic wear counter \cite[eq.~(3)]{Wang2019routing}.
+So, among the works we read, our setup is the only one with all seven features.
+Three features appear in none of them: the bound on the failure probability of each component on each day, imperfect repair, and a plan that is safe to repeat under random damage.
+The cycles for long-lived components have their own search of the literature (Section~\ref{sec:cycles_reason}).
+
+A check of the schedule by simulation is not new.
+Three works estimate the failures or the fade of a schedule by Monte Carlo simulation after the solve \cite[eq.~(12)]{Wiebe2018}, \cite[Sec.~4.3]{Basciftci2020}, \cite[Sec.~4.3]{Ricard2025}.
+Our simulator derives the damage of each component from the simulated operation of each bus, and it draws failures (Section~\ref{sec:cs_simulation}).
+
+\paragraph{What our setup does not have.}
+Some works read have features that our setup does not have.
+\begin{itemize}
+  \item \textbf{Updating from data.} Three works update the degradation law with data: by Bayesian inference on its parameters \cite[p.~8]{Basciftci2020}, \cite[p.~15]{Okumusoglu2022}, or by an estimate of the remaining life after an anomaly \cite[p.~5]{CrespoDelCastillo2024}.
+    Our setup takes the increment laws as known (Assumption~\ref{as:known_increments}).
+  \item \textbf{A risk level chosen by cost.} Two works price a failure as an expected cost \cite[eq.~(5)]{CrespoDelCastillo2024}, \cite[Sec.~3.4]{Prause2024}.
+    One work tunes its protection against the expected cost of failures \cite[eq.~(16)]{Wiebe2018}.
+    Our setup takes the risk level~$\varepsilon$ as an input.
+  \item \textbf{Charging and trips within a day.} The bus works schedule the charging of the buses at a limited number of chargers \cite[Sec.~2.1]{Zhang2021scheduling}, \cite[Secs.~2.1--2.2]{Ricard2025}, \cite[Sec.~2.3]{Vende2024}.
+    Two of them also chain the trips of each bus within the day \cite[Sec.~2.1]{Zhang2021scheduling}, \cite[Secs.~2.1--2.2]{Ricard2025}.
+    In our setup, a day is one step: a member serves one mission, goes to the depot or stays idle, and charging is not a decision.
+  \item \textbf{Fleet size.} Three works choose the number of vehicles \cite[Sec.~1]{Zhang2021scheduling}, \cite[eq.~(1)]{Ricard2025}, \cite[eq.~(1)]{Wang2019routing}, and one buys buses and batteries \cite[Sec.~III-A]{Zhang2021lifecycle}.
+    Our setup takes the fleet size~$F$ as given.
+  \item \textbf{Depot capacity and locations.} One work limits the capacity of the depot \cite[constraint~(4)]{Lin2017}.
+    Two works have several locations or depots \cite[Sec.~2]{Prause2024}, \cite[Sec.~5]{Wang2019routing}.
+    Our setup has no limit on the number of members in the depot on a day (Problem~\eqref{eq:abstract}), and no locations.
+  \item \textbf{Long horizons.} Two works optimise over one year \cite[Sec.~3]{Basciftci2020} or over 90 to 120 monthly periods \cite[Sec.~4.1]{Peschiera2021}.
+    Our setup plans a short operating phase and repeats it (Section~\ref{sec:loop_constraint}).
+  \item \textbf{Methods for large instances.} Several works use decomposition \cite[Sec.~4]{Okumusoglu2022}, column generation \cite[Sec.~4]{Zhang2021scheduling}, \cite[Sec.~3]{Ricard2025}, learned cuts \cite[Secs.~6--7]{Peschiera2021}, bounds that converge under refinement \cite[Alg.~1]{Prause2024}, or matheuristics \cite[Sec.~2.5]{Vende2024}.
+    Our setup solves one mixed-integer program with Gurobi (Section~\ref{sec:algorithmic}).
+\end{itemize}
+
 \subsection{Research gaps}
 \label{sec:research_gaps}
 
@@ -1368,7 +1692,23 @@ This subsection lists what the sources read for this document do not cover.
     The formulation summarises the measured distribution by a few functionals and bounds the damage from them.
   \item \textbf{A study of electric buses on the battery only.} The predictive-maintenance study of electric buses that we read centres on the battery pack~\cite[Secs.~2,~4.2]{Ibrahim2025} (Section~\ref{sec:ev_focus}).
   \item \textbf{No standard simulator with component ageing.} No source read shows a tool that the field treats as the standard for a fleet of battery-electric buses with component ageing (Section~\ref{sec:sim_tools}).
-  \item \textbf{Degradation-aware fleet management and similar applications.} This subsection will hold the gaps found in the literature on fleet management that accounts for degradation, and in similar applications.
+  \item \textbf{No bound on the failure probability of each component on each day.}
+    Among the fleet works that we read, the risk of failure enters as a robust bound, a chance constraint on the failures over the horizon or on a range of the state of charge, an expected cost, or a fixed limit.
+    None bounds the failure probability of a component on each day (Section~\ref{sec:novelty}, Table~\ref{tab:novelty}).
+  \item \textbf{Deterministic wear in most fleet models read.}
+    Most fleet models that we read count the wear of a mission as hours, kilometres or days, or model the fade as deterministic (Sections~\ref{sec:fleet_methods} and~\ref{sec:similar_applications}).
+    Random damage that depends on the usage appears in a plant model~\cite[eq.~(5)]{Wiebe2018}, a generator model~\cite[Def.~1]{Basciftci2020} and a rail model~\cite[Sec.~2]{Prause2024}.
+  \item \textbf{No damage state of each bus.}
+    No bus work that we read carries the damage of each bus from day to day, so none assigns buses to lines to balance wear (Section~\ref{sec:similar_applications}).
+    Of the vehicle fleets we read, only one tracks a random health state per vehicle: a rail fleet~\cite[Sec.~2]{Prause2024}.
+  \item \textbf{One degrading quantity per unit, and no imperfect repair.}
+    Each work that we read tracks one degrading quantity per unit, except one that takes the life of an asset from its components but monitors one in its tests~\cite[pp.~5 and~16--17]{CrespoDelCastillo2024}.
+    None of the works read has imperfect repair (Table~\ref{tab:novelty}).
+  \item \textbf{No schedule that is safe to repeat under random damage.}
+    The works read plan a finite horizon, from one day~\cite[Sec.~2.1]{Zhang2021scheduling} to 90 to 120 monthly periods~\cite[Sec.~4.1]{Peschiera2021}.
+    One names a target state of charge at the end, for repeating plans, as future work~\cite[Sec.~2.7]{Vende2024}.
+    Two repeat plans only for deterministic counters or for positions~\cite[eq.~(3)]{Wang2019routing}, \cite[Sec.~2]{Prause2024}.
+    None requires an end damage state at least as good as the start (Section~\ref{sec:novelty}).
 \end{itemize}
 
 \section{Abstract Problem Formalization}
@@ -4384,6 +4724,12 @@ Section~\ref{sec:scope} also names the components that the case study leaves out
 \subsection{Optimization problem for a fleet of electric vehicles}
 \label{sec:evs}
 
+In this subsection, we specialise problem~\eqref{eq:abstract} to a fleet of battery-electric vehicles.
+We first state the specialised problem and its cost function.
+Then, we list the features of such a fleet that the mixed-integer linear program (MILP) models exactly, approximates or leaves out.
+Finally, we list the approximations that make the problem a MILP.
+Section~\ref{sec:case_study} gives the numbers of one instance, a fleet of battery-electric city buses in Zurich.
+
 Table~\ref{tab:notation_evs} lists the additional symbols that appear when the abstract formulation of Section~\ref{sec:overview} is specialised to a concrete fleet of electric vehicles.
 All symbols of Table~\ref{tab:notation} remain valid.
 The entries below either instantiate abstract quantities or add new ones.
@@ -4403,9 +4749,52 @@ $C_M$                        & Cost of a depot day, paid once per member and dep
 $C_D$                        & Damage-penalty coefficient (scalar) \\
 $C_{R,i\ell}$                & Cost of imperfect repair per unit of expected damage removed \\
 $C_{\mathrm{rep},i\ell}$     & Cost of a replacement of component $\ell$ of member $i$ \\
+\midrule
+\multicolumn{2}{@{}l}{\textit{Fleet and phase parameters}} \\
+$e_{ij} \in \{0,1\}$         & Eligibility: $1$ if member $i$ may serve mission $j$ \\
+$C_{i\ell} \ge 1$            & Number of cycles of component $\ell$ of member $i$: the repetitions of the operating phase after which the component returns to its start (Section~\ref{sec:cycles_reason}) \\
 \bottomrule
 \end{tabularx}
 \end{table}
+
+\subsubsection{The problem for a fleet of electric vehicles}
+
+The problem keeps the rows of~\eqref{eq:abstract}.
+The items below say what its objects are for a fleet of battery-electric vehicles.
+\begin{itemize}
+  \item \textbf{Members.} A member~$i$ is a vehicle.
+    Its type fixes its mass, its battery (nominal energy, usable share and chemistry), its inverter and its axles.
+    The case study has three types of city bus (Section~\ref{sec:cs_depots}, paragraph \emph{Choice of the case study}).
+  \item \textbf{Components.} The components~$\ell$ are the traction battery, the power modules of the traction inverter and the tires, with one component per axle set (Section~\ref{sec:cs_focus}).
+    A tire component stands for one tire of its set (Assumption~\ref{as:tire_set}).
+    Section~\ref{sec:cs_components} gives the five components of a bus in the case study.
+  \item \textbf{Missions.} A mission~$j \ge 1$ is a line of the depot: a route with a timetable.
+    Line~$j$ needs $d_{jk}$ vehicles in period~$k$, and row~\eqref{eq:mission_coverage} assigns them.
+    A vehicle serves only the lines that its type may serve:
+    \begin{equation}
+      x_{ijk} = 0 \qquad \forall\, k,\ \forall\, (i,j) : e_{ij} = 0 .
+    \end{equation}
+    In the case study, a type may serve a line if its capacity covers the peak load of the line (Section~\ref{sec:cs_depots}).
+  \item \textbf{Periods.} The length of a period is free: a day, a week or a month (Assumption~\ref{as:period_place}).
+    Each rate is given per physical unit (km, kWh, stop or day), and the increment of a period is the rate times the amount of that unit in the period (Section~\ref{sec:cs_aim}).
+    The case study uses weeks.
+    A vehicle serves one line for the whole week, or it spends the week in the depot or idle.
+    The operating phase is one year, and its week~$h$ is week~$h$ of the calendar year.
+  \item \textbf{Mission increments.} The mean of $\Delta D^{(j)}_{i\ell k}$ depends on the type of member~$i$, on line~$j$ and on period~$k$.
+    The battery fade grows with the calendar time and with the energy drawn~\eqref{eq:cs_battery}.
+    The tire wear grows with the km~\eqref{eq:cs_tire}, and the inverter damage with the stops~\eqref{eq:cs_inverter}.
+    For the battery and the inverter, the period also enters through the mean air temperature of its week of the year.
+  \item \textbf{Off-mission increments.} For the battery, $\Delta D^{\mathrm{off}}_{i\ell k}$ is the calendar fade of a period in the garage.
+    For the tires and the inverter it is zero (Assumption~\ref{as:idle_days}).
+  \item \textbf{Degradation models.} The battery follows the Gamma model, the tires the inverse Gaussian model, and the inverter the rainflow model with the Chernoff row (Table~\ref{tab:cs_parameters}).
+  \item \textbf{Interventions.} A battery repair changes some of its packs, and a tire repair regrooves the tread.
+    Both repairs follow $\text{ARD}_\infty$.
+    The inverter has no repair.
+    A replacement installs a new part at every component (Section~\ref{sec:cs_components}).
+  \item \textbf{Cycles.} The battery and the inverter run over $C_{i\ell} > 1$ cycles of the operating phase, and the tires over one (Section~\ref{sec:cs_components}, paragraph \emph{Repairs, replacements and the loop constraint}).
+  \item \textbf{Costs.} The four cost functions are linear, with the coefficients of Table~\ref{tab:notation_evs}.
+    The case study has no damage penalty: $C_D = 0$.
+\end{itemize}
 
 \subsubsection{Cost function}
 
@@ -4424,6 +4813,242 @@ Equation~\eqref{eq:objective_evs} is written in the total mode of Table~\ref{tab
 The case study uses the evaluation total, with $E = H_1 + C_{\max} H_2$ and $C_{\max}$ the largest number of cycles of a component (user, 14 Dec 2026).
 With $H_1 = 13$, $H_2 = 52$ and $C_{\max} = 10$, this gives $E = 533$ weeks: the transitory phase counts once, and the operating phase ten times.
 At a component with $C$ cycles, the repair and replacement terms of an operating period are the mean over its cycles (Section~\ref{sec:cycles_reason}).
+
+\subsubsection{Features that the MILP models exactly, approximates or leaves out}
+
+Tables~\ref{tab:evs_energy}, \ref{tab:evs_components} and~\ref{tab:evs_operation} list the features of a fleet of battery-electric vehicles: energy and battery, components and interventions, and operation.
+For each feature, the second column says how the MILP of the case study treats it:
+\begin{itemize}
+  \item \textbf{exact:} the rows represent the feature as the data give it;
+  \item \textbf{approximated:} the rows represent a simpler form of the feature, which the column states;
+  \item \textbf{left out:} no row represents the feature, for the reason that the column states.
+\end{itemize}
+The third column names the place where the feature is checked instead.
+In most rows this place is a step of the simulator of Section~\ref{sec:cs_simulation} (Table~\ref{tab:cs_sim_chain}).
+The simulator uses the degradation laws of the instance.
+So it tests the simplifications of the MILP, not the laws (Section~\ref{sec:cs_simulation}, paragraph \emph{What the simulation can test}).
+
+\begin{table}[htbp]
+\centering
+\caption{Energy and battery: how the MILP of the case study treats each feature, and where the feature is checked instead.
+Instance record: the file \nolinkurl{case_study/instance_design.md} of the project repository.
+DOD: depth of discharge. EFC: equivalent full cycle. SOC: state of charge. Block: the trips that one bus serves in one day.}
+\label{tab:evs_energy}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\hsize=0.560\hsize\raggedright\arraybackslash}X>{\hsize=1.440\hsize\raggedright\arraybackslash}X>{\hsize=1.000\hsize\raggedright\arraybackslash}X@{}}
+\toprule
+\rowcolor{headgrey}
+\textbf{Feature} & \textbf{In the MILP} & \textbf{Checked instead} \\
+\midrule
+Energy per km of a line
+  & \textbf{Approximated.} One value per type, line and week: a fit on the grade, the mass, a mean passenger load, the speed and the heating power at the week's temperature (Eq.~\eqref{eq:cs_battery}; instance record, Sections~3 and~8.1).
+    The fit rests on two lines of one bus (Section~\ref{sec:cs_components}, \emph{Limits of the increment}).
+    No drive cycle and no traffic.
+  & Simulator, step~5: forces, efficiencies, recuperation, heating and loads, second by second.
+    On the eight lines it gives 1.4 to 3.0\,kWh/km, the instance 0.9 to 1.7\,kWh/km (Section~\ref{sec:cs_calibration}). \\
+DOD and cycle fade
+  & \textbf{Approximated.} The fade per EFC is taken at one depth per type, line and week: the energy of a mean day over the usable energy, at most~$1$.
+    So every day is one discharge from a full battery.
+    The cycle fade has no temperature factor (instance record, Sections~3 and~8.1).
+  & Simulator, step~7a: rainflow count of the SOC series, with the depth of each cycle and the same law. \\
+Calendar ageing
+  & \textbf{Approximated.} In a mission week, the calendar fade at $25\,^\circ$C, the pack temperature in service.
+    In a depot or idle week, the off-mission increment at the air temperature, at least $10\,^\circ$C in the garage (Section~\ref{sec:cs_components}, \emph{Limits of the increment}).
+    No dependence on the SOC in the garage (Assumption~\ref{as:idle_days}).
+  & Simulator, steps~7a and~8, with the same law: not tested. \\
+Temperature by season
+  & \textbf{Approximated.} One mean air temperature per week of the year (Zurich-Fluntern, 2016--2025).
+    It sets the heating power, the calendar fade of an off-mission week and the coolant factor of the inverter; the coolant follows the air one to one (no source).
+    It does not change the cycle fade or the tire wear (instance record, Section~8.1).
+  & Simulator, steps~5 to~7, at the same 52 temperatures; weather years are not drawn (Section~\ref{sec:cs_calibration}, \emph{Limits of the degradation calibration}). \\
+SOC within a day; range of a block
+  & \textbf{Left out.} The period is a week, the missions are lines and not blocks, and the rows track damage, not energy.
+    A day longer than the range only caps the depth at~$1$ (instance record, Section~3).
+  & Simulator, step~6: SOC second by second.
+    A block longer than the range is split, with a return to the depot; a block below the least SOC is flagged. \\
+Charging and charger capacity
+  & \textbf{Left out.} No row describes charging, and no row limits the vehicles in the depot (software specification, sections ``Assignment Constraints'' and ``Rejected Keys'').
+    The depth of discharge of the battery increment implies one charge to full per day.
+  & Simulator, step~6: depot charging back to full, and terminus charging where the line has a charger; a block is flagged when its charging time exceeds its free time.
+    The number of charging points is checked nowhere: the simulator has a charging power, not a number of points. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Components and interventions: how the MILP of the case study treats each feature, and where the feature is checked instead.
+Instance record: the file \nolinkurl{case_study/instance_design.md} of the project repository.}
+\label{tab:evs_components}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\hsize=0.560\hsize\raggedright\arraybackslash}X>{\hsize=1.440\hsize\raggedright\arraybackslash}X>{\hsize=1.000\hsize\raggedright\arraybackslash}X@{}}
+\toprule
+\rowcolor{headgrey}
+\textbf{Feature} & \textbf{In the MILP} & \textbf{Checked instead} \\
+\midrule
+Tire wear by axle
+  & \textbf{Approximated.} One component per axle set.
+    Its mean wear is a rate per km times a factor for battery-electric buses and an axle-load factor (Eq.~\eqref{eq:cs_tire}; instance record, Section~5).
+    The route, the load, the speed and the season do not change it.
+    A component is one tire of its set, so by the union bound the set fails with probability at most $n\varepsilon$ (Assumption~\ref{as:tire_set}).
+  & Simulator, step~7b: wear per second from the slip energy of each axle, scaled to the level of the instance.
+    The calibrated tire increments are not usable yet (Section~\ref{sec:cs_calibration}, \emph{Limits of the degradation calibration}). \\
+Inverter thermal cycling
+  & \textbf{Approximated.} Miner damage per stop at one reference swing of the junction temperature, with two cycles per stop (Assumption~\ref{as:inverter_cycles}), times a grade factor and a coolant factor (Eq.~\eqref{eq:cs_inverter}).
+    The spread of module life enters~$\tau$ (Eq.~\eqref{eq:cs_inv_tau}).
+    The width of a weekly increment comes from a worst day (Section~\ref{sec:cs_components}, \emph{Choice of the tail bound for the inverter}).
+  & Simulator, step~7c: motor current, losses, junction temperature, rainflow count and Miner sum.
+    The level of the damage is an open question (Section~\ref{sec:open_questions}, \emph{Inverter calibration}). \\
+Repairs
+  & \textbf{Approximated.} Battery: the change of one of $n$ packs is $\text{ARD}_\infty$ with $\rho = 1/n$, exact for the mean but not for the spread (Assumption~\ref{as:battery_law}).
+    Tires: a regroove is $\text{ARD}_\infty$ at any damage and any number of times; a real regroove restores a fixed depth once (Section~\ref{sec:cs_components}, \emph{Tires}).
+    Inverter: no repair.
+  & Simulator, step~8, with the same repair maps: not tested. \\
+Replacements
+  & \textbf{Exact.} A new part resets the damage~\eqref{eq:dyn_replace}, on any depot week and any number of times, at the cost $C_{\mathrm{rep},i\ell}$.
+    With $C_{i\ell} > 1$, each cycle has its own replacements (Section~\ref{sec:cycles_reason}).
+  & Simulator, step~8: a planned replacement resets the state and draws new random factors. \\
+Failures
+  & \textbf{Left out as events.} The rows bound $\Pr(D_{i\ell k} > \tau) \le \varepsilon$; the model has no state and no action after a failure (Section~\ref{sec:overview}).
+    Sudden failures, which do not come from damage, are out of scope (Section~\ref{sec:scope}).
+  & Simulator, steps~8 and~9: a unit fails when its damage passes its limit, and the share of failed units in each week is compared with the risk level. \\
+Spread between units
+  & \textbf{Approximated.} The models treat the spread between batteries, or between tires, as randomness of every increment.
+    The Gamma rate $\beta = 1/(c^2\tau)$ overstates the spread before the threshold (Assumption~\ref{as:fade_spread}).
+    The inverse Gaussian cap covers a wear rate that is fixed for each tire (Section~\ref{sec:cs_components}, \emph{Tires}).
+    The spread of inverter module life enters~$\tau$.
+  & Simulator, step~8: one random factor per unit, drawn for its whole life. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Operation: how the MILP of the case study treats each feature, and where the feature is checked instead.
+Instance record: the file \nolinkurl{case_study/instance_design.md} of the project repository.
+VBZ: Verkehrsbetriebe Z\"urich.}
+\label{tab:evs_operation}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\hsize=0.560\hsize\raggedright\arraybackslash}X>{\hsize=1.440\hsize\raggedright\arraybackslash}X>{\hsize=1.000\hsize\raggedright\arraybackslash}X@{}}
+\toprule
+\rowcolor{headgrey}
+\textbf{Feature} & \textbf{In the MILP} & \textbf{Checked instead} \\
+\midrule
+Passenger load and its spread
+  & \textbf{Approximated.} The energy per km uses a mean load: half the mean weekday peak (instance record, Section~3).
+    The tire wear and the inverter damage do not depend on the load.
+    The spread of the load between trips enters only a calibrated instance, through the spread of the increments (Section~\ref{sec:cs_calibration}).
+  & Simulator, step~5: load per stop and hour from the VBZ counts, times a random factor per departure. \\
+Weekends
+  & \textbf{Approximated.} The weekly increment counts the km of five weekdays, a Saturday and a Sunday, shared by the weekday vehicles of the line.
+    The weekday demand holds on all seven days (instance record, Section~8.1).
+  & Not checked: the simulator treats every day as a weekday (Section~\ref{sec:cs_calibration}, \emph{Limits of the degradation calibration}). \\
+Vehicle type on a line
+  & \textbf{Exact.} A vehicle serves only the lines that its type may serve (software specification, section ``Assignment Constraints'').
+  & Not needed. \\
+Depot visits
+  & \textbf{Approximated.} A visit takes a whole week and costs $C_M$.
+    No row limits the vehicles in the depot or the work done there; only the spare vehicles limit them (Assumption~\ref{as:free_members}).
+  & Not checked: the simulator applies the planned actions at the start of the week (step~8). \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsubsection{The mixed-integer linear approximation}
+
+Problem~\eqref{eq:abstract} holds a probability row~\eqref{eq:abs_rel}, products of binaries and random damages~\eqref{eq:abs_dyn}, a product of a binary and expectations~\eqref{eq:abs_z}, and a maximum~\eqref{eq:abs_u}.
+The MILP of the case study replaces them by linear rows.
+It tracks a few statistics of each damage instead of its law (Section~\ref{sec:encoding}).
+Its reliability rows are those of Table~\ref{tab:chance_rows} for its three models:
+\begin{equation}\label{eq:evs_rows}
+  \underbrace{\mu_{i\ell k} \le \frac{A_1(\beta^*\tau,\, \varepsilon)}{\beta^*}}_{\text{battery}},
+  \qquad
+  \underbrace{\mu_{i\ell k} \le \frac{\tau}{\bar q}}_{\text{tires}},
+  \qquad
+  \underbrace{K_{i\ell k} \le s\,\tau + \ln\varepsilon}_{\text{inverter}} .
+\end{equation}
+In a mission week, $K_{i\ell k}$ grows by $s\,m + s^2 B/8$, with $m$ the mean of the weekly increment and $B$ the sum of the squared widths of its daily terms (Proposition~\ref{prop:hoeffding_tangent}).
+With $C_D = 0$, no row defines~$u$ (Section~\ref{sec:cost_function}).
+So every row is linear, and the problem is a MILP (software specification, paragraph ``Problem class'').
+
+Tables~\ref{tab:evs_milp_rows} and~\ref{tab:evs_milp_data} list the approximations of the MILP, with their direction: those of the rows, and those of the data and the time.
+An approximation is \emph{conservative for safety} if the MILP accepts no schedule that the original problem rejects.
+It is \emph{conservative for cost} if the cost that the MILP reports is no lower than the true cost.
+
+\begin{table}[htbp]
+\centering
+\caption{Approximations of the rows of the MILP of the case study, with their direction and the place that states or derives them.}
+\label{tab:evs_milp_rows}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\hsize=1.250\hsize\raggedright\arraybackslash}X>{\hsize=1.050\hsize\raggedright\arraybackslash}X>{\hsize=0.700\hsize\raggedright\arraybackslash}X@{}}
+\toprule
+\rowcolor{headgrey}
+\textbf{Approximation} & \textbf{Direction} & \textbf{Where} \\
+\midrule
+\textbf{Statistics in place of the law.} One-sided rows track the mean, and the Chernoff statistic~$K$ of the inverter; a tracked value may lie above its rule.
+  & Conservative for safety: every tracked value bounds the true statistic from above.
+  & Section~\ref{sec:encoding}; Proposition~\ref{prop:domination} \\
+\textbf{Linear reliability rows.} The rows~\eqref{eq:evs_rows} replace the probability row.
+    The Chernoff row is the tangent of the Hoeffding row, at the point where the Hoeffding row binds on a typical trajectory.
+  & Conservative for safety.
+    The tangent is exact at its point and loses only where the Hoeffding budget is small.
+  & Propositions~\ref{prop:gamma_safe}, \ref{prop:tangent_safe} and~\ref{prop:hoeffding_tangent}; Theorem~\ref{thm:ig_cap}; Section~\ref{sec:cs_components}, \emph{Linear form of the inverter row} \\
+\textbf{Big-M rows.} A binary switches each rule of the dynamics on or off through the natural range~$M_s$ of the statistic.
+  & Exact at binary points.
+    The integrality tolerance of the solver lets a row leak by at most $2 \cdot 10^{-5} M_s$: not conservative, but small.
+  & Eq.~\eqref{eq:natural_range}; Appendix~\ref{drv:bigM_validity}; Section~\ref{sec:impl_choices}, \emph{Choice of the default form} \\
+\textbf{Relaxation rows.} The rows V1, V2 and V3+ tighten the linear relaxation.
+  & No loss: they cut no point with binary values.
+  & Section~\ref{sec:impl_tightening} \\
+\textbf{Repair cost.} Only the lower rows~\eqref{eq:z_row} of the McCormick envelope of $\rho\,\mu\,x^m$ are built.
+  & Exact at the optimum.
+    Any other solution reports a cost no lower than its true cost.
+    The exception of Proposition~\ref{prop:repair_cost} needs $\text{ARD}_1$, so it does not arise here.
+  & Section~\ref{sec:impl_choices}; Proposition~\ref{prop:repair_cost} \\
+\textbf{Loop rows on each statistic.} The rows compare each tracked statistic at the end of the operating phase with its start.
+  & Conservative for safety: the rows suffice for every repetition.
+  & Section~\ref{sec:loop_constraint}; Theorem~\ref{thm:perpetual} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Approximations of the data and the time in the MILP of the case study, with their direction and the place that states or derives them.}
+\label{tab:evs_milp_data}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\hsize=1.250\hsize\raggedright\arraybackslash}X>{\hsize=1.050\hsize\raggedright\arraybackslash}X>{\hsize=0.700\hsize\raggedright\arraybackslash}X@{}}
+\toprule
+\rowcolor{headgrey}
+\textbf{Approximation} & \textbf{Direction} & \textbf{Where} \\
+\midrule
+\textbf{Linear repair cost.} One price per unit of damage removed.
+  & Neither: the price of a battery repair is per pack, so the linear cost is exact at one damage level only.
+    Below that level the model charges less than a pack, above it more (our reading).
+  & Section~\ref{sec:cs_components}, \emph{Traction battery} \\
+\textbf{Weekly period.} One activity per vehicle and week; a depot visit takes a week; the weekday demand holds on all seven days.
+  & Coarser decisions: a schedule of the MILP is a daily schedule with one activity for seven days, so the MILP may miss cheaper schedules (our reading).
+    Safe on every day: the damage does not decrease between interventions, so the row at the end of a week covers its days.
+  & Section~\ref{sec:cs_aim}; Section~\ref{sec:cs_components}, \emph{Risk level} \\
+\textbf{No off-mission increment in an intervention week.} The dynamics~\eqref{eq:dyn_full} add none in a period with a repair or a replacement.
+  & Not conservative, but small: one week of calendar fade per battery intervention, below $0.1\,\%$ of~$\tau$ (our computation).
+    The simulator counts it (step~8).
+  & Section~\ref{sec:damage_dynamics} \\
+\textbf{Independent increments.} One law per type, line and week, independent between weeks.
+    The days of a week are independent in the Hoeffding budget of the inverter.
+  & Not conservative if the days of a vehicle are correlated.
+    The degradation calibration can use a quantile or the largest daily damage in place of the mean.
+  & Assumption~\ref{as:known_increments}; Section~\ref{sec:cs_calibration}; Section~\ref{sec:cs_components}, \emph{Linear form of the inverter row} \\
+\textbf{Cycles.} The battery and the inverter share the assignment and the repairs over their $C_{i\ell}$ cycles; each cycle has its own states and replacements.
+  & Coarser decisions.
+    Conservative for cost: the depot week of a replacement is paid in every repetition.
+  & Section~\ref{sec:cycles_reason} \\
+\textbf{One operating year, repeated.} The same 52 weeks repeat without end, with the mean weather.
+  & Neither: a change over the years is not represented.
+  & Assumption~\ref{as:repetition} \\
+\bottomrule
+\end{tabularx}
+\end{table}
 
 \subsection{Case study: battery-electric city buses in Zurich}
 \label{sec:case_study}
@@ -5318,10 +5943,11 @@ The bounds below are root bounds of the weekly instance, over its evaluation hor
     With V3+, the optimal basis of the root relaxation is close to singular along directions that exchange state between such buses (Euler jobs 24904075--76, 14 Dec 2026).
     So the vertex methods of Gurobi meet badly conditioned bases, and the root relaxation often does not solve within 10 or 20 minutes (Euler runs of 14 Dec 2026).
     A tie-break multiplies every objective coefficient $c_j$ by $1 + \epsilon u_j$, with $u_j$ uniform on $[0, 1)$ and $\epsilon = 10^{-3}$.
-    With the repair and replacement costs of identical buses made different by factors of up to $1 + 10^{-3}$, the root relaxation solved in each of three runs, and without this change in none of three (Euler runs of 15 Dec 2026).
+    Tie-breaks that make the costs, or the increments, of identical buses differ by factors of up to $1 + 10^{-3}$ let the root relaxation solve in each of nine runs (three forms of the tie-break, three runs each), and in none of three runs without a tie-break (Euler runs of 15 Dec 2026).
     The tie-break changes the cost of every schedule~$S$ by at most the factor $1 + \epsilon$: $c(S) \le c_\epsilon(S) \le (1 + \epsilon)\,c(S)$.
     So the true cost of a schedule follows from the original coefficients, and a bound $B_\epsilon$ of the perturbed problem gives the valid bound $K + (B_\epsilon - K)/(1 + \epsilon)$, with $K$ the constant of the objective.
     The tie-break is a run option of the solve script of the case study, \nolinkurl{case_study/scripts/instance/solve_case.py}; it does not change the input or the library.
+    With this option, the root relaxation solved in each of the eight follow-up runs of 15 Dec 2026.
   \item \textbf{Ordering rows of identical buses.} Identical buses can swap their schedules at equal cost, so the search meets many equivalent schedules.
     The ordering rows sort the buses of each class of identical buses by a weighted count of their depot days, and they keep an optimal schedule.
     Without the cost tie-break, they made the root relaxation of the weekly instance with V3+ fail to solve (Euler job 24857729, 14 Dec 2026), so the case study uses them only as an option (user, 14 Dec 2026).
@@ -5329,6 +5955,225 @@ The bounds below are root bounds of the weekly instance, over its evaluation hor
   \item \textbf{Search controls.} Branching priorities and the parts of the partition heuristic of Gurobi set attributes of the variables; they add no row and keep every optimal value.
     Branching priorities act only in the search tree, so they help only once the root node is solved (Euler jobs 24759770--72, 13 Dec 2026).
     The partition heuristic improves a known schedule, one part of the buses or the days at a time, so it needs a warm start or a schedule that the search has found.
+\end{itemize}
+
+\subsubsection{Symmetries of the schedule}
+\label{sec:impl_symmetry}
+
+This subsubsection describes the symmetries of the mixed-integer program and the means to break them.
+We first define a symmetry and list the kinds that the schedule has.
+Then we count them in the weekly instance of the case study.
+Finally, we compare the means to break them, and we give the measured effect of the means that the case study uses.
+Section~\ref{sec:impl_tightening} gives the reasons for the cost tie-break, the ordering rows and the search controls; this subsubsection places them among the other means.
+
+\paragraph{Symmetry.}
+Let $X$ be the set of feasible points of the program and $c(x)$ the cost of $x \in X$.
+A permutation $\pi$ of the variables is a \emph{symmetry} if
+\begin{equation}
+  \pi(X) = X \quad\text{and}\quad c(\pi(x)) = c(x) \;\; \forall\, x \in X
+\end{equation}
+\cite[Section~17.2]{Margot2010}.
+The symmetries form a group~$G$, the \emph{symmetry group}.
+The \emph{orbit} of $x \in X$ is $\{\pi(x) : \pi \in G\}$, the set of the copies of~$x$, all with the cost of~$x$.
+In practice, a solver detects the symmetries of the formulation.
+These are the permutations of the columns that keep the objective vector and that, together with a permutation of the rows, keep the matrix and the right-hand side.
+They form a subgroup of~$G$ \cite[Section~17.3]{Margot2010}.
+
+Symmetry slows the search in two ways.
+\begin{itemize}
+  \item \textbf{Repeated subproblems.} Branch and bound meets equivalent solutions again and again, so the search tree grows without need~\cite[p.~2]{KaibelPfetsch2008}.
+  \item \textbf{Bounds that do not move.} After a branch, a copy of the relaxed point can stay feasible in the child, and then the bound of the child does not change~\cite[p.~148]{OstrowskiLinderothRossiSmriglio2011}.
+\end{itemize}
+
+\paragraph{Kinds of symmetry in the schedule.}
+\begin{itemize}
+  \item \textbf{Identical members (exact).} Two members are \emph{identical} if every input indexed by the member has equal values at both: the eligibility, every component parameter and cost, every increment profile, the initial state, the replacement state, the flags and the number of cycles (software specification, section ``Symmetry-Breaking Rows'').
+    Identity is an equivalence relation.
+    Let $\mathcal{C}_1, \ldots, \mathcal{C}_N$ be its classes with at least two members.
+    For $i, i' \in \mathcal{C}_q$, let $\pi_{ii'}$ exchange every variable of member~$i$ with the same variable of member~$i'$.
+    Then $\pi_{ii'}$ maps every row to a row and keeps every cost coefficient, so it is a symmetry of the formulation.
+    Therefore the group of the formulation contains the product of the permutation groups of the classes, of order $\prod_{q=1}^{N} |\mathcal{C}_q|!$.
+  \item \textbf{Slots of a mission (none).} The coverage row~\eqref{eq:mission_coverage} counts the members that serve mission~$j$; it does not name a slot for each of them.
+    So the formulation has no symmetry between the slots of one mission.
+  \item \textbf{Ties of the cost (not a symmetry).} Two schedules that are not copies of each other can have exactly the same cost.
+    For example, a replacement can sometimes move to another depot day of the same member and of the same phase, with no change of cost and no broken row.
+    In general, no symmetry maps one such schedule to the other, so symmetry-breaking rows do not remove these ties.
+  \item \textbf{Near-symmetries.} Members of one type that differ only in their initial state have identical coefficients in the matrix of the rows (Section~\ref{sec:impl_tightening}).
+    An exchange of two such members keeps the matrix, but through the initial states it can change the cost and the feasibility.
+    It is not a symmetry, so no exact symmetry-breaking row removes it.
+  \item \textbf{Shifts in time (none exact).} The seasons and the transitory phase make the days different, so no shift of the days is a symmetry.
+\end{itemize}
+
+\paragraph{The weekly instance.}
+Table~\ref{tab:impl_sym_classes} gives the classes of the weekly instance of the case study.
+We counted them with the script \nolinkurl{case_study/scripts/instance/symmetry_classes.py}, which compares the buses in every input indexed by the bus (21~Dec 2026).
+\begin{itemize}
+  \item \textbf{Types and classes.} The 65 buses have three types: 15 HESS lighTram 10 Plug, 22 MAN Lion's City 12\,E and 28 MAN Lion's City 18\,E (Section~\ref{sec:cs_depots}).
+    Within a type, the instance generator gives the tires five initial states, $0$, $0.2$, $0.4$, $0.6$ and $0.8$ times their reliability cap, by the index of the bus.
+    All other inputs of a type are equal, so each type splits into five classes of identical buses.
+  \item \textbf{Every bus has an identical twin.} Every class has at least three buses.
+    So the instance has $65 - 15 = 50$ ordering rows, one per pair of neighbours in a class.
+  \item \textbf{Near-symmetries.} The five classes of one type differ only in the initial state of the tires.
+    So the buses of one type are near-symmetric.
+  \item \textbf{Initial states.} Equal initial states within a type would merge the 15 classes into the 3 types, and the order of the group would grow from about $10^{24.9}$ to about $10^{62.7}$.
+\end{itemize}
+
+\begin{table}[htbp]
+\centering
+\caption{Classes of the weekly instance of the case study (65 buses). The order of the group is $\prod_{q} |\mathcal{C}_q|!$.}
+\label{tab:impl_sym_classes}
+\small
+\begin{tabularx}{\linewidth}{@{}Yc>{\raggedright\arraybackslash}p{4.2cm}c@{}}
+\toprule
+\rowcolor{headgrey}
+\textbf{Grouping} & \textbf{Classes} & \textbf{Sizes} & \textbf{Order of the group} \tabularnewline
+\midrule
+Identical buses: type and initial state of the tires & 15 & 6, 6, 6, 5, 5, 5, 5, 4, 4, 4, 3, 3, 3, 3, 3 & $\approx 10^{24.9}$ \tabularnewline
+Types, if the initial states were equal within a type & 3 & 28, 22, 15 & $\approx 10^{62.7}$ \tabularnewline
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Means to break the symmetry.}
+Table~\ref{tab:impl_sym_means} lists the means, and the items below give the reasons for the use of each in the case study.
+
+\begin{table}[htbp]
+\centering
+\caption{Means to break the symmetry of the schedule, and their use in the case study.}
+\label{tab:impl_sym_means}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\hsize=0.8\hsize\raggedright\arraybackslash}X>{\hsize=1.5\hsize\raggedright\arraybackslash}X>{\hsize=0.7\hsize\raggedright\arraybackslash}X@{}}
+\toprule
+\rowcolor{headgrey}
+\textbf{Means} & \textbf{How it acts} & \textbf{Case study} \tabularnewline
+\midrule
+Symmetry detection of the solver & The solver finds symmetries of the formulation and uses them inside its algorithms & default setting \tabularnewline
+Ordering rows & Rows that sort the members of each class; they remove copies and keep an optimal schedule & option \tabularnewline
+Orbitopes & The convex hull of the sorted 0/1 matrices, written as rows & not used \tabularnewline
+Orbital branching & A branching rule on the orbits of the variables & not used \tabularnewline
+Reformulation by columns & One variable per plan of a member; identical members share the plans & not implemented \tabularnewline
+Cost tie-break & A small perturbation of the cost coefficients & used, for the root relaxation \tabularnewline
+Search controls & Branching priorities and the partition heuristic; no row, no schedule removed & option \tabularnewline
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{itemize}
+  \item \textbf{Symmetry detection of the solver.} The Gurobi parameter \texttt{Symmetry} takes the values $-1$ (automatic, the default), $0$ (off), $1$ (conservative) and $2$ (aggressive).
+    It acts on presolve, on the tree search and on the solution of the linear relaxations; the manual does not say how~\cite{GurobiParameters13}.
+    The case study keeps the default, for two reasons.
+    \begin{itemize}
+      \item The manual states that a change of this parameter seldom gives a large benefit~\cite{GurobiParameters13}.
+      \item With the cost tie-break, the exchange of two identical buses changes the objective vector.
+        So it is not a symmetry of the perturbed formulation, and the symmetry detection of the solver does not find it.
+    \end{itemize}
+  \item \textbf{Ordering rows.} For every class $\mathcal{C} = \{i_1 < i_2 < \cdots < i_n\}$, the rows are
+    \begin{equation}
+      f_{i_a} \ge f_{i_{a+1}}, \quad a = 1, \ldots, n-1, \qquad
+      f_i = \sum_{k=1}^{T} w_k\, x_{i0k}, \quad w_k = T + 1 - k
+    \end{equation}
+    (software specification, section ``Symmetry-Breaking Rows'').
+    So $f_i$ is a weighted count of the depot days of member~$i$, with more weight on early days.
+    \begin{itemize}
+      \item \textbf{Validity.} For every feasible schedule, a permutation inside each class sorts the members by~$f$.
+        This permutation is a symmetry, so the sorted schedule is feasible, has the same cost and satisfies the rows.
+        Therefore the rows keep an optimal schedule.
+      \item \textbf{Known form.} The rows are the second of the weaker orderings of interchangeable columns in~\cite[Section~17.8.2, item~(iv), p.~668]{Margot2010}, applied to the depot binaries with the days in reverse order (weights $T + 1 - k$ instead of~$k$).
+        Margot derives these orderings for programs whose variables are all integer~\cite[Corollary~17.1]{Margot2010}.
+        Our program also has continuous variables, so we use the direct argument above.
+      \item \textbf{Reasons for this form.} The coefficients are at most~$T$.
+        The rows use only the depot binaries, which the cycles of a cell share (software specification, section ``Cycles of a Cell'').
+        The weekly instance needs only 50 of them.
+      \item \textbf{Copies that remain.} Two members of a class with equal~$f$ can still exchange their schedules.
+        So the rows remove all copies only where the values of~$f$ in a class differ.
+      \item \textbf{Warm start.} The specification sorts a warm start inside each class by~$f$ before it gives the start to the solver (section ``Start, Hints and Completion'').
+        This relabelling of identical members keeps the cost and the feasibility of the start.
+      \item \textbf{With the cost tie-break.} The rows can remove the optimal schedule of the perturbed costs, but they keep an optimal schedule $S^*$ of the true costs.
+        The valid bound of Section~\ref{sec:impl_tightening} needs only this:
+        \begin{equation}
+          B_\epsilon \;\le\; c_\epsilon(S^*) \;\le\; K + (1 + \epsilon)\,\bigl(c(S^*) - K\bigr)
+          \quad\Longrightarrow\quad
+          c(S^*) \;\ge\; K + \frac{B_\epsilon - K}{1 + \epsilon}.
+        \end{equation}
+        Without the tie-break, the rows stop the root relaxation (Section~\ref{sec:impl_tightening}).
+    \end{itemize}
+  \item \textbf{Orbitopes.} For the group of all permutations of the columns of 0/1 matrices, an \emph{orbitope} is the convex hull of the matrices whose columns are in non-increasing lexicographic order~\cite[Definition~1 and Observation~1]{KaibelPfetsch2008}.
+    Of each 0/1 matrix it contains exactly one copy, the lexicographically largest.
+    \begin{itemize}
+      \item \textbf{Known descriptions.} Kaibel and Pfetsch give a complete linear description when every row of the matrix has at most one 1-entry (the packing orbitope) or exactly one (the partitioning orbitope)~\cite[Theorems~16 and~17]{KaibelPfetsch2008}.
+        It has exponentially many rows, the shifted column inequalities, and a violated one is found in linear time~\cite[Corollary~11]{KaibelPfetsch2008}.
+      \item \textbf{Our matrices.} The matrix of the depot binaries of a class has one row per day and one column per member.
+        Several members of a class can be in the depot on the same day, so a row can have several 1-entries.
+        Its orbitope is then a \emph{full orbitope}.
+        Kaibel and Pfetsch report that its structure is much more complicated, and they give no linear description of it~\cite[Section~5]{KaibelPfetsch2008}.
+      \item \textbf{One row per pair.} A lexicographic order written as one linear row per pair of neighbours needs the weights $2^{T-k}$, up to $2^{64} \approx 1.8 \cdot 10^{19}$ for $T = 65$ weeks.
+        Such rows are numerically unstable for long columns~\cite[Section~17.8.2, item~(iv), p.~667]{Margot2010}.
+    \end{itemize}
+    So the case study does not use orbitopes.
+  \item \textbf{Orbital branching.} \emph{Orbital branching} uses the orbits of the variables under the symmetry group of the current node~\cite{OstrowskiLinderothRossiSmriglio2011}.
+    For an orbit~$O$ of binaries, it creates two children: $x_h = 1$ for one $h \in O$, and $x_i = 0$ for every $i \in O$.
+    The children that set different members of~$O$ to~$1$ have the same optimal value, so one of them is enough~\cite[Theorem~1]{OstrowskiLinderothRossiSmriglio2011}.
+    With \emph{orbital fixing}, a free variable in the orbit of a variable fixed to~$0$ is fixed to~$0$ as well~\cite[Theorem~3]{OstrowskiLinderothRossiSmriglio2011}.
+    On twelve highly symmetric 0/1 programs, orbital branching solved more of them within 4 hours than the commercial solver CPLEX 11.2 with its own symmetry handling~\cite[Table~4]{OstrowskiLinderothRossiSmriglio2011}.
+    The case study does not use it, for three reasons.
+    \begin{itemize}
+      \item The theorems are stated for pure 0/1 packing and covering programs, and the extension to other programs is left open~\cite[Sections~1 and~7]{OstrowskiLinderothRossiSmriglio2011}.
+        Our program has continuous states and general coefficients.
+      \item The rule needs control of the branching inside the solver.
+        The callbacks of Gurobi~13 that we read add lazy rows, user cuts and heuristic solutions (\nolinkurl{records/gurobi13_reading.md}, section~4); none of them sets the branching.
+      \item Our search explores a few nodes per hour (Section~\ref{sec:cs_gap}), so a branching rule has few nodes to act on.
+    \end{itemize}
+  \item \textbf{Reformulation by columns.} For problems that split items into interchangeable subsets, Margot describes a reformulation with one variable per possible subset~\cite[Section~17.7.1]{Margot2010}.
+    The symmetry between the subsets then disappears, and the many variables need column generation.
+    Our analogue has one variable per plan of a member over the horizon, and identical members share the same plans.
+    It would remove the exact symmetry, not the near-symmetries, because members with different initial states have different feasible plans.
+    It is not implemented.
+  \item \textbf{Cost tie-break.} Section~\ref{sec:impl_tightening} defines the cost tie-break and gives its reason: it lets the root relaxation solve.
+    In the case study it is not a means to break symmetry.
+    Margot notes that a small random perturbation of the objective destroys the symmetry but in general does not help to prove optimality~\cite[Section~17.4]{Margot2010}.
+    Once an optimal solution is found, the rest of the search is like a proof that a program has no solution, and this work does not depend on the objective.
+    He also notes that a perturbation can help to find good solutions.
+    With the tie-break, the exchange of two identical buses is no longer a symmetry of the formulation.
+    So, in the runs of the case study, only the ordering rows use the symmetry between identical buses.
+  \item \textbf{Search controls.} The branching priorities and the partition heuristic break no symmetry and remove no schedule (Section~\ref{sec:impl_tightening}).
+    They address the near-symmetries.
+    \begin{itemize}
+      \item \textbf{Branching priorities.} Gurobi branches first on the replacement binaries, then on the repair binaries, then on the depot binaries, and last on the mission binaries (priorities 30, 20, 10 and 0).
+        A branch on a mission binary moves the bound little, because the buses of one type are nearly interchangeable (our reasoning).
+      \item \textbf{Partition heuristic.} The heuristic re-optimises the schedule of one class of identical buses at a time, with the binaries of the other buses fixed at the best schedule found.
+    \end{itemize}
+\end{itemize}
+
+\paragraph{Measured effect.}
+Table~\ref{tab:impl_sym_runs} gives four runs of the weekly instance that differ only in the ordering rows and the search controls.
+Every run uses the rows V1, V2 and V3+, the cost tie-break with $\epsilon = 10^{-3}$, the run option \texttt{fast} (more effort on finding schedules), the same warm start, 32 cores and 8 hours (Euler runs of 15 Dec 2026).
+The costs and the gaps are true values, computed with the original costs and the valid bound (Section~\ref{sec:impl_tightening}).
+
+\begin{table}[htbp]
+\centering
+\caption{Effect of the ordering rows and of the search controls on the weekly instance (one run each, 8 hours).}
+\label{tab:impl_sym_runs}
+\small
+\begin{tabularx}{\linewidth}{@{}YYrr@{}}
+\toprule
+\rowcolor{headgrey}
+\textbf{Ordering rows} & \textbf{Search controls} & \textbf{Best schedule (EUR)} & \textbf{Gap} \tabularnewline
+\midrule
+no  & no  & 15,179,761 & 16.8\,\% \tabularnewline
+yes & no  & 15,006,816 & 15.8\,\% \tabularnewline
+no  & yes & 15,022,942 & 15.9\,\% \tabularnewline
+yes & yes & 15,006,676 & 15.8\,\% \tabularnewline
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{itemize}
+  \item \textbf{The bound does not move.} The bounds that these gaps imply lie between 12.62 and 12.65 million EUR in all four runs.
+    So the gaps differ because the runs found different best schedules, not because of the bound.
+  \item \textbf{The best schedules come from the root.} Every best schedule was found at the root node, and the search tree explored 11 to 19 nodes.
+  \item \textbf{One run each.} A run that stops at its time limit does not repeat exactly.
+    So the differences of about one percentage point are not conclusive.
+  \item \textbf{Default search settings.} Without the run option \texttt{fast}, none of the four settings left the root node within 4 hours, and the gap stayed at 20.3\,\%.
 \end{itemize}
 
 \subsubsection{Reasons for the input checks}
@@ -5605,7 +6450,7 @@ A warm start changes the time of a solve, not the model: it does not change the 
       \item \textbf{Reference trajectory.} The excess is computed on the reference trajectory.
         This test is stricter than the one-sided rows, because the reference trajectory of a feasible schedule can violate the loop row (Section~\ref{sec:acceptance}).
         In a Gaussian test case the heuristic counts one failure, and the same schedule is feasible for the rows of the model.
-      \item \textbf{Wiener components.} A free day is an operating day on which the member flies no mission and the component has no intervention.
+      \item \textbf{Wiener components.} A free day is an operating day on which the member serves no mission and the component has no intervention.
         At a Wiener component the heuristic tries a repair and a replacement on every free day, and it keeps the intervention with the smaller excess.
         At the components of the other models it tries repairs first, and a replacement only when no repair lowers the excess.
         The Wiener variance falls only at a replacement (Section~\ref{sec:loop_replacements}), so a repair placed first can take the last free day of a component that needs a replacement.

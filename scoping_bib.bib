@@ -560,10 +560,17 @@
 }
 
 @article{CrespoDelCastillo2024,
-  author    = {Crespo del Castillo, V. and Parlikad, A. K.},
-  title     = {Dynamic Fleet Management: Integrating Predictive and Preventive Maintenance},
+  author    = {Crespo del Castillo, Adolfo and Parlikad, Ajith Kumar},
+  title     = {Dynamic Fleet Management: Integrating Predictive and Preventive Maintenance with Operation Workload Balance to Minimise Cost},
+  journal   = {Reliability Engineering \& System Safety},
+  volume    = {249},
+  pages     = {110243},
   year      = {2024},
+  doi       = {10.1016/j.ress.2024.110243},
+  note      = {Equations and pages cited from the authors' version in the University of Cambridge repository, handle 1810/368886},
 }
+
+% ---- Similar applications: fleets whose schedule accounts for degradation ----
 
 % --- case study: fragA.bib
 % ---- Case study: depots and lines (fragment A) ----
@@ -1280,4 +1287,157 @@
   booktitle = {Proceedings of the 53rd Annual Design Automation Conference (DAC '16)},
   year      = {2016},
   doi       = {10.1145/2897937.2898056}
+}
+
+% ---- Degradation-aware fleet management (methods) ----
+% CrespoDelCastillo2024 reuses the key of scoping_bib.bib; this entry completes it (full title, journal, volume, DOI).
+
+@article{Wiebe2018,
+  author    = {Wiebe, Johannes and Cec{\'\i}lio, In{\^e}s and Misener, Ruth},
+  title     = {Data-Driven Optimization of Processes with Degrading Equipment},
+  journal   = {Industrial \& Engineering Chemistry Research},
+  volume    = {57},
+  number    = {50},
+  pages     = {17177--17191},
+  year      = {2018},
+  doi       = {10.1021/acs.iecr.8b03292},
+  note      = {Sections, equations and pages cited from the preprint arXiv:1810.09289v2 of 24 January 2019},
+}
+
+@article{Basciftci2020,
+  author    = {Basciftci, Beste and Ahmed, Shabbir and Gebraeel, Nagi},
+  title     = {Data-Driven Maintenance and Operations Scheduling in Power Systems under Decision-Dependent Uncertainty},
+  journal   = {IISE Transactions},
+  volume    = {52},
+  number    = {6},
+  pages     = {589--602},
+  year      = {2020},
+  doi       = {10.1080/24725854.2019.1660831},
+  note      = {Sections, equations and pages cited from the authors' preprint of 21 August 2019 (Optimization Online 6885)},
+}
+
+@misc{Okumusoglu2022,
+  author       = {Okumu{\c{s}}o{\u{g}}lu, Bahar Cennet and Basciftci, Beste and Kocuk, Burak},
+  title        = {A Joint Chance-Constrained Stochastic Programming Approach for the Integrated Predictive Maintenance and Operations Scheduling Problem in Power Systems},
+  howpublished = {arXiv:2201.04178v1},
+  year         = {2022},
+  note         = {A revised version appeared as ``An Integrated Predictive Maintenance and Operations Scheduling Framework for Power Systems Under Failure Uncertainty'', INFORMS Journal on Computing 36(5):1335--1358, 2024, doi:10.1287/ijoc.2022.0154; sections, equations and pages cited from the preprint},
+}
+
+@article{Peschiera2021,
+  author    = {Peschiera, Franco and Dell, Robert and Royset, Johannes and Ha{\"\i}t, Alain and Dupin, Nicolas and Batta{\"\i}a, Olga},
+  title     = {A Novel Solution Approach with {ML}-Based Pseudo-Cuts for the Flight and Maintenance Planning Problem},
+  journal   = {OR Spectrum},
+  volume    = {43},
+  number    = {3},
+  pages     = {635--664},
+  year      = {2021},
+  doi       = {10.1007/s00291-020-00591-z},
+}
+
+@misc{Lin2017,
+  author       = {Lin, Boliang},
+  title        = {A Short-Term Planning Model for High-Speed Train Assignment and Maintenance Scheduling},
+  howpublished = {arXiv:1709.04324},
+  year         = {2017},
+}
+
+@article{Zhang2021scheduling,
+  author  = {Zhang, L. and Wang, S. and Qu, X.},
+  title   = {Optimal Electric Bus Fleet Scheduling Considering Battery Degradation and Non-Linear Charging Profile},
+  journal = {Transportation Research Part E: Logistics and Transportation Review},
+  volume  = {154},
+  pages   = {102445},
+  year    = {2021},
+  doi     = {10.1016/j.tre.2021.102445},
+}
+
+@article{Zhang2021lifecycle,
+  author  = {Zhang, L. and Zeng, Z. and Qu, X.},
+  title   = {On the Role of Battery Capacity Fading Mechanism in the Lifecycle Cost of Electric Bus Fleet},
+  journal = {IEEE Transactions on Intelligent Transportation Systems},
+  volume  = {22},
+  number  = {4},
+  pages   = {2371--2380},
+  year    = {2021},
+  doi     = {10.1109/TITS.2020.3014097},
+}
+
+@misc{Ricard2025,
+  author       = {Ricard, L. and Desaulniers, G. and Lodi, A. and Rousseau, L.-M.},
+  title        = {Chance-Constrained Battery Management Strategies for the Electric Bus Scheduling Problem},
+  howpublished = {arXiv:2503.19853v1},
+  year         = {2025},
+  note         = {Preprint. \url{https://arxiv.org/abs/2503.19853}},
+}
+
+@phdthesis{Vende2024,
+  author = {Vend{\'e}, P.},
+  title  = {Outils d'aide {\`a} la d{\'e}cision pour la mise en place d'un r{\'e}seau de transports en commun {\'e}lectriques [Decision-support tools for the deployment of an electric public transport network]},
+  school = {HEC Montr{\'e}al and Universit{\'e} de Tours},
+  year   = {2024},
+  note   = {Thesis by articles. Chapter~2, with G.~Desaulniers, Y.~Kergosien and J.~E. Mendoza, is published as ``Matheuristics for a multi-day electric bus assignment and overnight recharge scheduling problem'', \emph{Transportation Research Part C} 156 (2023) 104360. \url{https://biblos.hec.ca/biblio/theses/vende_pierre_t2024.pdf}},
+}
+
+@misc{Prause2024,
+  author       = {Prause, F. and Bornd{\"o}rfer, R.},
+  title        = {An Iterative Refinement Approach for the Rolling Stock Rotation Problem with Predictive Maintenance},
+  howpublished = {arXiv:2404.08367v1},
+  year         = {2024},
+  note         = {Preprint. \url{https://arxiv.org/abs/2404.08367}},
+}
+
+@article{Wang2019routing,
+  author  = {Wang, Y. and Gao, Y. and Yu, X. and Hansen, I. A. and Miao, J.},
+  title   = {Optimization Models for High-Speed Train Unit Routing Problems},
+  journal = {Computers \& Industrial Engineering},
+  volume  = {127},
+  pages   = {1273--1281},
+  year    = {2019},
+  doi     = {10.1016/j.cie.2018.02.039},
+}
+
+% ---- Symmetry in integer programming (read in full, 21 Dec 2026; records in the scratchpad file records.md) ----
+
+@incollection{Margot2010,
+  author    = {Margot, Fran{\c{c}}ois},
+  title     = {Symmetry in Integer Linear Programming},
+  booktitle = {50 Years of Integer Programming 1958--2008},
+  editor    = {J{\"u}nger, M. and others},
+  publisher = {Springer},
+  address   = {Berlin, Heidelberg},
+  year      = {2010},
+  chapter   = {17},
+  pages     = {647--686},
+  doi       = {10.1007/978-3-540-68279-0_17},
+}
+
+@article{KaibelPfetsch2008,
+  author    = {Kaibel, Volker and Pfetsch, Marc},
+  title     = {Packing and Partitioning Orbitopes},
+  journal   = {Mathematical Programming},
+  volume    = {114},
+  pages     = {1--36},
+  year      = {2008},
+  doi       = {10.1007/s10107-006-0081-5},
+}
+
+@article{OstrowskiLinderothRossiSmriglio2011,
+  author    = {Ostrowski, James and Linderoth, Jeff and Rossi, Fabrizio and Smriglio, Stefano},
+  title     = {Orbital Branching},
+  journal   = {Mathematical Programming},
+  volume    = {126},
+  pages     = {147--178},
+  year      = {2011},
+  doi       = {10.1007/s10107-009-0273-x},
+}
+
+% Facts from the reading record records/gurobi13_reading.md, section 6 (parameter reference, entry "Symmetry").
+
+@misc{GurobiParameters13,
+  author       = {{Gurobi Optimization, LLC}},
+  title        = {Gurobi Optimizer Reference Manual, Version 13.0: Parameters},
+  year         = {2026},
+  url          = {https://docs.gurobi.com/projects/optimizer/en/13.0/reference/parameters.html},
+  note         = {Entry ``Symmetry''. Accessed: 2026-12-13},
 }
