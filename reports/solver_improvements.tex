@@ -121,10 +121,10 @@ Costs are in EUR per week. The objective mode is the operating average.
 24486013 & week65b & as before, tire start states below the cap & 1 h & 2,473 & none & 1 \\
 24495769 & week65b & as before, Gurobi option \texttt{fast}, greedy warm start & 4 h & bound 3,116 (root LP 2,473) & none & 2,465 \\
 24568474 & week65c & linear rows, damage in percent of its limit, tight big-M & 20 min & 2,684 & none & 1 \\
-24742304 & week65c & as before, symmetry handling O1 and O2 & 20 min & 2,684 & none & 1 \\
-24742306 & week65d & as before, rotation warm start, O1 and O2 & 20 min & 2,549 & 34,219 (gap 92.6 \%) & 1 \\
+24742304 & week65c & as before, symmetry handling O2 and O1 & 20 min & 2,684 & none & 1 \\
+24742306 & week65d & as before, rotation warm start, O2 and O1 & 20 min & 2,549 & 34,219 (gap 92.6 \%) & 1 \\
 24749498, 24749505 & week65d & root LP only, without and with V1--V3 & -- & 2,549 and 11,040 & -- & -- \\
-24752121 & week65d & V1--V3, rotation warm start, O1 and O2 & 20 min & 11,040 & 34,488 (gap 68.0 \%) & 1 \\
+24752121 & week65d & V1--V3, rotation warm start, O2 and O1 & 20 min & 11,040 & 34,488 (gap 68.0 \%) & 1 \\
 \end{tabularx}
 \caption{The runs. Here $\tau$ is the damage limit of a component.}
 \end{table}
@@ -187,13 +187,13 @@ The instances week65b, week65c and week65d differ only as the improvements below
 \item \textbf{Effect.} A feasible schedule at 34,488 EUR per week. The validators of the library accept it. It proves that the instance is feasible. Gurobi improved it to 34,219 in 20 minutes (job 24742306).
 \end{itemize}
 
-\subsection{I7. Symmetry handling, O1 and O2 (spec version 1.4)}
+\subsection{I7. Symmetry handling, O2 and O1 (spec version 1.4)}
 
 \begin{itemize}
 \item \textbf{Problem.} The 65 buses form 15 classes of identical buses (bus type and tire start level). Every schedule has about $10^{25}$ copies with the same cost.
-\item \textbf{Principle.} O1 is the symmetry detection of Gurobi (parameter \texttt{Symmetry} $= 2$). O2 adds one ordering row per pair of neighbours $a$, $a+1$ in a class: $f(i_a) \ge f(i_{a+1})$, where $f$ is the weighted number of depot weeks. Swapping identical buses keeps the cost, so the rows remove no optimal value.
+\item \textbf{Principle.} O2 is the symmetry detection of Gurobi (parameter \texttt{Symmetry} $= 2$). O1 adds one ordering row per pair of neighbours $a$, $a+1$ in a class: $f(i_a) \ge f(i_{a+1})$, where $f$ is the weighted number of depot weeks. Swapping identical buses keeps the cost, so the rows remove no optimal value.
 \item \textbf{Change.} Spec version 1.4 (50 rows in the instance).
-\item \textbf{Effect.} No measurable effect on the bound or on the schedules. The search never left the root node, and symmetry handling does not act there. The root LP took 88 s instead of 294 s in one run. One run is not conclusive.
+\item \textbf{Effect.} No measurable effect on the bound or on the schedules. The search never left the root node. The Gurobi 13.0 parameter reference (entry \texttt{Symmetry}) says that the parameter acts on presolve, the MIP tree search and the LP solution process. The root LP took 88 s instead of 294 s in one run. One run is not conclusive.
 \end{itemize}
 
 \subsection{I8. Rows V1--V3 that tighten the relaxation (spec version 1.5)}
