@@ -6304,6 +6304,8 @@ The bounds below are root bounds of the weekly instance, over its evaluation hor
     With V3, a fractional repair that cancels part of the increment of the day, with no net drop, pays nothing.
     The root bound is 5,747,687~EUR with V3 and 12,640,428~EUR with V3+, against 16,014,570~EUR for the depot rotation of Section~\ref{sec:evaluation} (Euler runs of 14 and 15 Dec 2026).
     The case study uses V1, V2 and V3+ (user, 14 Dec 2026).
+    V1 and V2 are needed: with the cost tie-break, V3+ alone gives a root bound of 9,831,145~EUR, against 12,645,242~EUR with the three rows (Euler jobs 25537566 and 25537554, 21 Dec 2026).
+    The removal form of the mean (software specification, ``Removal form of the mean'') has the same LP bound as V3+ with about 10\,\% fewer rows after presolve, but the crossover of its root relaxation did not finish in 18 minutes on 32 cores, where the three rows needed 912 seconds (Euler job 25537559).
   \item \textbf{Validity.} The three rows hold at every point with binary values, so they keep every schedule and its cost.
     They remove only fractional points of the relaxation.
   \item \textbf{Cost tie-break between identical buses.} Identical buses, and buses that differ only in their start state, have identical coefficients in the matrix of the rows.
