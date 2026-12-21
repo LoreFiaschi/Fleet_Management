@@ -22,8 +22,6 @@
 
 - Battery repair with a used pack (user, 21 Dec 2026: the packs are the same, so they age alike; a repair may use an already used pack). With packs that age alike, a repair with a new pack gives D+ = (1 - 1/n) D-, the law ARD-infinity with rho = 1/n, and the Gamma cap stays safe (scoping, Lemma lem:gamma_class). With a used pack of damage D_u, the true state is (1 - rho) D- + rho D_u: still a weighted sum of Gamma terms, so the cap theorem holds for the true mean, but neither repair law of the library has the term rho D_u, so the tracked mean is too low by rho E[D_u]. Possible change: a repair value per cell (the mean and the other moments of a used part, default 0), added by the repair rows, as the replacement values do for a replacement. Not now (user, 21 Dec 2026); the model assumes that a repair uses a new pack.
 
-- reports/solver_improvements.tex: item I7 says that Gurobi's symmetry handling does not act at the root, but the Gurobi 13 manual says that it also acts in presolve and in the LP solve (records/reading_symmetry.md); the report also names the ordering rows and Gurobi's symmetry handling O1 and O2 the other way round from the campaign document and scoping.tex (found 15 and 21 Dec 2026).
-
 
 
 

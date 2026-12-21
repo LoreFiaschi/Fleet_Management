@@ -398,13 +398,21 @@ Fleet_Management/
   experiments/              experiments: inputs, runners, job scripts
   results/validator_tests/  fixtures of the validator tests (test data)
   euler/                    Slurm jobs: env_install.sh, env_uninstall.sh, run_tests.sh,
-                            run_smoke.sh, run_regression.sh, and two experiment jobs
+                            run_smoke.sh, run_regression.sh, two experiment jobs, and the
+                            jobs of the case study (solver checks, instances, validation)
+  simulator/                simulator that validates a schedule (README.md in the folder)
+  case_study/               the Zurich case study: dossiers, line tables, scripts/ (README.md)
+  reports/                  solver_improvements.tex: the improvements to the solve of the weekly instance
+  records/                  logs of the work, reading records, project_history.md
+  lean-audit/               the Lean 4 audit of the Gamma cap with several rate groups
+  archive/                  records of the merge of the branches lore and main (README.md)
   src/fleet_management/
     __init__.py             public API
     config.py               reader, checks, broadcasting, derived constants, load_config
     solver.py               solve(): checks, dispatch, result files
     horizon_sweep.py        sweep_operating_horizons, sweep_horizon_grid
     greedy_warm_start.py    build_greedy_warm_start
+    rotation_warm_start.py  build_rotation_warm_start (depot-rotation warm start)
     validator_dashboard.py  Streamlit entry point of the dashboards
     degradation_model/
       base.py               shared model, registry, objective, warm starts, result extraction
@@ -418,6 +426,8 @@ Fleet_Management/
     utils/plotter.py        plot_management, plot_horizon_sweep
     validation/
       validator.py          validate
+      polish.py             polish of a solution before it is checked
+      replay_mc.py          Monte Carlo replay validator for every degradation model
       tolerance.py          the tolerance of the checks
       dashboard_inspector.py, dashboard_gamma.py
 ```

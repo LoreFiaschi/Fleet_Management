@@ -104,5 +104,6 @@ plus Delta/2 the union admits no variance and the gap is (tau - mu)^2, still at 
 ## `miner/`
 
 Three checks of the random fatigue life in the Palmgren-Miner rule (`miner_a_inverse_moments.py`,
-`miner_b_schedule_loop.py`, `miner_c_dichotomy.py`), each with its `*_output.txt`. The folder has its
+`miner_b_schedule_loop.py`, `miner_c_dichotomy.py`), each with its output (`miner_a_inverse_moments_output.txt`,
+`miner_b_schedule_loop_output.txt`, `miner_c_dichotomy_output.txt`). The folder has its
 own `README.md`, which gives the claims checked and the results.
