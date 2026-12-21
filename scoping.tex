@@ -156,6 +156,9 @@ When a question is answered, its answer goes into the section that treats the to
     With the relaxation rows and a cost tie-break between identical buses, Gurobi leaves the root node.
     After 8 hours, the best schedule exceeds the bound by about 20\,\% of its own cost with the default settings of Gurobi, and by about 16\,\% (lowest 15.8\,\%) when the search puts more effort into finding schedules (Euler runs of 15 Dec 2026).
     These runs find their best schedule at the root node; the search tree explores a few nodes per hour and finds no better schedule.
+    The gap lies mostly in the tire replacements.
+    Between the LP relaxation (12,640,428~EUR) and the best schedule (15,006,676~EUR), 79\,\% of the difference comes from tire replacements, 25\,\% from battery repairs and 11\,\% from inverter replacements; the LP pays more for tire repairs ($-11\,\%$) and depot weeks ($-4\,\%$) (Euler job 25553741, 21 Dec 2026).
+    The LP replaces the steer tires 108 times against 181, and the first drive tires 87 times against 155, with fractional values, and it repairs tires about four times as often.
     How can the gap be closed?
   \item \textbf{Tire regrooving.}
     Regrooving restores a fixed depth of tread, at most once per tread life.
