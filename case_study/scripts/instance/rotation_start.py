@@ -1,7 +1,8 @@
 """Periodic depot-rotation schedule for the weekly case-study instance, written as a warm-start source.
 
 Usage: python rotation_start.py INPUT [--out SOURCE.npz] [--report REPORT.md] [--no-gamma-tail]
-                                [--policy default|repairs-as-needed] [--improve] [--mission-weight W] [--tire-share S]
+                                [--policy default|repairs-as-needed] [--visits equal|by-need] [--improve]
+                                [--mission-weight W] [--tire-share S]
 
 A command-line wrapper of the library module ``fleet_management.rotation_warm_start`` (the construction, its policies and
 the improvement step are described there). Needs numpy and scipy only (no Gurobi). The source holds H1, H2, x, m, r,
@@ -31,7 +32,7 @@ except ImportError:
 from fleet_management.config import load_config, read_input
 from fleet_management.greedy_warm_start import _profiles
 from fleet_management.rotation_warm_start import (  # noqa: F401  (re-exported: the tests and simulator/plot.py use them)
-    IMPROVE_TIME_LIMIT, POLICIES, SAFETY, THETA, PENALTY, Intervention, build_rotation, check_schedule, component_init,
+    IMPROVE_TIME_LIMIT, POLICIES, SAFETY, THETA, VISITS, PENALTY, Intervention, build_rotation, check_schedule, component_init,
     component_ratios, component_split, cost_breakdown, counts, improve_schedule, library_loop_excess, mode_weights,
     result_from_schedule, run_cell, structure_checks, visit_weeks, y_rise)
 
@@ -67,7 +68,7 @@ def gamma_checks(cfg, result, tail: bool) -> list[str]:
 
 
 def report_text(cfg, input_path, source_path, sched, info, runs, notes, result, validator, profiles, tail_lines,
-                policy="default", mission_weight=0.0, tire_share=1.0) -> str:
+                policy="default", mission_weight=0.0, tire_share=1.0, visits="equal") -> str:
     F, H1 = cfg.F, cfg.H1
     geo = info["geometry"]
     st = structure_checks(cfg, sched, info)
@@ -90,12 +91,21 @@ def report_text(cfg, input_path, source_path, sched, info, runs, notes, result, 
     w("")
     w("## 1. Construction")
     w("")
-    w(f"- Lanes: the {geo.lanes} free slots of a week (F minus the demand) are {geo.lanes} lanes of {geo.period} weeks. "
-      f"Place b of a lane visits at the weeks {places} of the cycle that starts at the first transitory "
-      f"week (week k = 0); the transitory week t is the week {geo.period} - {H1} + t of the year, so the visits repeat with "
-      f"the period {geo.period}.")
-    w("- Order: rank by time to cap = (cap - state at start) / (largest weekly increment over the eligible lines), "
-      f"the smallest first (over the cells with a cap row). Rank r goes to lane r mod {geo.lanes}, place r div {geo.lanes}.")
+    if visits == "equal":
+        w(f"- Lanes: the {geo.lanes} free slots of a week (F minus the demand) are {geo.lanes} lanes of {geo.period} weeks. "
+          f"Place b of a lane visits at the weeks {places} of the cycle that starts at the first transitory "
+          f"week (week k = 0); the transitory week t is the week {geo.period} - {H1} + t of the year, so the visits repeat with "
+          f"the period {geo.period}.")
+        w("- Order: rank by time to cap = (cap - state at start) / (largest weekly increment over the eligible lines), "
+          f"the smallest first (over the cells with a cap row). Rank r goes to lane r mod {geo.lanes}, place r div {geo.lanes}.")
+    else:
+        w(f"- Visits by need (option --visits by-need): {geo.lanes} lanes of {geo.period} weeks, {geo.lanes * geo.period} depot "
+          "weeks a year. The need of a bus is the visits per year that its binding cell needs (renewed cell: H2 x increment / "
+          "(cap - new state); repairable cell: H2 x increment / (cap x (1 - repair factor)), or with the replacement if "
+          "that is longer; the increment is the weekly mean over the lines that the bus may serve, weighted by their "
+          "demand). The depot weeks are shared in proportion to the needs: from one visit each, every further visit goes "
+          "to the bus with the largest need per visit. The visits of a bus are spread evenly over the year (target gap H2 / visits), each at the nearest free "
+          "lane-week, the buses with the most visits first.")
     w("- Missions: a minimum-cost assignment per week (0 for keeping the line, 1 for a change, 0.5 after a depot or "
       f"idle week) plus {PENALTY:g} x max(0, projected state of the cells renewed at every visit at the next visit / cap "
       f"- {THETA:g}).")
@@ -124,22 +134,38 @@ def report_text(cfg, input_path, source_path, sched, info, runs, notes, result, 
           f"objective decreases: {imp['trials']} trials, {imp['removed']} interventions removed, {imp['moved']} moved, "
           f"cost down by {imp['gain']:,.0f} in {imp['seconds']:.1f} s.")
     w("")
-    w("### Lanes (bus numbers 1-based; place = b; first visit = week k + 1)")
+    w("### Visits per class of buses (a class: equal eligibility, costs and need)")
     w("")
-    w("| Lane | Buses | Places | Spare weeks (slots without a bus) |")
-    w("|---|---|---|---|")
-    for a, buses in enumerate(info["lanes"]):
-        used = set()
-        for b in range(len(buses)):
-            used |= set(visit_weeks(b, geo))
-        spare = [k + 1 for k in range(geo.period) if k not in used]
-        w(f"| {a + 1} | {len(buses)} | 0-{len(buses) - 1} | {', '.join(map(str, spare))} |")
+    w("| Class | Buses | Need (visits per year) | Visits per year | Shortfall (sum over the buses) | Largest gap (weeks) |")
+    w("|---|---|---|---|---|---|")
+    for c in info["visit_summary"]:
+        w(f"| {c['class']} | {c['buses']} | {c['need']:.2f} | {c['visits']:.2f} | {c['shortfall']:.2f} | {c['largest_gap']} |")
     w("")
-    w("| Lane | Place order of the buses (bus: first visit week) |")
-    w("|---|---|")
-    for a, buses in enumerate(info["lanes"]):
-        w(f"| {a + 1} | " + ", ".join(f"{i + 1}: {b + 1}" for b, i in enumerate(buses)) + " |")
-    w("")
+    if visits == "equal":
+        w("### Lanes (bus numbers 1-based; place = b; first visit = week k + 1)")
+        w("")
+        w("| Lane | Buses | Places | Spare weeks (slots without a bus) |")
+        w("|---|---|---|---|")
+        for a, buses in enumerate(info["lanes"]):
+            used = set()
+            for b in range(len(buses)):
+                used |= set(visit_weeks(b, geo))
+            spare = [k + 1 for k in range(geo.period) if k not in used]
+            w(f"| {a + 1} | {len(buses)} | 0-{len(buses) - 1} | {', '.join(map(str, spare))} |")
+        w("")
+        w("| Lane | Place order of the buses (bus: first visit week) |")
+        w("|---|---|")
+        for a, buses in enumerate(info["lanes"]):
+            w(f"| {a + 1} | " + ", ".join(f"{i + 1}: {b + 1}" for b, i in enumerate(buses)) + " |")
+        w("")
+    else:
+        w("### Calendar (bus numbers 1-based; the weeks of the visits, with the lane in brackets)")
+        w("")
+        w("| Bus | Visits | Weeks (lane) |")
+        w("|---|---|---|")
+        for i, calendar in enumerate(info["calendar"]):
+            w(f"| {i + 1} | {len(calendar)} | " + ", ".join(f"{k + 1} ({a + 1})" for k, a in calendar) + " |")
+        w("")
     w("### Adjustments")
     w("")
     if notes:
@@ -259,6 +285,9 @@ def parse_args(argv=None):
     parser.add_argument("--policy", default="default", choices=sorted(POLICIES),
                         help="interventions of the renewed and the repaired cells (default: every tire replaced and the "
                              "battery repaired at every visit; see POLICIES in fleet_management.rotation_warm_start)")
+    parser.add_argument("--visits", default="equal", choices=list(VISITS),
+                        help="calendar of the depot visits: every bus the same number of visits (default), or the visits "
+                             "shared by the need of the buses (see VISITS in fleet_management.rotation_warm_start)")
     parser.add_argument("--improve", action="store_true",
                         help="run the cost-aware improvement step after the construction (one pass over the interventions)")
     parser.add_argument("--improve-time-limit", type=float, default=IMPROVE_TIME_LIMIT,
@@ -279,15 +308,20 @@ def main(argv=None) -> int:
     profiles = _profiles(cfg)
     sched, info, runs, notes = build_rotation(cfg, policy=args.policy, mission_weight=args.mission_weight,
                                               renewed_share=args.tire_share, improve=args.improve,
-                                              improve_time_limit=args.improve_time_limit)
+                                              improve_time_limit=args.improve_time_limit, visits=args.visits)
     result = result_from_schedule(cfg, sched, profiles, runs)
     validator = check_schedule(cfg, result)
     tail_lines = gamma_checks(cfg, result, tail=not args.no_gamma_tail)
     write_source(out, sched)
     report_path.write_text(report_text(cfg, input_path, out, sched, info, runs, notes, result, validator, profiles,
-                                       tail_lines, args.policy, args.mission_weight, args.tire_share), encoding="utf-8")
+                                       tail_lines, args.policy, args.mission_weight, args.tire_share, args.visits),
+                           encoding="utf-8")
     ratios = component_ratios(cfg, runs)
     print(f"source: {out}\nreport: {report_path}")
+    print(f"visits {args.visits}: shortfall {sum(c['shortfall'] for c in info['visit_summary']):.2f}")
+    for c in info["visit_summary"]:
+        print(f"  class {c['class']}: {c['buses']} buses, need {c['need']:.2f}, visits {c['visits']:.2f}, "
+              f"shortfall {c['shortfall']:.2f}, largest gap {c['largest_gap']} weeks")
     for r in ratios:
         print(f"{r['component']:14s} max state/cap {r['max_ratio']:.4f} (bus {r['bus']}), cells above 1: {r['cells_above_1']}")
     print(f"validator passed: {validator['passed']} (max violation {validator['max_violation']:.3g}); "

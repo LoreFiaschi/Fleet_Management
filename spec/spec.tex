@@ -30,7 +30,7 @@
 \pagestyle{fancy}
 \fancyhf{}
 \rhead{\textit{Fleet Management --- SDD}}
-\lhead{\textit{v2.4 $\cdot$ \today}}
+\lhead{\textit{v2.5 $\cdot$ \today}}
 \cfoot{\thepage}
 
 \definecolor{todo}{RGB}{180,0,0}
@@ -87,7 +87,7 @@
   \vspace{0.3cm}
   {\large Multi-Component Stochastic Degradation MILP\par}
   \vspace{1cm}
-  {\large Version 2.4 $\cdot$ \today\par}
+  {\large Version 2.5 $\cdot$ \today\par}
 \end{titlepage}
 \hypersetup{pageanchor=true}
 
@@ -2742,7 +2742,7 @@ Builds a source from the input: a periodic rotation of the vehicles through the 
 \begin{lstlisting}[language=Python]
 build_rotation_warm_start(cfg, policy="default", *, improve=True,
                           improve_time_limit=600.0, mission_weight=0.0,
-                          renewed_share=1.0)
+                          renewed_share=1.0, visits="equal")
     -> (dict, RotationWarmStartReport)
 \end{lstlisting}
 
@@ -2754,11 +2754,12 @@ build_rotation_warm_start(cfg, policy="default", *, improve=True,
 \typerow{\texttt{improve\_time\_limit}}{\texttt{600.0}}{Seconds of the improvement step}
 \typerow{\texttt{mission\_weight}}{\texttt{0.0}}{If $>0$, the cost of a mission pair also has $\texttt{mission\_weight} \cdot \delta_{ijk}$, with $\delta_{ijk} = \sum_\ell w_{i\ell}\,\mu^{\inc}_{i\ell jk}$ over the cells with a cap row; $w_{i\ell} = C^{R}_{i\ell}$ at a repairable cell that is not renewed, else $C^{\mathrm{rep}}_{i\ell}/\bar\mu_{i\ell}$ at a replaceable cell, times \texttt{renewed\_share} at a renewed cell}
 \typerow{\texttt{renewed\_share}}{\texttt{1.0}}{Factor of $w_{i\ell}$ at renewed cells}
+\typerow{\texttt{visits}}{\texttt{"equal"}}{\texttt{"equal"}: Steps 1 and 2. \texttt{"by-need"}: Step~1b replaces them}
 \tabend
 
 \blockhead{Errors}
 \tabstart{p{3.4cm}p{11.6cm}}{Exception & Raised when}
-\rejrow{\texttt{ValueError}}{\texttt{policy} is unknown, or the depot has no free slot, or $F > n_{\mathrm{lane}} H_2$}
+\rejrow{\texttt{ValueError}}{\texttt{policy} or \texttt{visits} is unknown, or the depot has no free slot, or $F > n_{\mathrm{lane}} H_2$}
 \tabend
 
 \blockhead{Keys of the returned source}
@@ -2781,6 +2782,15 @@ A cell $(i,\ell)$ is \emph{renewed} if $C_{i\ell} = 1$ and \texttt{allow\_replac
   \item \textbf{Replacements of the cycles.} At a cell with $C_{i\ell} > 1$ and \texttt{allow\_replacement} true: a forward simulation of the chained cycles (Section~\ref{sec:cycles}), the first operating year from a start $y^\star$ (initially $0$), puts a replacement at a depot day where the cell is not repaired if its state at the end of the day before the next depot day would be above $0.995\,B_{i\ell}$. The reference trajectory then gives the start $y$ of the repetitions, the smallest value with $y \ge \zeta_{H_1}$ and $\zeta_T(y) \le y$. The plan is repeated from $\max(y^\star, y)$ until $y \le y^\star$ (at most $8$ rounds). If it does not settle, it is made with an additional replacement on the last depot day of the last cycle.
   \item \textbf{Policy \texttt{"repairs-as-needed"}.} After the missions, at every renewed cell and every repairable non-renewed cell with $C_{i\ell} > 1$, the actions (nothing, repair, replacement for a renewed cell; nothing, repair for the other) on the operating depot days are searched exhaustively (not if there are more than $6$ such days). The plan with the smallest cost (Step 6) whose cell settles with every state at most $0.995$ of the cap is kept. A cell without a plan keeps the default one. The repairable cells keep their plan in Step 5.
 \end{enumerate}
+
+\blockhead{Visits by need (\texttt{visits="by-need"}, Step 1b)}
+Let $\bar\imath_{i\ell}$ be the mean over the operating days of $\mu^{\inc}_{i\ell jk}$, averaged over the missions $j$ with $e_{ij}$ and weighted by $\sum_{k > H_1} d_{jk}$, on the row quantity ($\mu$ for a quadratic row); let $\nu$ be the replacement value and $f$ the repair factor. A cell has a \emph{span} $\sigma_{i\ell}$: $B_{i\ell} - \nu_{i\ell}$ if it is renewed; else, if \texttt{allow\_repair} is true, $\max\{B_{i\ell}(1-f_{i\ell}),\ B_{i\ell} - \nu_{i\ell}\ [\text{if \texttt{allow\_replacement}}]\}$; other cells have no span. The need of vehicle $i$ is $\max_\ell H_2\, \bar\imath_{i\ell}/\sigma_{i\ell}$ (visits per year; $0$ without a span).
+\begin{enumerate}[nosep,label=\arabic*.]
+  \item \textbf{Allocation.} $n_i = 1$ for all $i$; then, $n_{\mathrm{lane}} H_2 - F$ times, $n_i \mathrel{+}= 1$ for the vehicle with the largest $\max\{\text{need}_i, 1\}/n_i$ among those with $n_i < H_2$ (a tie to the lowest index). So $\sum_i n_i \le n_{\mathrm{lane}} H_2$ and $n_i$ is in proportion to the need, scaled to the depot weeks. The shortfall of a vehicle is $\max\{0,\ \text{need}_i - n_i\}$; no exception is raised.
+  \item \textbf{Placement.} The vehicles in decreasing order of $n_i$ (a tie by index). For each phase $\phi \in \{0,\ldots,\lceil H_2/n_i \rceil - 1\}$ the $q$-th visit ($q = 0, \ldots, n_i-1$) goes to the week nearest (cyclic) to $\mathrm{round}(\phi + q H_2/n_i)$ that has a free lane and no visit of $i$. The phase with the smallest total distance is kept, then the smallest load of the weeks, then the smallest $\phi$. The visit takes the lowest free lane of its week, so a lane has one vehicle per week.
+  \item \textbf{Repair.} For the first day that has too few available vehicles or no assignment: the calendars of a vehicle in the depot that day and of a vehicle not in the depot with the same $n$ are swapped; else one visit of a vehicle in the depot is moved to the nearest week with a free lane and no visit of that vehicle. A change is kept if it lowers the number of such days (at most $200$ changes; else \texttt{RuntimeError}).
+\end{enumerate}
+Steps 3 to 6 and the checks are those of the policy chosen. The penalty of Step~3 uses $w_i$, the days to the next depot day, which is shorter for a vehicle with more visits; it lowers the penalty on the harsh missions for such a vehicle, but the missions are not otherwise steered.
 
 \blockhead{Cell check and cost}
 The run of a cell is its reference trajectory (Section~\ref{sec:encoding}), the transitory phase from the initial values and the operating phase from the fixed point $y$. The cell passes if the run settles and the excess of its reliability row is at most $10^{-9}$: $(\max \text{ state})/\text{cap} - 1$ at a cap row, else the excess of Step~2 of the loop pass of the greedy heuristic. The cost of a cell is $w_{\mathrm{init}} J^{\mathrm{init}}_{i\ell} + w_{\mathrm{op}} J^{\mathrm{op}}_{i\ell}$, with the terms of the objective (Section~\ref{sec:objective}) and the weights of the objective mode: $(0,1)$ for \texttt{operating\_average}, $(1,1)$ for \texttt{total}, $(1, (E-H_1)/H_2)$ for \texttt{evaluation\_total}. The depot days do not change, so the objective is the sum of the cell costs plus a constant.
@@ -2807,7 +2817,10 @@ The pass stops when \texttt{improve\_time\_limit} seconds have passed. The missi
 \rejrow{\texttt{objective\_before\_improvement}}{the same for the construction}
 \rejrow{\texttt{improvement\_gain}}{the difference of the two}
 \rejrow{\texttt{improvement\_trials}, \texttt{improvement\_removed}, \texttt{improvement\_moved}, \texttt{improvement\_seconds}}{the runs tried, the interventions removed and moved, and the time of the step}
-\rejrow{\texttt{lanes}, \texttt{visits\_per\_bus}}{$n_{\mathrm{lane}}$ and $n$}
+\rejrow{\texttt{lanes}, \texttt{visits\_per\_bus}}{$n_{\mathrm{lane}}$ and $n$ (with \texttt{"by-need"}, the largest $n_i$)}
+\rejrow{\texttt{visits\_option}}{the value of \texttt{visits}}
+\rejrow{\texttt{visits\_shortfall}}{$\sum_i \max\{0,\ \text{need}_i - \text{visits of } i\}$}
+\rejrow{\texttt{visits\_by\_class}}{a list with one dictionary per class of vehicles with equal eligibility, repair and replacement costs and need, by increasing need: \texttt{class}, \texttt{buses}, mean \texttt{need}, mean \texttt{visits}, \texttt{shortfall}, \texttt{largest\_gap} (weeks)}
 \rejrow{\texttt{notes}}{the swaps, the cells whose plan did not settle, the passes of the missions and the statistics of the improvement}
 \tabend
 

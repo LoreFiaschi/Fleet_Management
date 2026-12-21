@@ -199,6 +199,84 @@ def test_the_lanes_have_room_for_every_bus():
 
 
 # ===========================================================================
+# The option visits
+# ===========================================================================
+def _fast_slow(slow=0.09, fast=0.15):
+    """The synthetic fleet with buses 0-4 wearing faster (increment ``fast``) than buses 5-9 (``slow``)."""
+    mu = np.full((10, 2, 2), slow)
+    mu[:5] = fast
+    return load_config(_data(mu=mu.tolist()))
+
+
+def test_visits_equal_is_the_default_and_unchanged():
+    cfg = load_config(_data())
+    a = rw.build_rotation(cfg)[0]
+    b = rw.build_rotation(cfg, visits="equal")[0]
+    assert _digest(a.x, a.m, a.r, a.rc) == _digest(b.x, b.m, b.r, b.rc)
+    _, report = rw.build_rotation_warm_start(cfg, improve=False)
+    assert report.visits_option == "equal" and report.visits_per_bus == 2
+    assert [c["visits"] for c in report.visits_by_class] == [2.0]
+
+
+def test_unknown_visits_is_rejected():
+    with pytest.raises(ValueError, match="unknown visits"):
+        rw.build_rotation(load_config(_data()), visits="no-such-option")
+
+
+def test_need_is_larger_for_the_faster_wearing_buses():
+    cfg = _fast_slow()
+    needs = rw.visit_needs(cfg, _profiles(cfg))
+    assert needs[:5].min() > needs[5:].max() > 0.0
+    # renewed cell: H2 x increment / (cap - new), the cap of the synthetic cell being 0.3823...
+    cap = rw._cell_rows(cfg, 0, 0, _profiles(cfg))["cap"]
+    assert needs[0] == pytest.approx(12 * 0.15 / (cap - 0.05))
+
+
+def test_allocation_is_in_proportion_to_the_needs_and_within_the_capacity():
+    n = rw.allocate_visits([1.0, 2.0, 4.0], 14)                       # needs add up to 7: margin 2
+    assert list(n) == [2, 4, 8] and n.sum() == 14
+    n = rw.allocate_visits([6.0, 6.0, 1.0, 1.0], 8)                   # the needs exceed the capacity
+    assert n.sum() <= 8 and n.min() >= 1 and n[0] >= n[2] and n[1] >= n[3]
+    n = rw.allocate_visits([5.4] * 5 + [1.08] * 5, 24)
+    assert n.sum() <= 24 and n[:5].min() > n[5:].max()
+    assert rw.allocate_visits([30.0, 1.0], 40, period=12).max() <= 12   # at most one visit a week
+
+
+def test_placement_has_one_bus_per_lane_and_week_and_even_gaps():
+    n = [4, 4, 3, 2, 2, 1, 1, 1]
+    calendar = rw.place_visits(n, 2, 12)
+    slots = [(week, lane) for visits in calendar for week, lane in visits]
+    assert len(slots) == len(set(slots)) == sum(n) and all(0 <= lane < 2 for _, lane in slots)
+    assert [len(v) for v in calendar] == n
+    assert all(len({w for w, _ in v}) == len(v) for v in calendar)             # one visit of a bus per week
+    assert rw.cyclic_gap([w for w, _ in calendar[0]], 12) == 3                 # 4 visits in 12 weeks: gaps of 3
+    assert rw.cyclic_gap([w for w, _ in calendar[2]], 12) <= 5
+
+
+def test_by_need_gives_more_visits_to_the_faster_wearing_buses_within_the_capacity():
+    cfg = _fast_slow()
+    source, report = rw.build_rotation_warm_start(cfg, improve=False, visits="by-need")
+    x = source["x"]
+    visits = x[:, 0, :cfg.H2].sum(axis=1)
+    assert visits[:5].sum() > visits[5:].sum() and visits[:5].min() >= visits[5:].max()
+    assert visits.sum() <= 2 * cfg.H2 and x[:, 0, :].sum(axis=0).max() <= 2
+    assert np.all(x[:, 1:, :].sum(axis=0) == cfg.d) and np.all(x.sum(axis=1) <= 1)
+    assert report.validator_passed and report.visits_option == "by-need"
+    assert [c["buses"] for c in report.visits_by_class] == [5, 5]
+    assert report.visits_by_class[0]["visits"] < report.visits_by_class[1]["visits"]     # classes: increasing need
+
+
+def test_by_need_reports_a_shortfall_and_does_not_raise():
+    cfg = _fast_slow(slow=0.15, fast=0.3)                  # the needs exceed the 24 depot weeks
+    needs = rw.visit_needs(cfg, _profiles(cfg))
+    assert np.maximum(needs, 1.0).sum() > 24
+    sched, info, runs, notes = rw.build_rotation(cfg, visits="by-need")
+    assert int(info["depot"][:, :cfg.H2].sum()) <= 24
+    assert sum(c["shortfall"] for c in info["visit_summary"]) > 0.0
+    assert any("shortfall" in n for n in notes)
+
+
+# ===========================================================================
 # The greedy heuristic stays as the fall-back
 # ===========================================================================
 def test_greedy_warm_start_is_unchanged_by_the_rotation_start():

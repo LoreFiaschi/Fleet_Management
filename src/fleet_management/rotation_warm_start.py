@@ -8,13 +8,17 @@ returns ``(source, report)`` like ``build_greedy_warm_start``. The source holds 
 depot has no free slot.
 
 Construction (weeks k = 0, ..., T - 1; the pattern of the visits repeats with the period H2):
-1. Depot lanes. A week has ``F`` minus the largest demand free slots; they form lanes. A lane
+1. Depot lanes (option ``visits="equal"``, the default). A week has ``F`` minus the largest demand free slots; they form lanes. A lane
    has H2 slots in the repetition. The bus at place ``b`` of a lane visits at the weeks
    ``b``, ``b + s``, ..., ``b + (n - 1) s`` modulo H2, with ``n`` the largest visit count that
    fits the slots and ``s = H2 // n``.
 2. Order. The buses are ranked by the time to the cap of their cells, (cap - start) / (largest
    weekly increment), the smallest first; rank r goes to lane r mod (lanes), place r // (lanes).
    A week in which the buses away cannot cover the demand is repaired by swapping two buses.
+   Option ``visits="by-need"`` replaces steps 1 and 2: ``visit_needs`` (the visits per year that the binding cell of
+   each bus needs), ``allocate_visits`` (integers, sum at most the depot weeks of a year, scaled down in proportion
+   if the needs are larger), ``place_visits`` (as even as possible over the weeks, one bus per lane and week) and
+   ``repair_calendar`` (a week that cannot cover its demand). Steps 3 to 6 are the same.
 3. Missions. Each week a minimum-cost assignment (scipy ``linear_sum_assignment``): 0 to keep
    the line of the week before, 1 to change, plus a penalty on the projected state at the
    next visit of the cells that are renewed at every visit.
@@ -72,6 +76,10 @@ POLICIES = {
     "repairs-as-needed": ("renewed", "repaired"),
 }
 
+# Calendars of the depot visits (module docstring, steps 1 and 2).
+# equal: every bus has the same number of visits per year. by-need: the visits of a year are shared by the need of the buses.
+VISITS = ("equal", "by-need")
+
 
 # ===========================================================================
 # Report
@@ -98,6 +106,9 @@ class RotationWarmStartReport:
     lanes: int
     visits_per_bus: int
     notes: list = field(default_factory=list)
+    visits_option: str = "equal"
+    visits_shortfall: float = 0.0
+    visits_by_class: list = field(default_factory=list)
 
     def as_dict(self) -> dict:
         """The keys, in this order, as plain Python types."""
@@ -121,6 +132,9 @@ class RotationWarmStartReport:
             "lanes": int(self.lanes),
             "visits_per_bus": int(self.visits_per_bus),
             "notes": [str(n) for n in self.notes],
+            "visits_option": str(self.visits_option),
+            "visits_shortfall": float(self.visits_shortfall),
+            "visits_by_class": [dict(c) for c in self.visits_by_class],
         }
 
 
@@ -302,6 +316,237 @@ def repair_lanes(cfg, order, geo, notes):
                 break
         if not done:
             raise RuntimeError(f"no swap makes week {k + 1} feasible")
+
+
+# ===========================================================================
+# 2b. Visits by need
+# ===========================================================================
+def visit_needs(cfg, profiles) -> np.ndarray:
+    """Visits per year ``(F,)`` that the binding cell of each bus needs (``visits="by-need"``, module docstring).
+
+    Over the cells that are renewed at every visit or may be repaired (the other cells are not tied to the visits),
+    with the weekly increment ``inc`` of the row quantity averaged over the operating weeks and over the lines that the
+    bus may serve, weighted by the demand of the line: a renewed cell may wait ``(B - new) / inc`` weeks between two
+    visits (``B`` the bound of the row); a repairable cell, after a repair at the fixed point (repair factor ``f``),
+    ``B (1 - f) / inc`` weeks, or ``(B - new) / inc`` weeks if it may be replaced and this is longer. The need is
+    ``H2 / (weeks)``, the largest over the cells of the bus; a bus without such a cell needs 0.
+    """
+    H1, H2 = cfg.H1, cfg.H2
+    renewed = renewed_cells(cfg)
+    weight = np.asarray(cfg.d, dtype=float)[:, H1:].sum(axis=1)
+    out = np.zeros(cfg.F)
+    cache = {}
+    for i in range(cfg.F):
+        w = weight * np.asarray(cfg.eligible[i], dtype=float)
+        if w.sum() <= 0.0:
+            continue
+        for l in range(cfg.L):
+            repairable = bool(cfg.allow_repair[i, l]) and not renewed[i, l]
+            if not (renewed[i, l] or repairable):
+                continue
+            q, bound = plan_row(_cap_of(cfg, i, l, profiles, cache))
+            item = next(it for it in _cell_quantities(cfg, i, l, profiles) if it["q"] == q)
+            inc = float(w @ item["increment"][:, H1:].mean(axis=1) / w.sum())
+            if inc <= 0.0:
+                continue
+            spans = []
+            if repairable and item["factor"] < 1.0:
+                spans.append(bound * (1.0 - item["factor"]))
+            if renewed[i, l] or cfg.allow_replacement[i, l]:
+                spans.append(bound - item["new"])
+            span = max(spans) if spans else 0.0
+            out[i] = max(out[i], H2 * inc / span if span > 0.0 else float(H2))
+    return out
+
+
+def allocate_visits(needs, capacity: int, period: int | None = None) -> np.ndarray:
+    """Integer visits per year ``(F,)``, each at least 1, with sum ``capacity`` (the depot weeks of a year).
+
+    Starting from one visit per bus, each further visit goes to the bus with the largest need per visit (a tie to the
+    lowest index); a bus has at most ``period`` visits. The visits are then in proportion to the needs, scaled to the
+    depot weeks: down if the needs exceed them (the buses then have a shortfall), up if they do not (every bus then has a
+    margin).
+    """
+    target = np.maximum(np.asarray(needs, dtype=float), 1.0)
+    n = np.ones(len(target), dtype=int)
+    for _ in range(max(0, capacity - len(target))):
+        ratio = target / n
+        if period is not None:
+            ratio = np.where(n < period, ratio, -1.0)
+            if ratio.max() < 0.0:                             # every bus has a visit in every week
+                break
+        n[int(np.argmax(ratio))] += 1
+    return n
+
+
+def _nearest_free_week(target: int, occupied, used, lanes: int, period: int):
+    """The week nearest to ``target`` (cyclic) with a free lane and not in ``used``; ``(week, distance)`` or ``None``."""
+    for distance in range(period // 2 + 1):
+        for week in dict.fromkeys(((target + distance) % period, (target - distance) % period)):
+            if occupied[week] < lanes and week not in used:
+                return week, distance
+    return None
+
+
+def place_visits(n, lanes: int, period: int) -> list[list[tuple[int, int]]]:
+    """Calendar of every bus: its visits as ``(week, lane)``, at most one bus per lane and week.
+
+    Greedy: the buses with the most visits first. For a bus with ``v`` visits the targets are ``phase + q period / v``;
+    each goes to the free lane-week nearest to it, and the phase with the smallest total distance is kept (then the
+    smallest load of the weeks, then the smallest phase).
+    """
+    n = [int(v) for v in n]
+    if sum(n) > lanes * period:
+        raise ValueError("the visits do not fit the lanes")
+    occupied = [0] * period
+    calendar: list = [None] * len(n)
+    for b in sorted(range(len(n)), key=lambda b: (-n[b], b)):
+        best = None
+        for phase in range(max(1, -(-period // n[b]))):
+            trial, used, cost, load = list(occupied), [], 0, 0
+            for q in range(n[b]):
+                found = _nearest_free_week(int(round(phase + q * period / n[b])) % period, trial, used, lanes, period)
+                if found is None:
+                    cost = None
+                    break
+                week, distance = found
+                cost, load = cost + distance, load + trial[week]
+                trial[week] += 1
+                used.append(week)
+            if cost is not None and (best is None or (cost, load, phase) < best[0]):
+                best = ((cost, load, phase), used)
+        if best is None:
+            raise RuntimeError(f"no free lane-weeks for the {n[b]} visits of bus {b + 1}")
+        calendar[b] = []
+        for week in sorted(best[1]):
+            calendar[b].append((week, occupied[week]))
+            occupied[week] += 1
+    return calendar
+
+
+def calendar_depot(calendar, F: int, T: int, period: int) -> np.ndarray:
+    """Boolean ``(F, T)``: the bus is in the depot in week k (the pattern repeats with the period)."""
+    depot = np.zeros((F, T), dtype=bool)
+    for i, visits in enumerate(calendar):
+        for week, _ in visits:
+            depot[i, week::period] = True
+    return depot
+
+
+def repair_calendar(cfg, calendar, n, lanes: int, period: int, notes):
+    """Change the calendar until every week can cover its demand: swap the calendars of two buses with the same
+    number of visits, or else move one visit of a bus in an infeasible week to the nearest free lane-week.
+    ``notes`` collects what was done (at most 200 changes; else ``RuntimeError``). Returns the depot matrix."""
+    F, T = cfg.F, cfg.T
+    depot = calendar_depot(calendar, F, T, period)
+    bad = {k for k in range(T) if not week_feasible(cfg, depot, k)}
+    changes = 0
+
+    def judge(trial_depot, residues):
+        affected = {k for k in range(T) if k % period in residues}
+        return (bad - affected) | {k for k in affected if not week_feasible(cfg, trial_depot, k)}
+
+    while bad:
+        if changes > 200:
+            raise RuntimeError(f"the calendar cannot be repaired: weeks {sorted(bad)[:5]} have no feasible assignment")
+        k = min(bad)
+        visitors = [i for i in range(F) if depot[i, k]]
+        done = False
+        for v in visitors:                                          # a swap of two calendars
+            for u in range(F):
+                if u == v or depot[u, k] or n[u] != n[v]:
+                    continue
+                residues = {w for w, _ in calendar[v]} ^ {w for w, _ in calendar[u]}
+                if not residues:
+                    continue
+                trial = depot.copy()
+                trial[[v, u]] = trial[[u, v]]
+                new_bad = judge(trial, residues)
+                if len(new_bad) < len(bad):
+                    calendar[v], calendar[u] = calendar[u], calendar[v]
+                    depot, bad, done = trial, new_bad, True
+                    notes.append(f"calendars of buses {v + 1} and {u + 1} swapped for week {k + 1}")
+                    break
+            if done:
+                break
+        if not done:                                                # else a move of one visit
+            lane_use = [set() for _ in range(period)]
+            for visits in calendar:
+                for week, lane in visits:
+                    lane_use[week].add(lane)
+            for v in visitors:
+                own = {w for w, _ in calendar[v]}
+                for week, lane in calendar[v]:
+                    if week != k % period:
+                        continue
+                    for w in sorted((w for w in range(period) if w not in own and len(lane_use[w]) < lanes),
+                                    key=lambda w: min((w - week) % period, (week - w) % period)):
+                        trial = depot.copy()
+                        trial[v, :] = False
+                        trial[v, :] = calendar_depot([[(x, 0) for x in own - {week} | {w}]], 1, T, period)[0]
+                        new_bad = judge(trial, {week, w})
+                        if len(new_bad) < len(bad):
+                            free = min(set(range(lanes)) - lane_use[w])
+                            calendar[v] = sorted([c for c in calendar[v] if c[0] != week] + [(w, free)])
+                            depot, bad, done = trial, new_bad, True
+                            notes.append(f"bus {v + 1}: visit of week {week + 1} moved to week {w + 1} for week {k + 1}")
+                            break
+                    if done:
+                        break
+                if done:
+                    break
+        if not done:
+            raise RuntimeError(f"no change makes week {k + 1} feasible")
+        changes += 1
+    return depot
+
+
+def visit_plan(cfg, profiles, geo, notes):
+    """The visit calendar of ``visits="by-need"``: needs, allocation, placement and repair. Returns a dictionary with
+    ``depot``, ``calendar`` (per bus, ``(week, lane)``), ``visits`` and ``needs``; ``notes`` collects the shortfall."""
+    needs = visit_needs(cfg, profiles)
+    capacity = geo.lanes * geo.period
+    n = allocate_visits(needs, capacity, geo.period)
+    calendar = place_visits(n, geo.lanes, geo.period)
+    depot = repair_calendar(cfg, calendar, n, geo.lanes, geo.period, notes)
+    short = float(np.maximum(needs - n, 0.0).sum())
+    notes.append(f"visits by need: {int(n.sum())} of {capacity} depot weeks of a year used; the needs add up to "
+                 f"{float(np.maximum(needs, 1.0).sum()):.1f}"
+                 + (f", shortfall {short:.1f} visits" if short > 1e-9 else ""))
+    return {"depot": depot, "calendar": calendar, "visits": n, "needs": needs}
+
+
+def bus_classes(cfg, needs) -> np.ndarray:
+    """Class label ``(F,)`` of every bus: equal eligibility, costs and need (the bus types of the case study); the
+    classes are numbered by increasing need."""
+    keys = [(np.asarray(cfg.eligible[i]).tobytes(), np.asarray(cfg.C_R[i], dtype=float).tobytes(),
+             np.asarray(cfg.C_rep[i], dtype=float).tobytes(), round(float(needs[i]), 6)) for i in range(cfg.F)]
+    order = sorted(set(keys), key=lambda key: (key[3], keys.index(key)))
+    return np.array([order.index(key) for key in keys])
+
+
+def cyclic_gap(weeks, period: int) -> int:
+    """The largest cyclic gap between two consecutive visits (``period`` for one visit)."""
+    weeks = sorted(set(int(w) for w in weeks))
+    if not weeks:
+        return period
+    return max((weeks[(a + 1) % len(weeks)] - weeks[a]) % period or period for a in range(len(weeks)))
+
+
+def visit_summary(cfg, depot, needs) -> list[dict]:
+    """Per class of buses (``bus_classes``): ``buses``, mean ``need``, mean ``visits``, ``shortfall`` (the sum over the
+    buses of max(0, need - visits)) and ``largest_gap`` in weeks."""
+    labels = bus_classes(cfg, needs)
+    period = cfg.H2
+    out = []
+    for c in range(int(labels.max()) + 1):
+        members = [i for i in range(cfg.F) if labels[i] == c]
+        visits = np.array([int(depot[i, :period].sum()) for i in members])
+        need = np.asarray(needs)[members]
+        out.append({"class": c + 1, "buses": len(members), "need": float(need.mean()), "visits": float(visits.mean()),
+                    "shortfall": float(np.maximum(need - visits, 0.0).sum()),
+                    "largest_gap": max(cyclic_gap(np.nonzero(depot[i, :period])[0], period) for i in members)})
+    return out
 
 
 # ===========================================================================
@@ -793,17 +1038,25 @@ def apply_policy(cfg, sched, profiles, policy, notes):
 # The schedule
 # ===========================================================================
 def build_schedule(cfg, profiles, notes, geo, y_floor=None, order=None, mission_weight=0.0, renewed_share=1.0,
-                   loop_margin=0.0):
-    """Lanes, missions and interventions. Returns ``(sched, info)``."""
-    if order is None:
-        order = [int(i) for i in np.argsort(time_to_cap(cfg, profiles), kind="stable")]
-    slot, lane_lists, depot = repair_lanes(cfg, order, geo, notes)
+                   loop_margin=0.0, plan=None):
+    """Lanes, missions and interventions. Returns ``(sched, info)``.
+
+    ``plan`` (``visit_plan``) is the visit calendar of ``visits="by-need"``; without it the lanes are built from ``order``.
+    """
+    if plan is not None:
+        order, slot, lane_lists, depot = None, None, None, plan["depot"]
+    else:
+        if order is None:
+            order = [int(i) for i in np.argsort(time_to_cap(cfg, profiles), kind="stable")]
+        slot, lane_lists, depot = repair_lanes(cfg, order, geo, notes)
     damage = damage_cost(cfg, profiles, renewed_share) if mission_weight > 0.0 else None
     x = assign_missions(cfg, profiles, depot, y_floor=y_floor, damage=damage, weight=mission_weight)
     sched = Intervention(cfg, x, loop_margin)
     for i in range(cfg.F):
         default_interventions(cfg, sched, i, depot[i])
     info = {"order": order, "slot": slot, "lanes": lane_lists, "depot": depot, "geometry": geo}
+    if plan is not None:
+        info["calendar"] = plan["calendar"]
     return sched, info
 
 
@@ -828,8 +1081,13 @@ def settle_all(cfg, sched, profiles, notes, forced=None, fixed=()):
 
 
 def build_rotation(cfg, passes: int = 3, policy: str = "default", mission_weight: float = 0.0,
-                   renewed_share: float = 1.0, improve: bool = False, improve_time_limit: float = IMPROVE_TIME_LIMIT):
+                   renewed_share: float = 1.0, improve: bool = False, improve_time_limit: float = IMPROVE_TIME_LIMIT,
+                   visits: str = "equal"):
     """The whole construction. Returns ``(sched, info, runs, notes)``.
+
+    ``visits`` (see ``VISITS``) is the calendar of the depot: ``equal`` the lanes of the module docstring, ``by-need``
+    the visits shared by the need of the buses (``visit_plan``). ``info["needs"]`` and ``info["visit_summary"]`` hold the
+    needs and the visits, shortfall and largest gap per class of buses.
 
     A pass builds the lanes, the missions and the interventions. If a cell passes its cap, the next pass gives
     the mission penalty the state ``y`` at the start of the operating phase (``y_floor``). ``policy`` (see
@@ -840,15 +1098,20 @@ def build_rotation(cfg, passes: int = 3, policy: str = "default", mission_weight
     """
     if policy not in POLICIES:
         raise ValueError(f"unknown policy {policy!r}; choose one of {sorted(POLICIES)}")
+    if visits not in VISITS:
+        raise ValueError(f"unknown visits {visits!r}; choose one of {list(VISITS)}")
     geo = lane_geometry(cfg)
     loop_margin = 0.0 if policy == "default" else POLICY_LOOP_MARGIN
     profiles = _profiles(cfg)
     notes: list[str] = []
+    plan, plan_notes = None, []
+    if visits == "by-need":
+        plan = visit_plan(cfg, profiles, geo, plan_notes)
     y_floor = None
     for number in range(passes):
-        pass_notes: list[str] = []
+        pass_notes: list[str] = list(plan_notes)
         sched, info = build_schedule(cfg, profiles, pass_notes, geo, y_floor=y_floor, mission_weight=mission_weight,
-                                     renewed_share=renewed_share, loop_margin=loop_margin)
+                                     renewed_share=renewed_share, loop_margin=loop_margin, plan=plan)
         fixed = ()
         if policy != "default":
             fixed, _ = apply_policy(cfg, sched, profiles, policy, pass_notes)
@@ -864,6 +1127,9 @@ def build_rotation(cfg, passes: int = 3, policy: str = "default", mission_weight
                 notes.append(f"{number + 1} passes of the missions (the state y of the operating start fed back)")
             break
         y_floor = y
+    info["visits"] = visits
+    info["needs"] = visit_needs(cfg, profiles) if plan is None else plan["needs"]
+    info["visit_summary"] = visit_summary(cfg, info["depot"], info["needs"])
     info["improvement"] = None
     if improve:
         info["improvement"] = improve_schedule(cfg, sched, profiles, runs, notes, improve_time_limit)
@@ -1176,7 +1442,8 @@ def component_init(cfg, result) -> np.ndarray:
 # ===========================================================================
 def build_rotation_warm_start(cfg, policy: str = "default", *, improve: bool = True,
                               improve_time_limit: float = IMPROVE_TIME_LIMIT, mission_weight: float = 0.0,
-                              renewed_share: float = 1.0) -> tuple[dict, RotationWarmStartReport]:
+                              renewed_share: float = 1.0, visits: str = "equal"
+                              ) -> tuple[dict, RotationWarmStartReport]:
     """Build a warm-start source and its report from the input (spec, "Warm Starts", the rotation start).
 
     ``cfg`` is the normalised configuration (``load_config``). ``policy`` is ``"default"`` or
@@ -1184,11 +1451,12 @@ def build_rotation_warm_start(cfg, policy: str = "default", *, improve: bool = T
     the improved schedule fails the structural validator or does not lower the objective, the schedule of the
     construction is returned. The source has the same keys as that of ``build_greedy_warm_start``. The report counts
     the interventions and states whether the start passes every cap and the structural validator (``feasible``).
-    Raises ``ValueError`` for an unknown policy or a depot without a free slot.
+    ``visits`` is ``"equal"`` or ``"by-need"`` (``VISITS``). Raises ``ValueError`` for an unknown policy or ``visits``, or
+    a depot without a free slot.
     """
     profiles = _profiles(cfg)
     sched, info, runs, notes = build_rotation(cfg, policy=policy, mission_weight=mission_weight,
-                                              renewed_share=renewed_share)
+                                              renewed_share=renewed_share, visits=visits)
     result = result_from_schedule(cfg, sched, profiles, runs)
     check = check_schedule(cfg, result)
     objective_before = float(result["objective"])
@@ -1231,7 +1499,10 @@ def build_rotation_warm_start(cfg, policy: str = "default", *, improve: bool = T
         improvement_moved=int(stats["moved"]),
         improvement_seconds=float(stats["seconds"]),
         lanes=geo.lanes,
-        visits_per_bus=geo.visits,
+        visits_per_bus=geo.visits if visits == "equal" else int(info["depot"][:, :cfg.H2].sum(axis=1).max()),
         notes=list(notes),
+        visits_option=visits,
+        visits_shortfall=float(sum(c["shortfall"] for c in info["visit_summary"])),
+        visits_by_class=info["visit_summary"],
     )
     return sched.source(), report

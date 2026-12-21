@@ -34,7 +34,7 @@ Details: `records/project_history.md`, section "Commands".
 
 | Item | State |
 |---|---|
-| Specification | `spec/spec.tex`, version 2.4 |
+| Specification | `spec/spec.tex`, version 2.5 |
 | Scoping document | `scoping.tex`, restructured in the project-scoping layout; removed parts in `scoping_archive.tex` |
 | Case study | the VBZ garage Hardau (see above); dossiers, line tables and scripts in `case_study/`. Weekly instance: `case_study/scripts/instance/`, design in `case_study/instance_design.md`; base instance `week65f.h5`, calibrated instances on Euler, confidential (`EULER.md`); runs in `results/case_runs/` (git-ignored). Open: `Things to change.txt`, items "Gap of the weekly case-study solve" and "Validation of a schedule with bus-days of k parts". Details: `records/project_history.md`, section "Details moved from CLAUDE.md at the polish of 21 Dec 2026" |
 | Simulator for validating a schedule | exists: `simulator/`, `spec/simulator_spec.tex` version 0.17, steps 1-10 (blocks to degradation calibration); runs on the eight lines in `EULER.md` |

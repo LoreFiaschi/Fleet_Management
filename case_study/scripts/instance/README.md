@@ -152,13 +152,14 @@ run_case.sbatch INPUT [TIME_LIMIT_SECONDS] [EXTRA_OPTIONS]` (32 cores, 2 GB per 
 | `symmetry_classes.py` | `python symmetry_classes.py INPUT`: prints the classes of identical buses of an input, their sizes and the base-10 logarithm of the order of their symmetry group; `solve_case.py` uses its function `classes_ignoring_initial_states` |
 | `perturb_instance.py` | `python perturb_instance.py IN.h5 OUT.h5 --target increments\|costs [--eps 1e-3] [--rank class\|global]`: writes a copy of an HDF5 input in which the identical buses differ by a factor `1 + eps k / n`; `increments` changes the mean increments (the matrix), `costs` changes the repair and replacement costs (the objective only) |
 | `basis_nullvector.py` | `python basis_nullvector.py INPUT.h5 [--relaxation-rows] [--v3-form plus\|drop] [--k 5] [--top 40]`: solves the LP relaxation (Gurobi), takes the optimal basis, and prints the columns and rows where the `k` smallest singular vectors of the basis matrix have their mass |
+| `gap_split.py` | `python gap_split.py INPUT --schedule RESULT.h5 [model options of solve_case.py] [--expected-cost C] [--threads N] [--time-limit S] [--out REPORT.md]`: builds the model with the original cost coefficients, solves its LP relaxation, fixes the binaries of the schedule and solves the rest, and reports the objective of both split by term and component, with each term's share of the gap; `--expected-cost` gives the schedule's true cost when the result file comes from a run with the cost tie-break. On Euler: `euler/gap_split.sbatch` |
 
 ## Depot-rotation start (`rotation_start.py`)
 
 The construction is in the library, `fleet_management.rotation_warm_start` (`build_rotation_warm_start(cfg, policy)`
 returns `(source, report)` like the greedy heuristic). `rotation_start.py` is its command-line wrapper for the weekly
 instance: `python rotation_start.py INPUT [--out SOURCE.npz] [--report REPORT.md] [--no-gamma-tail] [--policy default|repairs-as-needed]
-[--improve] [--improve-time-limit S] [--mission-weight W] [--tire-share S]` builds a periodic schedule and writes it as a
+[--visits equal|by-need] [--improve] [--improve-time-limit S] [--mission-weight W] [--tire-share S]` builds a periodic schedule and writes it as a
 warm-start source, with a report. It needs numpy and scipy only (no Gurobi). It shows that a feasible schedule exists
 (checked on the reference trajectory of the library) and gives Gurobi a start. Every quantity below is computed from the
 input; the numbers in brackets are those of the weekly case study.
@@ -168,6 +169,11 @@ input; the numbers in brackets are those of the weekly case study.
    `s = H2 // n` (3 visits, `s = 17`), so every cyclic gap is 17 or 18 weeks. The buses are ranked by time to cap (the most
    urgent first); a week whose buses away cannot cover the demand (too many articulated buses) is repaired by swapping two
    places.
+   With `--visits by-need` the visits are shared by need instead (default `equal`, the construction above): the need of a
+   bus is the visits per year that its binding cell (the steer tire, the battery) needs, from the weekly increment averaged
+   over the lines it may serve, weighted by demand; the 208 depot weeks of a year are shared in proportion to the needs (at least 1 visit per bus: from one visit each, every
+   further visit goes to the bus with the largest need per visit), spread evenly over the weeks, one bus per lane and week.
+   The report and the printout give, per class of buses, the need, the visits, the shortfall and the largest gap.
 2. Missions: a minimum-cost assignment per week (`scipy.optimize.linear_sum_assignment`): 0 to keep the line, 1 to
    change, plus a penalty on the projected state at the next visit of the cells that are renewed at every visit.
 3. Interventions: a cell with one cycle that may be replaced is replaced at every visit (the tires); another cell that may
