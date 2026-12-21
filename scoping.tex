@@ -5023,7 +5023,7 @@ Energy per km of a line
     The fit rests on two lines of one bus (Section~\ref{sec:cs_components}, \emph{Limits of the increment}).
     No drive cycle and no traffic.
   & Simulator, step~5: forces, efficiencies, recuperation, heating and loads, second by second.
-    On the eight lines it gives 1.4 to 3.0\,kWh/km, the instance 0.9 to 1.7\,kWh/km (Section~\ref{sec:cs_calibration}). \\
+    Section~\ref{sec:cs_plausibility} compares its energy per km with the instance and with measurements. \\
 DOD and cycle fade
   & \textbf{Approximated.} The fade per EFC is taken at one depth per type, line and week: the energy of a mean day over the usable energy, at most~$1$.
     So every day is one discharge from a full battery.
@@ -5070,7 +5070,7 @@ Tire wear by axle
     The route, the load, the speed and the season do not change it.
     A component is one tire of its set, so by the union bound the set fails with probability at most $n\varepsilon$ (Assumption~\ref{as:tire_set}).
   & Simulator, step~7b: wear per second from the slip energy of each axle, scaled to the level of the instance.
-    The calibrated steer-axle increments exceed the route evidence (Section~\ref{sec:cs_calibration}, \emph{Limits of the degradation calibration}). \\
+    The calibrated steer-axle increments exceed the route evidence (Section~\ref{sec:cs_plausibility}, \emph{Tires}). \\
 Inverter thermal cycling
   & \textbf{Approximated.} Miner damage per stop at one reference swing of the junction temperature, with two cycles per stop (Assumption~\ref{as:inverter_cycles}), times a grade factor and a coolant factor (Eq.~\eqref{eq:cs_inverter}).
     The spread of module life enters~$\tau$ (Eq.~\eqref{eq:cs_inv_tau}).
@@ -5434,11 +5434,17 @@ Its values per type are in the records \nolinkurl{case_study/instance_design.md}
     \begin{itemize}
       \item $c_{\mathrm{cal}}$ and $k_{\mathrm{EFC}}$ are secant rates of the fade models of large LFP (lithium iron phosphate) and NMC cells that NREL (the US National Renewable Energy Laboratory) publishes as code~\cite{BLASTLite}: the loss over 10 years, or over 3,000 cycles, divided by the time or the number of cycles.
         They hold at 25\,$^\circ$C, the temperature at which the eCitaro keeps its cells~\cite{DaimlerTruck2022eCitaro}.
+        For NMC, each rate is the median of four large cells, at a state of charge of 50\,\% for the calendar fade and at a charge rate of 0.3C for the cycle fade (record \nolinkurl{case_study/types_battery.md}, entries T1b--T1e and section~3.1).
         The maker's claim of 4,000 cycles~\cite{DaimlerTruck2022eCitaro} gives $5 \cdot 10^{-5}$ per cycle, calendar fade included.
         The instance uses $c_{\mathrm{cal}} = 2.3 \cdot 10^{-5}$ per day for NMC and $1.0 \cdot 10^{-5}$ for LFP, and $k_{\mathrm{EFC}}$ by the depth of discharge: for NMC from $2.5 \cdot 10^{-5}$ at a depth of 0.4 to $5.1 \cdot 10^{-5}$ at 0.8, for LFP $4.0 \cdot 10^{-5}$ (record \nolinkurl{case_study/types_battery.md}).
       \item $e_0$ and $k_\theta$ fit two Zurich lines of the VBZ trial bus: about 0.74\,kWh/km at a mean gradient of 1.2\% and 0.91\,kWh/km at 3.8\% (chart values read by us)~\cite[p.~35]{VBZ2019}.
       \item $P_{\mathrm{HVAC}} = 4.8$\,kW is an average auxiliary power of 8\,kW~\cite[Sec.~4.1]{Gohlich2018} less 40\%: with its heat pump, the eCitaro needs about 40\% less HVAC energy than the diesel Citaro~\cite{DaimlerTruck2023eCitaro}.
         The VBZ trial bus heated with diesel fuel, so $P_{\mathrm{HVAC}}$ comes on top of the fit.
+        The weekly instance raises it below 10\,$^\circ$C, to $4.8 + 0.48\,(10 - T)$\,kW at the weekly air temperature~$T$ (our estimate; instance record \nolinkurl{case_study/instance_design.md}, Section~8.1).
+      \item \textbf{Heating rule.} The MAN Lion's City 12\,E of VBZ heats with a diesel heater below 7\,$^\circ$C~\cite[Sec.~1.2]{Konzept2025}; we assume the same for the 18\,E (our estimate).
+        So in a week below 7\,$^\circ$C the electric HVAC energy of both types is that of the heat pump alone: $0.84\,\mathrm{kWh}/44\,\mathrm{km} = 0.019$\,kWh/km, measured on one winter round trip~\cite[Table~1]{Konzept2025}.
+        The HESS bus has no such rule.
+        The instance generator and the simulator apply the same rule.
     \end{itemize}
     On line 31 the formula gives 1.11\,kWh/km, 1.02\,EFC and $6.8 \cdot 10^{-5}$ per weekday, that is 2.8\% per 100,000\,km (our computation).
     On line 83 it gives 1.01\,kWh/km, 0.50\,EFC and $4.7 \cdot 10^{-5}$ per weekday, that is 3.6\% per 100,000\,km, because the calendar fade is spread over fewer km.
@@ -5929,9 +5935,9 @@ Junction temperature: the temperature of the semiconductor chip.}
 3. Travel times & Take the driving time of each link, per hour, and the dwell time at each stop from the twin's calibrated run. & own code; twin \\
 4. Drive cycle & Drive every bus alone in SUMO, one second per step: service acceleration and braking, lights at the twin's light links, lower speeds on congested links, holding at stops. Ten seeds give ten traces of a block. & SUMO 1.22 \\
 5. Energy, power & Rolling, air, grade and inertia forces; drive and recuperation efficiency and power caps; HVAC power from the air temperature; constant auxiliaries; runs to and from the depot. Mass: empty mass plus 68~kg per passenger \cite[Sect.~3.3.2]{Heide2025}; VBZ load per stop and hour, times a random factor per departure. & own code; \cite[Eqs.~1--2]{Konzept2025}; loads \cite{VBZFahrgast2025} \\
-6. SOC, charging & Integrate the battery power over the block; charge in the depot back to full, and at a terminus with a charger. Split a block longer than the range; flag a block whose SOC falls below a minimum. & own code \\
+6. SOC, charging & Integrate the battery power over the block; charge in the depot back to full, and at a terminus with a charger. Split a block longer than the range, in the week of the largest HVAC power of the bus type; flag a block whose SOC falls below a minimum. & own code \\
 7a. Battery & Rainflow count of the SOC series; cycle fade by the depth of each cycle, and calendar fade, with the law of the instance (user, 14 Dec 2026). & own code \\
-7b. Tires & Tread wear per second from the slip energy (force squared over normal load), scaled to the wear rate of Section~\ref{sec:cs_components}. & own code \\
+7b. Tires & Tread wear per second from the slip energy (force squared over normal load), scaled to the wear rate of Section~\ref{sec:cs_components}; lateral force from the curvature of the path. & own code \\
 7c. Inverter & Motor current, losses, junction temperature from a thermal network, rainflow count and Miner sum with the power-cycling model of Section~\ref{sec:cs_components}. & own code \\
 8. Failures & Follow each bus of a schedule day by day; each day of a mission week draws a block and a seed. Draw a random factor per unit: fade rate, wear rate per tire, module strength (Weibull law). Apply the planned repairs and replacements. A unit fails when its damage passes its limit. & own code \\
 9. Monte Carlo & Repeat step 8, 1,000 times by default. Compare the share of failed units in each week with the risk level. & own code \\
@@ -5940,9 +5946,18 @@ Junction temperature: the temperature of the semiconductor chip.}
 \end{tabularx}
 \end{table}
 
-\paragraph{Heating rule.}
-Below 7\,$^\circ$C the MAN Lion's City 12\,E and 18\,E heat with a diesel heater, so their electric HVAC energy is that of the heat pump: $0.84\,\mathrm{kWh}/44\,\mathrm{km} = 0.019$\,kWh/km \cite[Table~1]{Konzept2025}.
-The HESS bus is unchanged.
+\paragraph{Split of long blocks.}
+Step~6 cuts a block that the range cannot cover into parts, each starting from the depot with a full battery.
+The cuts are the same in every week, so they are taken in the week of the largest energy demand of the bus type.
+The temperature enters the energy of a block only through the HVAC power, so this is the week of the largest HVAC power.
+With the heating rule (Section~\ref{sec:cs_components}), it is the coldest week of 7\,$^\circ$C or more for the two MAN types (7.1\,$^\circ$C), and the coldest week for the HESS ($-0.1\,^\circ$C).
+
+\paragraph{Curvature of the path.}
+Step~7b takes the lateral force of a tire from the curvature of the path.
+The curvature comes from the stored positions, on the length of the path between them, with a window of 10\,m.
+It is at most $1/R_{\min}$, with $R_{\min} = 5.3$\,m for every type: the inner radius of the turning ring that every vehicle must meet in the EU \cite[Annex~I, point~1.5]{CouncilDirective9653}.
+No maker gives a turning circle for these types (record \nolinkurl{case_study/tire_wear_routes.md}).
+The cap removes the artefacts of kinks in the stored positions.
 
 \paragraph{Cost of the chain.}
 Steps 4 to 7 run at one time step per second, once per block, seed, bus type and week, and they store the daily damage.
@@ -5980,45 +5995,10 @@ Of the degradation & the mean and the spread of the damage that one bus adds to 
 
 \paragraph{Calibration of the simulator.}
 The simulator's energy model can be compared with measured energy per km.
-The dossiers hold three measurements.
-A MAN Lion's City 12~E of VBZ used 1.59~kWh/km at the battery on one winter round trip of 44~km: 1.30~kWh/km for the drive and 0.27~kWh/km for the auxiliaries, without the diesel heater (\texttt{case\_study/bus\_types\_vbz.md}, B9).
-The same type used 0.66~kWh/km in a 24-hour test in Munich in spring, with a trained driver (B10).
-A Solaris Urbino~12 electric used 1.02 to 1.53~kWh/km at 5 to 12~$^\circ$C (\texttt{case\_study/bus\_types.md}, V5).
-The battery law of the simulator can be compared with BLAST-Lite \cite{BLASTLite} run on the same traces, the reference from which the law's coefficients come (\texttt{case\_study/types\_battery.md}, T1).
+The battery law of the simulator can be compared with BLAST-Lite \cite{BLASTLite} run on the same traces, the reference from which the law's coefficients come (record \nolinkurl{case_study/types_battery.md}, T1).
 This calibration is postponed (user, 15 Dec 2026), and the simulator runs without it.
-In its place, the simulator gets a plausibility check (next paragraph): its energy per km is compared with these measurements and reported, without a fit of its parameters.
+In its place, the simulator gets a plausibility check (Section~\ref{sec:cs_plausibility}): its outputs are compared with measurements and published evidence and reported, without a fit of its parameters.
 Once checked, the simulator is the reference of the degradation calibration, and it gets no sensitivity analysis (user, 15 Dec 2026).
-Its energy per km on the eight lines is 1.4 to 3.0~kWh/km, while the scheduling instance assumes 0.9 to 1.7~kWh/km.
-So every result of the degradation calibration below inherits the simulator's energy model, and states this limit.
-
-\paragraph{Plausibility of the simulator.}
-The check compares the energy per km of the MAN Lion's City 12\,E in the winter weeks, those with a weekly mean air temperature below 7\,$^\circ$C, with the measurements above.
-The simulator value is the mean over the lines of the type, weighted by km (Euler job 25491951, script \nolinkurl{case_study/scripts/plausibility/energy_split_report.py}).
-Table~\ref{tab:cs_plausibility} gives the result.
-The report holds no fit and no tuning (user, 15 Dec 2026).
-\begin{table}[htbp]
-\centering
-\caption{Energy per km at the battery in winter, in kWh/km. The simulator value is the net drive energy: the gross traction energy less the recuperation. A dash means that the source gives no split.}
-\label{tab:cs_plausibility}
-\small
-\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedleft\arraybackslash}p{1.5cm}>{\raggedleft\arraybackslash}p{2.0cm}>{\raggedleft\arraybackslash}p{2.2cm}>{\raggedleft\arraybackslash}p{1.4cm}@{}}
-\toprule
-\rowcolor{headgrey}
-\textbf{Source} & \textbf{Drive} & \textbf{Auxiliaries} & \textbf{Heat pump} & \textbf{Total} \\
-\midrule
-Simulator, MAN 12\,E, winter weeks & 1.10 & 0.19 & 0.03 & 1.32 \\
-VBZ round trip of 44\,km, winter (B9, Table~1) & 1.30 & 0.27 & 0.02 & 1.59 \\
-Generator of the instance & -- & -- & -- & 0.85 \\
-MAN efficiency run, Munich, spring, trained driver (B10) & -- & -- & -- & 0.66 \\
-\bottomrule
-\end{tabularx}
-\end{table}
-The simulator is 17\,\% below the VBZ round trip, and the generator is 47\,\% below it.
-In the simulator, braking recovers about half of the gross traction energy; this is a likely cause of its lower net drive energy.
-The simulator on line 76 gives a high ratio to the generator.
-The buses of line 76 stand 82\,\% of their time in service, against 47 to 68\,\% on the other lines.
-The auxiliary and the HVAC energy grow with time and not with distance, so per km they are two to three times those of the other lines.
-This explains the high ratio.
 
 \paragraph{Calibration of the degradation.}
 The scheduling model gives each component of a bus on mission~$j$ in week~$k$ a random increment with a mean and a spread (Section~\ref{sec:cs_components}).
@@ -6048,27 +6028,16 @@ Its increment $W$ then has the variance $\operatorname{Var}(W) = 7 \operatorname
     For the inverter, the Hoeffding bound needs the width of the range of $W$: $7(\max D - \min D)$ over the traces.
     The module strength keeps the spread between units.
 \end{itemize}
-In the calibration run of 21 Dec 2026 (Euler jobs 25488720--25488746), the ratio of the simulated mean increment to the generator's increment, as medians per bus type and line, is 0.63 to 2.02 for the battery and 0.14 to 3.30 for the inverter.
 
 \paragraph{Limits of the degradation calibration.}
 \begin{itemize}
-  \item \textbf{The simulator's errors pass into the instance.} The calibration of the simulator is postponed, and a plausibility check takes its place (see above).
-  \item \textbf{Tires: the curvature is capped, and the steer axles exceed the route evidence.}
-    Step 7b computes the curvature on the path length of the stored positions, with a window of 10\,m, and caps it at $1/R_{\min}$ with $R_{\min} = 5.3$\,m for every type.
-    This is the inner radius of the turning ring that every vehicle must meet in the EU \cite[Annex~I, point~1.5]{CouncilDirective9653}; no maker gives a turning circle for these types (\nolinkurl{case_study/tire_wear_routes.md}).
-    The tire factor of a line is its wear per km over the fleet mean of the type and axle.
-    Across the lines, the largest factor over the smallest is 2.2 to 2.9 for the steer axle and 1.3 to 1.6 for the drive axles (Euler jobs 25488720--25488746, tag \texttt{calib2}).
-    The evidence for the route effect is a ratio of 1.2 to 1.5 for regional buses (measured; the route changes the tread wear per km by about 20 to 30\,\%~\cite[Table~5, p.~8; p.~11]{Giechaskiel2026bus}), and a ratio of about 3 to 5 for a truck on a hilly and curvy course~\cite[pp.~279--280]{Lupker2002}.
-    The drive axles match the bus evidence, and the steer axles exceed it.
-    The calibration uses the simulator's values (user, 21 Dec 2026), so this mismatch is a limit of the tire part.
-  \item \textbf{Blocks that empty the battery.}
-    With the simulator's energy, the state of charge of some blocks falls below zero.
-    The calibration flags these blocks and leaves them out.
-    The shares of flagged blocks are 30\,\% for the MAN 18\,E on line 31, 35\,\% (MAN 12\,E) and 32\,\% (MAN 18\,E) on line 89, and 63\,\% for both MAN types on line 70.
-    They occur in every week with a mean air temperature of 7\,$^\circ$C or more; in winter weeks the heat pump saves enough energy.
-    So the calibration of these pairs rests on the shorter blocks, and on line 70 on the winter weeks only.
+  \item \textbf{The simulator's errors pass into the instance.} The calibration of the simulator is postponed, and a plausibility check takes its place (Section~\ref{sec:cs_plausibility}).
+    So every result of the degradation calibration inherits the simulator's energy model, and states this limit.
+  \item \textbf{Flagged blocks are left out.} The calibration leaves out the blocks that step~6 flags.
     A combination of bus type, line and week without a row keeps the generator's value.
-    The HESS and the other lines have at most 3 flagged blocks.
+  \item \textbf{A block part is one bus-day.} Steps 8 and 10 give each day of a bus one part of a block, drawn from the parts of the line.
+    The twin's timetable has more blocks than the instance has buses on most lines, and the split of long blocks adds parts.
+    So on these lines a simulated bus-day has fewer km than a day of a bus of the instance, and the calibrated increments and the simulated failures are too low (Section~\ref{sec:cs_plausibility}, \emph{Output of the degradation calibration}).
   \item \textbf{Weekdays only.} Every simulated day is a weekday; the weekend blocks are not simulated.
   \item \textbf{Mean weather.} Each week has the mean temperature of 2016--2025; weather years are not drawn.
   \item \textbf{The tires keep their fleet level.} The tire law gives the wear from the slip energy, up to a constant. The constant is set so that the mean wear per km over all simulated lines equals the instance's wear rate of each bus type and axle (Section~\ref{sec:cs_components}; Table~\ref{tab:cs_sim_chain}, step 7b). So the calibration moves wear between the lines, by their driving, and keeps the level of each type and axle. Tire wear does not depend on the temperature, so it is the same in every week.
@@ -6076,11 +6045,109 @@ In the calibration run of 21 Dec 2026 (Euler jobs 25488720--25488746), the ratio
   \item \textbf{The validation becomes weaker.} Once the instance comes from the simulator, the simulator's Monte Carlo tests the simplifications of the scheduling model (weekly increments, independence, the tail bounds), not the physics.
 \end{itemize}
 
-\paragraph{Source and gaps of the battery law.}
-The law of the instance and of the simulator takes its coefficients from the battery fade models that NREL publishes in BLAST-Lite~\cite{BLASTLite}.
-For the NMC chemistry, the calendar fade is the median of four large NMC cells: a secant over 10 years at 25\,$^\circ$C and 50\,\% state of charge, $2.3 \cdot 10^{-5}$ per day, with a range of $0.43 \cdot 10^{-5}$ to $3.8 \cdot 10^{-5}$ (\nolinkurl{case_study/types_battery.md}, entries T1b--T1e).
-The cycle fade per equivalent full cycle is the median of the same cells, a secant over 3,000 cycles at 25\,$^\circ$C and 0.3C, by depth of discharge (T1, section~3.1).
-The records name the gaps of Table~\ref{tab:cs_battery_gaps}.
+\subsubsection{Plausibility of the simulator}\label{sec:cs_plausibility}
+
+In this subsection, we report the plausibility check of the simulator and the output of the degradation calibration.
+The check takes the place of the calibration of the simulator (Section~\ref{sec:cs_calibration}).
+It compares the outputs of the simulator with measurements and published evidence, and it holds no fit and no tuning (user, 15 Dec 2026).
+All values come from the calibration run of 21 Dec 2026 (Euler jobs 25510441--25510477); the energy values come from the script \nolinkurl{case_study/scripts/plausibility/energy_split_report.py}.
+
+\paragraph{Energy per km.}
+Two measurements give the energy per km of the MAN Lion's City 12\,E at the battery.
+On one winter round trip of 44\,km, a VBZ bus used 1.59\,kWh/km, without the energy of the diesel heater~\cite[Table~1]{Konzept2025}.
+In a 24-hour test in Munich in spring, with a trained driver, the same type used 0.66\,kWh/km (record \nolinkurl{case_study/bus_types_vbz.md}, B10).
+The check compares the simulator with the winter trip, in the winter weeks: those with a mean air temperature below 7\,$^\circ$C, where the heating rule holds (Section~\ref{sec:cs_components}).
+The simulator value is the mean over the lines of the type, weighted by km.
+Table~\ref{tab:cs_plausibility} gives the result.
+\begin{table}[htbp]
+\centering
+\caption{Energy per km of the MAN Lion's City 12\,E at the battery in winter, in kWh/km. The simulator value of the drive is the net drive energy: the gross traction energy less the recuperation. A dash means that the source gives no split.}
+\label{tab:cs_plausibility}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedleft\arraybackslash}p{1.5cm}>{\raggedleft\arraybackslash}p{2.0cm}>{\raggedleft\arraybackslash}p{2.2cm}>{\raggedleft\arraybackslash}p{1.4cm}@{}}
+\toprule
+\rowcolor{headgrey}
+\textbf{Source} & \textbf{Drive} & \textbf{Auxiliaries} & \textbf{Heat pump} & \textbf{Total} \\
+\midrule
+Simulator, winter weeks & 1.10 & 0.19 & 0.03 & 1.32 \\
+VBZ round trip of 44\,km, winter~\cite[Table~1]{Konzept2025} & 1.30 & 0.27 & 0.02 & 1.59 \\
+Generator of the instance, winter weeks & -- & -- & -- & 0.85 \\
+MAN efficiency run, Munich, spring, trained driver (B10) & -- & -- & -- & 0.66 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+The simulator is 17\,\% below the VBZ round trip, and the generator is 47\,\% below it.
+In the simulator, braking recovers 48 to 55\,\% of the gross traction energy; this is a likely cause of its lower net drive energy (our reading).
+A third measurement, of a Solaris Urbino~12 electric, gives 1.02 to 1.53\,kWh/km at 5 to 12\,$^\circ$C (record \nolinkurl{case_study/bus_types.md}, V5); the instance has no bus of this type.
+
+On the eight lines, for the three types and all weeks, the simulator gives 1.2 to 3.0\,kWh/km and the generator 0.8 to 1.7\,kWh/km.
+The ratio of the two is 1.2 to 1.9 on seven lines, and 1.8 to 2.5 on line 76.
+The buses of line 76 stand 82\,\% of their time in service, against 47 to 68\,\% on the other lines.
+The auxiliary and the HVAC energy grow with time and not with distance, so per km they are two to three times those of the other lines.
+This explains the high ratio.
+For the two MAN types, a winter week needs less energy than a week from 7 to 15\,$^\circ$C, because the diesel heater covers the heating.
+For example, the MAN 12\,E on line 89 needs 1.29\,kWh/km in the winter weeks and 1.58\,kWh/km in the weeks from 7 to 15\,$^\circ$C.
+
+\paragraph{Blocks that empty the battery.}
+Step~6 flags a block whose state of charge falls below the minimum.
+With the split in the week of the largest HVAC power (Section~\ref{sec:cs_simulation}), at most 0.5\,\% of the simulated blocks of a bus type and line are flagged: 25 of 5,200 for the MAN 18\,E on line 70, and 17 of 15,080 for the MAN 12\,E on line 89; the other pairs have at most 5.
+Here a simulated block is one block, seed and week.
+A split in the coldest week does not fit the MAN types.
+With the heating rule, the coldest week is their cheapest week, and the parts are too long for the milder weeks.
+In the calibration run with that split (Euler jobs 25488720--25488746), 30 to 35\,\% of the MAN blocks on lines 31 and 89 and 63\,\% on line 70 were flagged, in every week of 7\,$^\circ$C or more.
+
+\paragraph{Tires.}
+The tire factor of a line is its wear per km over the fleet mean of the bus type and axle.
+Across the lines, the largest factor over the smallest is 2.2 to 2.9 for the steer axle and 1.3 to 1.6 for the drive axles.
+The steer axle wears least on line 67 (factor 0.52 to 0.54) and most on line 83 (1.57, MAN 18\,E).
+The evidence for the route effect is a ratio of 1.2 to 1.5 for regional buses: the route changes the tread wear per km by about 20 to 30\,\%~\cite[Table~5, p.~8; p.~11]{Giechaskiel2026bus}.
+For a truck on a hilly and curvy course, the ratio is about 3 to 5~\cite[pp.~279--280]{Lupker2002}.
+No published result per line of a city bus was found (record \nolinkurl{case_study/tire_wear_routes.md}).
+The drive axles match the bus evidence, and the steer axles exceed it.
+The calibration uses the simulator's values (user, 21 Dec 2026), so this mismatch is a limit of the tire part.
+
+\paragraph{Output of the degradation calibration.}
+Table~\ref{tab:cs_cal_output} gives the ratio of the simulated mean increment to the generator's increment, and the effect of the aggregation and of the spread.
+\begin{table}[htbp]
+\centering
+\caption{Output of the degradation calibration. Ratio: the mean of the weekly increment over the simulated traces, over the generator's increment; medians over the 52 weeks, range over the pairs of bus type and line. Quantile and worst case: their mean increment over the mean of the traces, range over the cells of type, line and week. Spread: the calibrated Gamma rate of the battery, the range width~$b$ of the inverter's weekly increment over its mean, and the $\eta$ of the tires.}
+\label{tab:cs_cal_output}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{2.2cm}>{\raggedleft\arraybackslash}p{2.4cm}>{\raggedleft\arraybackslash}p{2.6cm}>{\raggedleft\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+\rowcolor{headgrey}
+\textbf{Component} & \textbf{Ratio} & \textbf{Quantile 0.9} & \textbf{Worst case} & \textbf{Spread} \\
+\midrule
+Battery & 0.94 to 2.02 & 1.01 to 1.57 & 1.01 to 1.58 & Gamma rate 59.98 to 60.00 \\
+Inverter & 0.12 to 3.30 & 1.05 to 2.11 & 1.07 to 2.68 & $b$ 0.14 to 2.66 \\
+Tires & 0.26 to 1.92 & 1.04 to 1.90 & 1.07 to 2.02 & $\eta$ 0.0901 to 0.0907 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+The ratio splits into factors (an analysis of the same run, with aggregates only).
+\begin{itemize}
+  \item \textbf{km factor, 0.42 to 1.59.} It is the simulated km of a bus-week over the generator's km per bus-week~$K_j$, and it enters every component.
+    A simulated bus-day is one part of a block (Section~\ref{sec:cs_calibration}, \emph{Limits of the degradation calibration}).
+    The simulator has 1.2 to 3.2 parts per bus of the instance: on line 31, the twin's timetable gives 21 blocks, the split gives 37 parts, and the instance has about 15 buses.
+    The total km of service agree within 15\,\%.
+    Two causes raise the factor: the runs to and from the depot add 6 to 78\,\% to the km of a part (78\,\% on line 99), and the simulated days are weekdays, while $K_j$ includes the thinner weekend service (lines 42, 76 and 99).
+  \item \textbf{Battery.} The ratio is $s + (1 - s)\, f_{\mathrm{km}} f_{\mathrm{e}} f_{\mathrm{c}}$, where $s$ is the share of the calendar fade (0.28 to 0.90), the same law in both models.
+    The energy factor $f_{\mathrm{e}}$, the simulated energy per km over the generator's, is 1.2 to 2.35 as a median over the weeks.
+    The cycle factor $f_{\mathrm{c}}$ is 1.2 to 1.8: the rainflow count finds 550 to 1,830 cycles per part, most of them very small (mean depth about 0.001), against one discharge per day in the generator, and their charge throughput is 1.3 to 1.7 times the net energy of the part.
+  \item \textbf{Tires.} The ratio is the tire factor of the line times the km factor; the level factor is 1.000 in all 48 cells.
+  \item \textbf{Inverter.} The ratio is the km factor times a ratio per km of 0.17 to 6.5.
+    The generator's grade factor rises from 1.2 on flat lines to 8.1 on steep lines.
+    The simulated damage per stop does not follow it: for the HESS it is $1.2$ to $1.5 \cdot 10^{-7}$ on three flat lines and $7 \cdot 10^{-8}$ on two steep lines.
+    So the ratio is high for the HESS on the flat lines 89 and 67 (6.0 and 6.5 per km) and low for the MAN 18\,E on the steep line 70 (0.20 per km).
+    The cause is not established.
+\end{itemize}
+The operational spread is small against the spread between units.
+The calibrated Gamma rate of the battery stays at the rate $1/(c_b^2\tau) = 60$ of the instance, and the $\eta$ of the tires at $c_t^2 = 0.09$.
+So the aggregation changes the calibrated instance more than the spread does.
+
+\paragraph{Battery law.}
+The simulator applies the battery law of the instance (Section~\ref{sec:cs_components}), so the simulation does not test it (Section~\ref{sec:cs_simulation}).
+The records of its source name the gaps of Table~\ref{tab:cs_battery_gaps}.
 \begin{table}[htbp]
 \centering
 \caption{Gaps of the battery law (records \nolinkurl{case_study/types_battery.md} and \nolinkurl{case_study/component_battery.md}). SOC: state of charge. CB: the record \nolinkurl{component_battery.md}.}

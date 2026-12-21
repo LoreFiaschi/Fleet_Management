@@ -66,10 +66,19 @@ scope, the user's decisions, the defaults chosen by the main session, the rules 
 
 ## Decisions left to the user
 
-- Gamma per-rate weights: raised weights with a numerical face test per cell, or combinations of certified two-group rows (to-do item "Gamma: per-rate weights").
-- Blocks that empty the battery on lines 31, 89 and 70 (MAN types): split the blocks with the simulator's own energy, or add charging (to-do item "Plausibility of the simulator").
-- Risk level of a tire cell: the instance's epsilon per tire against simulator step 9's epsilon / n_a.
-- Whether the Gamma cap stays safe when a battery repair changes only some packs.
+- Gamma per-rate weights: answered (user, 21 Dec 2026, afternoon: "I got point 2. No action to follow"); the calibrated battery rates are 59.98 to 60.00, one rate group in practice.
+- Blocks that empty the battery: answered (user, 21 Dec 2026, afternoon: "Fix 1"); see the follow-up below.
+- Risk level of a tire cell: answered (user: "the test should be against ε, not ε/n_a"; the solver's and the validator's ε are independent inputs, default the same); see the follow-up below.
+- Battery repair with a used pack: the user's reading (the packs age alike; a repair may use a used pack, so the new pack need not start at zero) is right; the repair laws have no term for the used part; to-do item "Battery repair with a used pack" (a repair value per cell, default 0, to decide).
+
+## Follow-up of 21 Dec 2026, afternoon (user's answers)
+
+| Item | Result | Commit |
+|---|---|---|
+| Fix 1: blocks that empty the battery | the split of long blocks moved from the coldest week to the week of the largest HVAC power of each type (MAN 7.14 C, HESS -0.13 C); simulator spec 0.16; 228 simulator tests pass | 696e90d |
+| Point 3: step 9 against epsilon | `validate --epsilon E` (default: the instance's epsilon of the cell); tire level epsilon, not epsilon / n_a; the inverter keeps delta + epsilon (delta = 0.01 is the module-life scatter of its threshold) | 696e90d |
+| Rerun, tag calib3 | Euler 25510441-25510477: flagged rows at most 0.5 % per pair (25 of 5,200, MAN 18 E line 70); ratios battery 0.94-2.02, inverter 0.12-3.30, tires 0.26-1.92; tire spread unchanged (steer 2.2-2.9, drive 1.3-1.6); energy values unchanged; the three calibrated instances rebuilt (exit 1 from the known greedy loop check) | |
+| Plausibility subsection | scoping subsection "Plausibility of the simulator" (energy per km, blocks, tires, output of the calibration, battery law); the method parts stay in "Simulation for validation" (split of long blocks, curvature of the path) and "Calibration" (method only); the heating rule moved to the battery model; no value of the check is repeated elsewhere; builds 0/0/0, no overfull | |
 
 ## Deviations from the rules
 
