@@ -42,6 +42,7 @@ that the numbers of the dossiers can be rebuilt. The dossiers cite them under th
 | `bus_types/tg_header.py` | `bus_types.md` | the column headers of `TG-Automobil.txt` with their indices |
 | `bus_types/tg_values.py` | `bus_types.md` | the count of the values of one or two columns of `TG-Automobil.txt` |
 | `bus_types/vts_article.py` | `bus_types.md` | the text of one article of the Fedlex XML of the VTS ordinance |
+| `plausibility/energy_split_report.py` | `../../scoping.tex`, section "Calibration" | the energy per km of the simulator by part (drive, recuperation, auxiliaries, HVAC), per line, bus type and season, against the VBZ trip (B9), the Munich run (B10) and the generator; aggregates only |
 | `simulation/block_check.py` | `simulation_tools.md` | the share of GTFS trips with a `block_id`, and the trips per block, by route prefix |
 | `simulation/ckan_show.py` | `simulation_tools.md` | the main fields and the resources of a CKAN `package_show` JSON file |
 | `simulation/html2txt.py` | `simulation_tools.md` | a downloaded HTML file converted to plain text |

@@ -2,6 +2,9 @@
 
 Status: notes for the scoping document (user, 13 Dec 2026: *"take notes of all the options, we will write them in
 scoping later"*). Decision of 13 Dec 2026: implement O1 and O2 (user: *"go with O1 and O2"*).
+Written into `scoping.tex`, subsubsection "Symmetries of the schedule" (21 Dec 2026), which holds the current text. The
+14 corrections of these notes found then (labels of the options, statuses, the orbitope option, the literature) are in
+`records/reading_symmetry.md`, section "Corrections to symmetry_options.md".
 
 ## Symmetries
 

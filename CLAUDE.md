@@ -59,6 +59,6 @@ Details: `records/project_history.md`, section "Commands".
 | `reports/` | `solver_improvements.tex`: the improvements to the solve of the weekly instance, why and what they gave |
 | `case_study/` | the case study: dossiers, line tables, `scripts/` with its README |
 | `literature/` | local PDFs, git-ignored |
-| `records/` | the log of the polish (`polish_2026-12-15.md`), `project_history.md`, `symmetry_options.md` (notes on the symmetries of the schedule, for the scoping document) and `gurobi13_reading.md` (reading record of Gurobi 13: user-guided search, decomposition, parallelism, symmetry) |
+| `records/` | the log of the polish (`polish_2026-12-15.md`), the log of the work without supervision of 21 Dec 2026 (`autonomous_2026-12-21.md`), `project_history.md`, `symmetry_options.md` (notes on the symmetries of the schedule; the scoping document holds the current text, the corrections are in `reading_symmetry.md`), reading records (`gurobi13_reading.md`: Gurobi 13; `reading_fleet_methods.md`, `reading_fleet_applications.md`: degradation-aware fleets; `reading_symmetry.md`: symmetry in integer programming), and `gamma_groups/` (the Gamma cap with several rate groups: plan, results, numerical checks) |
 | `archive/merge-2026/` | records of the merge of `lore` and `main` |
 | `Things to change.txt` | the to-do list |
