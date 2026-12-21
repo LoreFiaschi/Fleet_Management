@@ -132,9 +132,9 @@ When a question is answered, its answer goes into the section that treats the to
     Then it is not proven that the one-sided rows accept every safe schedule.
     Do these rows reject some safe schedules (Sections~\ref{sec:overview} and~\ref{sec:loop_replacements})?
   \item \textbf{Schedule-dependent support of the Bernstein row.}
-    The formulation uses one support constant per component, set by its most damaging mission.
+    By default the formulation uses one support constant per component, set by its most damaging mission.
     A component that never serves that mission pays for it anyway.
-    A schedule-dependent constant removes this slack, at the cost of one binary per pair of member and mission.
+    A run option uses a schedule-dependent constant instead, which removes this slack at the cost of one binary per pair of member and mission.
     How large is the gain for realistic data, and does it justify the added binaries (Section~\ref{sec:routeI_refinements})?
   \item \textbf{Split of the risk level.}
     When two sources of randomness act on the fatigue life, one can split $\varepsilon$ into a part $\delta$ and a remaining part $\varepsilon - \delta$.
@@ -2760,9 +2760,10 @@ Between replacements the damage is a weighted sum, with weights in $[0,1]$, of t
 Bernstein's inequality needs a bound on every centred term.
 So the constant is
 \begin{equation}
-  b_\ell = \max\{b^{\mathrm{start}}_\ell,\, b^{\mathrm{new}}_\ell,\, \max_j b_{\ell j}\},
+  b_\ell = \max\{b^{\mathrm{start}}_\ell,\, b^{\mathrm{new}}_\ell,\, b^{\mathrm{off}}_\ell,\, \max_j b_{\ell j}\},
 \end{equation}
 where $b^{\mathrm{start}}_\ell$ and $b^{\mathrm{new}}_\ell$ bound the terms of the initial and of the replacement damage, and are $0$ for a known damage.
+The support $b^{\mathrm{off}}_\ell$ bounds the off-mission increment, which also enters the state; it is $0$ when that increment is zero.
 
 Explicitly, with $\kappa = \ln(1/\varepsilon)$, the reliability constraint $\Pr(D > \tau) \le \varepsilon$ becomes
 \begin{equation}\label{eq:bernstein_constraint}
@@ -3104,7 +3105,7 @@ Chernoff            & the mean and the cumulant generating function~\eqref{eq:lo
 Two identifiable sources of slack remain in the Route-I constraints.
 Standard mixed-integer constructions can remove both, at a cost in binaries and rows that can be quantified.
 \begin{itemize}
-  \item \textbf{Schedule-dependent support.} The first one, a schedule-dependent support, is not part of the formulation, which uses the constant support of Section~\ref{sec:cons_surrogates}.
+  \item \textbf{Schedule-dependent support.} The first one, a schedule-dependent support, is a run option of the formulation, off by default (specification option \texttt{bernstein\_support}); by default the formulation uses the constant support of Section~\ref{sec:cons_surrogates}.
   \item \textbf{Piecewise-linear tightening.} The formulation includes the second one, the piecewise-linear tightening, as the form \texttt{pwl} of its reliability rows (Section~\ref{sec:linear_forms}).
 \end{itemize}
 Neither refinement changes the loop argument of Section~\ref{sec:loop_routeI}.
@@ -3116,7 +3117,7 @@ The moment condition~\eqref{eq:loop_moments} acts on the exactly tracked moments
     \begin{equation}
       b_\ell \;=\; \max\{b^{\mathrm{start}}_\ell,\, b^{\mathrm{new}}_\ell,\, \max_j b_{\ell j}\}.
     \end{equation}
-    This constant includes the supports $b^{\mathrm{start}}_\ell$, $b^{\mathrm{new}}_\ell$ of the initial and replacement draws.
+    This constant includes the supports $b^{\mathrm{start}}_\ell$, $b^{\mathrm{new}}_\ell$ of the initial and replacement draws and the support $b^{\mathrm{off}}_\ell$ of the off-mission increment.
     So a component pays the support of the most damaging mission even if the schedule never assigns that mission to it.
     The effect is not small, because the correction $\kappa b_\ell/3$ enters twice at zero variance: even the empty schedule satisfies~\eqref{eq:bernstein_constraint} only if $2\kappa b_\ell/3 \le \tau$.
   \item \textbf{Example.} Take $\varepsilon = 0.01$ ($\kappa = \ln 100 \approx 4.605$), $\tau = 1$, two missions with supports $b_{\ell 1} = 0.02$ and $b_{\ell 2} = 0.30$, initial and replacement supports $0.02$, and moments per day of mission~1 $\mu_{\ell 1} = 0.01$, $v_{\ell 1} = 4\cdot 10^{-6}$.
@@ -3133,17 +3134,18 @@ The moment condition~\eqref{eq:loop_moments} acts on the exactly tracked moments
     and the model with the constant~$b_\ell$ becomes infeasible for a component that never serves mission~2.
   \item \textbf{Tightened constant.} The tightened constant is
     \begin{equation}
-      b_\ell(\zeta) \;=\; \max\bigl\{b^{\mathrm{start}}_\ell,\, b^{\mathrm{new}}_\ell,\, \max_{j:\,\zeta_{ij}=1} b_{\ell j}\bigr\}.
+      b_\ell(\zeta) \;=\; \max\bigl\{b^{\mathrm{start}}_\ell,\, b^{\mathrm{new}}_\ell,\, b^{\mathrm{off}}_\ell,\, \max_{j:\,\zeta_{ij}=1} b_{\ell j}\bigr\}.
     \end{equation}
     Here $\zeta_{ij} \in \{0,1\}$ marks the missions that member~$i$ actually serves ($\zeta_{ij} \ge x_{ijt}$ for all~$t$; only this direction of the forcing is needed).
     The constant $b_\ell(\zeta)$ bounds every summand of the state, and Bernstein's inequality applies without change, on every day and in every repetition of the schedule.
   \item \textbf{Rows.} A monotonicity observation makes $b_\ell(\zeta)$ implementable without a nonlinear tracking of the maximum: the Bernstein row written for a larger constant implies every row written for a smaller one.
     Consequently, impose the row with the per-mission constant $c_j$ \emph{conditionally on} $\zeta_{ij} = 1$, together with one unconditional row at $c_0$, where
     \begin{equation}
-      c_j \;=\; \kappa\max\{b_{\ell j}, b^{\mathrm{start}}_\ell, b^{\mathrm{new}}_\ell\}/3,
+      c_j \;=\; \kappa\max\{b_{\ell j}, b^{\mathrm{start}}_\ell, b^{\mathrm{new}}_\ell, b^{\mathrm{off}}_\ell\}/3,
       \qquad
-      c_0 \;=\; \kappa\max\{b^{\mathrm{start}}_\ell, b^{\mathrm{new}}_\ell\}/3.
+      c_0 \;=\; \kappa\max\{b^{\mathrm{start}}_\ell, b^{\mathrm{new}}_\ell, b^{\mathrm{off}}_\ell\}/3.
     \end{equation}
+    With $b^{\mathrm{off}}_\ell = 0$, the formulas are those without the off-mission support.
     These rows are exactly equivalent to the single row with the schedule-dependent maximum.
     The derivation of this equivalence and of the validity of $b_\ell(\zeta)$ is in Appendix~\ref{drv:sched_support}, page~\pageref{drv:sched_support}.
   \item \textbf{Cost.} The cost is one binary per pair of member and mission ($F \cdot M$ in total), their linking rows and the conditional certificate rows of each mission.
@@ -3155,7 +3157,7 @@ The moment condition~\eqref{eq:loop_moments} acts on the exactly tracked moments
       \item Big-M constants derived from the largest admissible variance must be recomputed from $c_0$.
         The feasible region has grown, and a bound taken from the old constant $b_\ell$ would cut it.
       \item The feasibility precondition $2\kappa b_\ell/3 < \tau$ becomes local: only $c_0$ must satisfy it.
-        A mission with $2c_j > \tau$ simply forces $\zeta_{ij} = 0$; at $2c_j = \tau$ its row admits only $\mu = v = 0$.
+        A mission with $2c_j \ge \tau$ simply forces $\zeta_{ij} = 0$; at $2c_j = \tau$ its row admits only $\mu = v = 0$, and the implementation excludes that mission as well.
         So that mission is never assigned to that component, and the whole model does not become inconsistent.
     \end{enumerate}
   \item \textbf{Effect left out.} By choice, the refinement does \emph{not} capture one further effect.
@@ -4892,7 +4894,7 @@ Tire wear by axle
     The route, the load, the speed and the season do not change it.
     A component is one tire of its set, so by the union bound the set fails with probability at most $n\varepsilon$ (Assumption~\ref{as:tire_set}).
   & Simulator, step~7b: wear per second from the slip energy of each axle, scaled to the level of the instance.
-    The calibrated tire increments are not usable yet (Section~\ref{sec:cs_calibration}, \emph{Limits of the degradation calibration}). \\
+    The calibrated steer-axle increments exceed the route evidence (Section~\ref{sec:cs_calibration}, \emph{Limits of the degradation calibration}). \\
 Inverter thermal cycling
   & \textbf{Approximated.} Miner damage per stop at one reference swing of the junction temperature, with two cycles per stop (Assumption~\ref{as:inverter_cycles}), times a grade factor and a coolant factor (Eq.~\eqref{eq:cs_inverter}).
     The spread of module life enters~$\tau$ (Eq.~\eqref{eq:cs_inv_tau}).
@@ -5254,7 +5256,7 @@ Its values per type are in the records \nolinkurl{case_study/instance_design.md}
     \end{itemize}
     The coefficients (Table~\ref{tab:cs_parameters}) are our computation.
     \begin{itemize}
-      \item $c_{\mathrm{cal}}$ and $k_{\mathrm{EFC}}$ are marginal rates of the fade models of a large LFP (lithium iron phosphate) cell and of an NMC cell that NREL (the US National Renewable Energy Laboratory) publishes as code~\cite{BLASTLite}.
+      \item $c_{\mathrm{cal}}$ and $k_{\mathrm{EFC}}$ are secant rates of the fade models of large LFP (lithium iron phosphate) and NMC cells that NREL (the US National Renewable Energy Laboratory) publishes as code~\cite{BLASTLite}: the loss over 10 years, or over 3,000 cycles, divided by the time or the number of cycles.
         They hold at 25\,$^\circ$C, the temperature at which the eCitaro keeps its cells~\cite{DaimlerTruck2022eCitaro}.
         The maker's claim of 4,000 cycles~\cite{DaimlerTruck2022eCitaro} gives $5 \cdot 10^{-5}$ per cycle, calendar fade included.
         The instance uses $c_{\mathrm{cal}} = 2.3 \cdot 10^{-5}$ per day for NMC and $1.0 \cdot 10^{-5}$ for LFP, and $k_{\mathrm{EFC}}$ by the depth of discharge: for NMC from $2.5 \cdot 10^{-5}$ at a depth of 0.4 to $5.1 \cdot 10^{-5}$ at 0.8, for LFP $4.0 \cdot 10^{-5}$ (record \nolinkurl{case_study/types_battery.md}).
@@ -5762,6 +5764,10 @@ Junction temperature: the temperature of the semiconductor chip.}
 \end{tabularx}
 \end{table}
 
+\paragraph{Heating rule.}
+Below 7\,$^\circ$C the MAN Lion's City 12\,E and 18\,E heat with a diesel heater, so their electric HVAC energy is that of the heat pump: $0.84\,\mathrm{kWh}/44\,\mathrm{km} = 0.019$\,kWh/km \cite[Table~1]{Konzept2025}.
+The HESS bus is unchanged.
+
 \paragraph{Cost of the chain.}
 Steps 4 to 7 run at one time step per second, once per block, seed, bus type and week, and they store the daily damage.
 Steps 8 and 9 only draw from this daily damage.
@@ -5804,10 +5810,39 @@ The same type used 0.66~kWh/km in a 24-hour test in Munich in spring, with a tra
 A Solaris Urbino~12 electric used 1.02 to 1.53~kWh/km at 5 to 12~$^\circ$C (\texttt{case\_study/bus\_types.md}, V5).
 The battery law of the simulator can be compared with BLAST-Lite \cite{BLASTLite} run on the same traces, the reference from which the law's coefficients come (\texttt{case\_study/types\_battery.md}, T1).
 This calibration is postponed (user, 15 Dec 2026), and the simulator runs without it.
-In its place, the simulator gets a plausibility check: its energy per km, split into drive, recuperation, auxiliaries and heating, is compared with these measurements and reported, without a fit of its parameters.
+In its place, the simulator gets a plausibility check (next paragraph): its energy per km is compared with these measurements and reported, without a fit of its parameters.
 Once checked, the simulator is the reference of the degradation calibration, and it gets no sensitivity analysis (user, 15 Dec 2026).
 Its energy per km on the eight lines is 1.4 to 3.0~kWh/km, while the scheduling instance assumes 0.9 to 1.7~kWh/km.
 So every result of the degradation calibration below inherits the simulator's energy model, and states this limit.
+
+\paragraph{Plausibility of the simulator.}
+The check compares the energy per km of the MAN Lion's City 12\,E in the winter weeks, those with a weekly mean air temperature below 7\,$^\circ$C, with the measurements above.
+The simulator value is the mean over the lines of the type, weighted by km (Euler job 25491951, script \nolinkurl{case_study/scripts/plausibility/energy_split_report.py}).
+Table~\ref{tab:cs_plausibility} gives the result.
+The report holds no fit and no tuning (user, 15 Dec 2026).
+\begin{table}[htbp]
+\centering
+\caption{Energy per km at the battery in winter, in kWh/km. The simulator value is the net drive energy: the gross traction energy less the recuperation. A dash means that the source gives no split.}
+\label{tab:cs_plausibility}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedleft\arraybackslash}p{1.5cm}>{\raggedleft\arraybackslash}p{2.0cm}>{\raggedleft\arraybackslash}p{2.2cm}>{\raggedleft\arraybackslash}p{1.4cm}@{}}
+\toprule
+\rowcolor{headgrey}
+\textbf{Source} & \textbf{Drive} & \textbf{Auxiliaries} & \textbf{Heat pump} & \textbf{Total} \\
+\midrule
+Simulator, MAN 12\,E, winter weeks & 1.10 & 0.19 & 0.03 & 1.32 \\
+VBZ round trip of 44\,km, winter (B9, Table~1) & 1.30 & 0.27 & 0.02 & 1.59 \\
+Generator of the instance & -- & -- & -- & 0.85 \\
+MAN efficiency run, Munich, spring, trained driver (B10) & -- & -- & -- & 0.66 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+The simulator is 17\,\% below the VBZ round trip, and the generator is 47\,\% below it.
+In the simulator, braking recovers about half of the gross traction energy; this is a likely cause of its lower net drive energy.
+The simulator on line 76 gives a high ratio to the generator.
+The buses of line 76 stand 82\,\% of their time in service, against 47 to 68\,\% on the other lines.
+The auxiliary and the HVAC energy grow with time and not with distance, so per km they are two to three times those of the other lines.
+This explains the high ratio.
 
 \paragraph{Calibration of the degradation.}
 The scheduling model gives each component of a bus on mission~$j$ in week~$k$ a random increment with a mean and a spread (Section~\ref{sec:cs_components}).
@@ -5837,18 +5872,58 @@ Its increment $W$ then has the variance $\operatorname{Var}(W) = 7 \operatorname
     For the inverter, the Hoeffding bound needs the width of the range of $W$: $7(\max D - \min D)$ over the traces.
     The module strength keeps the spread between units.
 \end{itemize}
+In the calibration run of 21 Dec 2026 (Euler jobs 25488720--25488746), the ratio of the simulated mean increment to the generator's increment, as medians per bus type and line, is 0.63 to 2.02 for the battery and 0.14 to 3.30 for the inverter.
 
 \paragraph{Limits of the degradation calibration.}
 \begin{itemize}
   \item \textbf{The simulator's errors pass into the instance.} The calibration of the simulator is postponed, and a plausibility check takes its place (see above).
-  \item \textbf{The tire part is not usable.} The first calibration (15 Dec 2026) gave tire means from 0.017 to 2.4 times the generator's increments.
-    The cause is an artefact of the path curvature in step 7b: on some seconds the simulated path bends with radii of a few centimetres, and a few seconds carry most of the lateral wear (Euler job 24999502).
+  \item \textbf{Tires: the curvature is capped, and the steer axles exceed the route evidence.}
+    Step 7b computes the curvature on the path length of the stored positions, with a window of 10\,m, and caps it at $1/R_{\min}$ with $R_{\min} = 5.3$\,m for every type.
+    This is the inner radius of the turning ring that every vehicle must meet in the EU \cite[Annex~I, point~1.5]{CouncilDirective9653}; no maker gives a turning circle for these types (\nolinkurl{case_study/tire_wear_routes.md}).
+    The tire factor of a line is its wear per km over the fleet mean of the type and axle.
+    Across the lines, the largest factor over the smallest is 2.2 to 2.9 for the steer axle and 1.3 to 1.6 for the drive axles (Euler jobs 25488720--25488746, tag \texttt{calib2}).
+    The evidence for the route effect is a ratio of 1.2 to 1.5 for regional buses (measured; the route changes the tread wear per km by about 20 to 30\,\%~\cite[Table~5, p.~8; p.~11]{Giechaskiel2026bus}), and a ratio of about 3 to 5 for a truck on a hilly and curvy course~\cite[pp.~279--280]{Lupker2002}.
+    The drive axles match the bus evidence, and the steer axles exceed it.
+    The calibration uses the simulator's values (user, 21 Dec 2026), so this mismatch is a limit of the tire part.
+  \item \textbf{Blocks that empty the battery.}
+    With the simulator's energy, the state of charge of some blocks falls below zero.
+    The calibration flags these blocks and leaves them out.
+    The shares of flagged blocks are 30\,\% for the MAN 18\,E on line 31, 35\,\% (MAN 12\,E) and 32\,\% (MAN 18\,E) on line 89, and 63\,\% for both MAN types on line 70.
+    They occur in every week with a mean air temperature of 7\,$^\circ$C or more; in winter weeks the heat pump saves enough energy.
+    So the calibration of these pairs rests on the shorter blocks, and on line 70 on the winter weeks only.
+    A combination of bus type, line and week without a row keeps the generator's value.
+    The HESS and the other lines have at most 3 flagged blocks.
   \item \textbf{Weekdays only.} Every simulated day is a weekday; the weekend blocks are not simulated.
   \item \textbf{Mean weather.} Each week has the mean temperature of 2016--2025; weather years are not drawn.
   \item \textbf{The tires keep their fleet level.} The tire law gives the wear from the slip energy, up to a constant. The constant is set so that the mean wear per km over all simulated lines equals the instance's wear rate of each bus type and axle (Section~\ref{sec:cs_components}; Table~\ref{tab:cs_sim_chain}, step 7b). So the calibration moves wear between the lines, by their driving, and keeps the level of each type and axle. Tire wear does not depend on the temperature, so it is the same in every week.
   \item \textbf{A pair of bus type and line without traces} keeps the generator's own increment.
   \item \textbf{The validation becomes weaker.} Once the instance comes from the simulator, the simulator's Monte Carlo tests the simplifications of the scheduling model (weekly increments, independence, the tail bounds), not the physics.
 \end{itemize}
+
+\paragraph{Source and gaps of the battery law.}
+The law of the instance and of the simulator takes its coefficients from the battery fade models that NREL publishes in BLAST-Lite~\cite{BLASTLite}.
+For the NMC chemistry, the calendar fade is the median of four large NMC cells: a secant over 10 years at 25\,$^\circ$C and 50\,\% state of charge, $2.3 \cdot 10^{-5}$ per day, with a range of $0.43 \cdot 10^{-5}$ to $3.8 \cdot 10^{-5}$ (\nolinkurl{case_study/types_battery.md}, entries T1b--T1e).
+The cycle fade per equivalent full cycle is the median of the same cells, a secant over 3,000 cycles at 25\,$^\circ$C and 0.3C, by depth of discharge (T1, section~3.1).
+The records name the gaps of Table~\ref{tab:cs_battery_gaps}.
+\begin{table}[htbp]
+\centering
+\caption{Gaps of the battery law (records \nolinkurl{case_study/types_battery.md} and \nolinkurl{case_study/component_battery.md}). SOC: state of charge. CB: the record \nolinkurl{component_battery.md}.}
+\label{tab:cs_battery_gaps}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{2.8cm}@{}}
+\toprule
+\rowcolor{headgrey}
+\textbf{Gap} & \textbf{What the record states} & \textbf{Location} \\
+\midrule
+SOC while parked & The calendar fade at 90\,\% SOC is 1.58 to 2.92 times that at 50\,\% (three NMC cells). The depot SOC and temperature of the Zurich fleets are not known. & T1, section~2; section~5 \\
+Temperature & The calendar fade at 35\,$^\circ$C is 1.50 to 2.56 times that at 25\,$^\circ$C, and at 10\,$^\circ$C it is 0.27 to 0.48 times. The sign of the cycle effect differs between cells. & T1, section~2 \\
+Constant rate in place of a power law & Each cell follows a power law of age, with exponents 0.526 (LFP calendar), 0.828 (LFP cycle) and 0.75 (NMC calendar, Sanyo cell). The instance uses one secant rate. For a field LFP bus the first-year fade is 1.4 to 3.7 times the linear LFP rate; the power law gives 2.2 to 2.6\,\% against 1.0 to 1.3\,\%. & CB B8a, B8b; section~4 (field LFP bus) \\
+Tested range & Cycling is tested at 10 to 45\,$^\circ$C, at a depth of discharge of 0.8 to 1 (one NMC cell down to 0.1), and at charge rates up to 0.65C (LFP) or 2C. No cell is tested at charge rates of 1C and more at low temperature. & T1, section~2; section~3.1 \\
+Spread between cells & The calendar rate of the four NMC cells differs by a factor of about 9; the instance uses their median. & T1, section~2 \\
+Field data & No measured fade per chemistry in European buses; the test papers behind the LFP model are not read. & section~5 \\
+\bottomrule
+\end{tabularx}
+\end{table}
 
 \section{Algorithmic Considerations}\label{sec:algorithmic}
 
@@ -5862,6 +5937,10 @@ The package builds the mixed-integer program of Section~\ref{sec:overview} for a
 
 The package covers the five degradation models of Table~\ref{tab:loop_per_model}, both repair laws, the five Route-I bounds and the three forms of the reliability rows.
 It also offers tools around the solve: sweeps over the horizon lengths, warm starts, plots of a schedule, and a check of a result against its input.
+
+The simulator of Section~\ref{sec:cs_simulation} is the separate package \texttt{simulator/}.
+The specification \nolinkurl{spec/simulator_spec.tex} states it.
+The file \nolinkurl{simulator/README.md} gives the commands that run it step by step on the cluster.
 
 The software specification \texttt{spec/spec.tex} is the reference for the implementation.
 It states the formulation in full, with every row, the input and output files and the tools.
@@ -5906,6 +5985,17 @@ Its upper rows, $z \le \rho\,(\mu - g^{\mu})$ and $z \le \rho\,\tau\,x^m$, would
 
 A solution that is not optimal (for example, the best one found at the time limit) may carry a larger~$z$.
 Its reported cost is then larger, never smaller.
+  \item \textbf{Schedule-dependent Bernstein support.}
+    The refinement of Section~\ref{sec:routeI_refinements} is a run option, off by default (specification option \texttt{bernstein\_support}).
+    It adds one binary per member and mission and a conditional row per mission.
+    The option only removes conservatism: every schedule that is feasible with the constant support is feasible with it.
+  \item \textbf{Ranges of the big-M rows.}
+    The range of a variable is the largest value that the reliability row of the built form allows, plus the largest off-mission increment.
+    The value of the exact form is always an upper bound, and the library takes the smaller of the two.
+    A tangent form lowers the range by a constant factor: for a Gaussian cell with the tangent at $0.5\,\tau$, the factor is $0.75$.
+    Near the limits of $\varepsilon$ the range grows without bound, because the row itself allows it at $\mu = 0$; for example, it is $1.6 \cdot 10^{7}\,\tau^2$ at $\varepsilon = 0.4999$.
+    So a tighter constant gains only a constant factor.
+    An input warning names the cell whose range is large.
 \end{itemize}
 
 \paragraph{Choice of the default form.}
@@ -6460,6 +6550,31 @@ A warm start changes the time of a solve, not the model: it does not change the 
       \item \textbf{Report.} The report gives the largest ratio of a reference mean to its threshold on the final trajectory of each component.
         So the ratio describes the schedule that the heuristic returns.
     \end{itemize}
+  \item \textbf{Depot rotation.}
+    The greedy heuristic does not give a feasible start on the weekly case study, because it breaks the loop rows.
+    The first solutions of Gurobi are about $6\,\%$ worse than a good rotation, so a good start saves search time.
+    The library builds a depot rotation from the input.
+    \begin{itemize}
+      \item \textbf{Lanes.} The free depot slots of a week form lanes, and each bus visits the depot at fixed intervals.
+        Every bus then has the same number of visits, and the depot is never over its capacity.
+        The numbers of lanes, visits and weeks are results of formulas on the input, not constants.
+      \item \textbf{Order of the buses.} The buses are ranked by time to their cap, and the bus that reaches its cap first gets the first visit.
+        So every bus stays below its cap without a search.
+      \item \textbf{Missions.} A minimum-cost assignment chooses the missions of each week.
+        It keeps a bus on its line and avoids the lines that load the cells that every visit renews.
+      \item \textbf{Generalised rules.} A cell is classified by its data and not by its name.
+        A cell with one cycle that may be replaced is renewed at every visit, because a replacement closes its loop row.
+        A cell with several cycles gets its replacements at the last visit before its cap.
+        A cell that may be repaired is repaired at every visit.
+      \item \textbf{Improvement step.} The plain rule is safe but expensive.
+        The step removes an intervention, or moves it to a later visit, and keeps the change if the cell still passes its rows and its cost decreases.
+        The missions and the depot days stay fixed, so the objective is the sum of the cell costs plus a constant and each test is local.
+        The step is bounded by one pass and a time limit, and the structural validator checks its result; the construction is returned if the check fails.
+      \item \textbf{Measured} on the weekly case study (21 Dec 2026): the step lowers the cost of the default rotation from 18,123,495 to 16,654,932~EUR ($8.1\,\%$) in about 5\,s, and the cost of the repairs-as-needed rotation from 16,039,183 to 15,852,310~EUR in about 6\,s.
+      \item \textbf{Limits.} The loop of a cell with an anchored repair law is not handled and raises an error.
+        A cell with a quadratic reliability row is planned with the side bound of the mean and checked with the row itself, so its start can fail the check; the report says so.
+        The depot needs at least one free slot.
+    \end{itemize}
 \end{itemize}
 
 \subsubsection{Plots}
@@ -6521,7 +6636,7 @@ A warm start changes the time of a solve, not the model: it does not change the 
         Frequent repairs under $\text{ARD}_\infty$ make this ratio large, because each repair multiplies the rates of the repaired terms by $1/(1-\rho)$.
         Example: one term repaired $2$, $4$, $6$, $8$ and $10$ times at $\rho = 0.5$, beside a new term, needs $151$, $725$, about $3{,}000$, about $12{,}400$ and $49{,}884$ terms.
         One tail then takes about $2$\,s after $8$ repairs and about $31$\,s after~$10$.
-        From $11$ repairs the series needs more than $100{,}000$ terms, the default limit, and the validator stops with an error.
+        From $11$ repairs the series needs more than $100{,}000$ terms, the default limit, and the validator uses the Chernoff bound instead (item ``Chernoff bound in the exact Gamma validator'' below).
       \item \textbf{Precision.} The series stops when the mixture weight that remains falls below the convolution tolerance, $10^{-12}$ by default.
         Its sums use the extended precision of NumPy, the numerical library of Python: $80$ bits on Linux, and the usual $64$ bits on Windows.
         With $80$ bits the series can reach a convolution tolerance near $10^{-19}$.
@@ -6532,6 +6647,31 @@ A warm start changes the time of a solve, not the model: it does not change the 
   \item \textbf{Monte Carlo validator.} Its result is an empirical stress test and not a proof: zero failures in $n$ runs does not show that the true failure rate is below $1/n$.
     It raises no error for a violation of the schedule rows.
     The mode \texttt{both} runs the replay and the Monte Carlo validators together, and it reports the schedule through the replay validator.
+  \item \textbf{Polish before the check.}
+    Gurobi accepts a binary within \texttt{IntFeasTol} of $0$ or $1$, and in a big-M row this moves a state by \texttt{IntFeasTol} times the range $M_s$.
+    The old tolerance, \texttt{FeasibilityTol} plus \texttt{IntFeasTol}\,$M_s$, covers the leak of one day only.
+    By default the validators polish the solution: the binaries become exactly $0$ or $1$, and the states, anchors and starts are recomputed from them.
+    A recomputed state is the smallest value that the rows allow, and every row is monotone in the states, so a polished solution passes the reliability rows if the solver's solution does.
+    The check then uses \texttt{FeasibilityTol} alone.
+    In an adversarial case, a repair binary of $10^{-5}$ on every depot day (a free leak), the gap between the saved and the exact states grows by about $4.2 \cdot 10^{-6}$ per day without repairs.
+    After 200 days it is 90 times the old tolerance.
+    With a repair every third depot day, the gap stays at 3.6 to 6.3 times the old tolerance.
+    So the old tolerance was too small for a chain of days.
+    The polish removes the leak and does not enlarge the tolerance.
+    A hand-made result whose states the rows do not allow can fail after the polish.
+  \item \textbf{Monte Carlo replay of every model.}
+    The replay draws from the law of each model: Gaussian, inverse Gaussian, Wiener (a deterministic mean that follows the repair law) and Gamma.
+    For a rainflow cell with Cantelli or Bernstein rows it uses a Gamma law with the mean and the variance of the term.
+    This law is our choice, because the input holds no law: the draws are non-negative, as the model assumes, and the two moments are those of the term.
+    So the report of such a cell is a stress test of the rows, not a proof.
+    A rainflow cell with Markov, Hoeffding or Chernoff rows has no law, and the validator refuses it with a message.
+  \item \textbf{Chernoff bound in the exact Gamma validator.}
+    The series needs more terms for each repair, and the default limit of $100{,}000$ terms is reached from about $11$ repairs.
+    The validator then falls back on the Chernoff bound $\inf_{\theta} e^{-\theta t}\prod_i (1 - \theta/b_i)^{-a_i}$ with $0 < \theta < \min_i b_i$, for shapes $a_i$ and rates $b_i$.
+    Every $\theta$ gives a valid upper bound, so bisection on the convex exponent need not be exact, and the cost is linear in the number of terms.
+    On the test cases it is $17$ to $21$ times the exact tail.
+    It is a certificate and not an estimate: it can reject a schedule that the exact tail accepts.
+    The report names the method of each step and counts the Chernoff tails.
   \item \textbf{Settings of the Gamma validators.} An unknown key in the input block of these settings raises an error.
     The input checks test only that the block is a mapping, so a misspelled key, such as \texttt{repetition} for \texttt{repetitions}, would otherwise be ignored without a message.
 \end{itemize}
@@ -6602,7 +6742,7 @@ An empirical cumulant generating function is an estimate, not a bound. Without a
   & Add a one-sided confidence margin. Its size is an open question (Section~\ref{sec:open_questions}). \\
 The Bernstein row is feasible only if $\tau > 2\kappa b_\ell/3$. A large support makes the empty schedule infeasible, also for a component that never serves that mission (Section~\ref{sec:routeI_refinements}).
   & medium & high
-  & Use the support of the missions that the component can serve. A schedule-dependent support is an open question (Section~\ref{sec:open_questions}). \\
+  & Use the support of the missions that the component serves: a run option (Section~\ref{sec:routeI_refinements}). \\
 A big-M row can leak by at most $2 \cdot 10^{-5} M_s$ through the integrality tolerance of Gurobi, and the leaks of successive days add up to at most $2 \cdot 10^{-5}\,T$ (Section~\ref{sec:impl_choices}).
   & low & medium
   & Use the indicator form, which has no leak. Its solve time has not been measured. \\
@@ -6627,9 +6767,9 @@ Likelihood and impact are our own assessment, with the levels high, medium and l
 \rowcolor{headgrey}
 \textbf{Risk} & \textbf{Likelihood} & \textbf{Impact} & \textbf{Mitigation or fallback} \\
 \midrule
-The exact Gamma validator costs much when a component is repaired many times: about $2$\,s per tail after $8$ repairs, and an error from $11$ repairs (Section~\ref{sec:impl_validation}).
+The exact Gamma validator is slow for a component with many repairs: $2$\,s per tail after $8$ repairs, and a looser Chernoff bound from $11$ (Section~\ref{sec:impl_validation}).
   & medium & medium
-  & Use the Monte Carlo validator for such components, and read its result as a stress test. \\
+  & Use the Monte Carlo validator as a stress test. \\
 A Monte Carlo test is no proof: zero failures in $n$ runs does not show that the failure rate is below $1/n$ (Section~\ref{sec:impl_validation}).
   & medium & medium
   & State the number of runs with every result. Use the exact validator where it is affordable. \\
@@ -7219,7 +7359,7 @@ These maps are non-decreasing in $(K, g^K)$, and the tracked $K$ stays an upper 
 \phantomsection\label{drv:sched_support}
 \begin{proof}[Derivation of the validity of the support $b_\ell(\zeta)$ and of its rows (Section~\ref{sec:routeI_refinements})]\leavevmode
 \begin{itemize}
-  \item \textbf{Validity of $b_\ell(\zeta)$.} Between resets, the state is a sum, with weights in $[0,1]$, of one reset draw and of increments of \emph{served} missions only.
+  \item \textbf{Validity of $b_\ell(\zeta)$.} Between resets, the state is a sum, with weights in $[0,1]$, of one reset draw, of increments of \emph{served} missions and of off-mission increments.
     So $b_\ell(\zeta)$ bounds every summand, and Bernstein's inequality applies without change, on every day and in every repetition of the schedule.
   \item \textbf{Equivalence of the rows.} The certified value $\mu + c + \sqrt{c^2 + 2\kappa v}$ has the derivative
     \begin{equation}

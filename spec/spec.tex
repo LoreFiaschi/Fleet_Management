@@ -30,7 +30,7 @@
 \pagestyle{fancy}
 \fancyhf{}
 \rhead{\textit{Fleet Management --- SDD}}
-\lhead{\textit{v2.2 $\cdot$ \today}}
+\lhead{\textit{v2.3 $\cdot$ \today}}
 \cfoot{\thepage}
 
 \definecolor{todo}{RGB}{180,0,0}
@@ -87,7 +87,7 @@
   \vspace{0.3cm}
   {\large Multi-Component Stochastic Degradation MILP\par}
   \vspace{1cm}
-  {\large Version 2.2 $\cdot$ \today\par}
+  {\large Version 2.3 $\cdot$ \today\par}
 \end{titlepage}
 \hypersetup{pageanchor=true}
 
@@ -99,15 +99,15 @@
 \label{sec:overview}
 % ================================================================
 
-The Python package \texttt{fleet\_management} schedules a fleet of $F$ trains over a
-horizon of $T$ days. Every day, $M$ missions must be flown. Each train flies at most
-one mission, spends the day in the depot, or stays idle. Each train has $L$
+The Python package \texttt{fleet\_management} schedules a fleet of $F$ vehicles over a
+horizon of $T$ days. Every day, $M$ missions must be served. Each vehicle serves at most
+one mission, spends the day in the depot, or stays idle. Each vehicle has $L$
 components, and each component degrades stochastically. On a depot day a component
 may be repaired (imperfect repair) or replaced. The schedule is a mixed-integer
 program solved with Gurobi.
 
 \textbf{Goal.} Minimise the cost of depot days, repairs and replacements, plus a
-penalty on the largest train damage (Section~\ref{sec:objective}), subject to
+penalty on the largest vehicle damage (Section~\ref{sec:objective}), subject to
 $\Pr(D_{i\ell k} > \tau_{i\ell}) \leq \varepsilon_{i\ell}$ for every component and
 every day, with $D_{i\ell k}$ the degradation and $\tau_{i\ell}$ the failure
 threshold. The transitory phase ($H_1$ days) starts from the current state of the
@@ -136,7 +136,7 @@ phase (Section~\ref{sec:loop}).
 infinite memory, the default) or $\ARDone$ (arithmetic reduction of deterioration of
 order 1). Every model accepts both laws. Each cell may be replaced
 (Section~\ref{sec:replacement}). The loop row forces at least one replacement in the
-operating phase for a Wiener cell whose train flies a mission in that phase, and for
+operating phase for a Wiener cell whose vehicle serves a mission in that phase, and for
 an $\ARDone$ cell with $\rho_{i\ell} < 1$ that gains mean damage in that phase
 (scoping document, section ``Stochastic loop constraint'').
 
@@ -205,6 +205,7 @@ Fleet_Management/
     solver.py               solve(): checks, dispatch, result files
     horizon_sweep.py        sweep_operating_horizons, sweep_horizon_grid
     greedy_warm_start.py    build_greedy_warm_start
+    rotation_warm_start.py  build_rotation_warm_start
     validator_dashboard.py  Streamlit entry point of the dashboards
     degradation_model/
       base.py               shared model, registry, objective,
@@ -225,6 +226,8 @@ Fleet_Management/
     validation/
       validator.py          validate
       tolerance.py          resolution of the tolerance of the checks
+      polish.py             polish of a solution before it is checked
+      replay_mc.py          Monte Carlo replay validator of every model
       dashboard_inspector.py, dashboard_gamma.py
 \end{lstlisting}
 \texttt{examples/regression/} holds the scripts of the two Slurm jobs (Slurm is the job scheduler of the cluster): the job \texttt{gamma\_horizon\_convergence.sbatch} runs \texttt{run\_horizon\_sweep.py}, and the job \texttt{vbz\_progressive\_feasibility.sbatch} runs \texttt{run\_progressive\_vbz\_feasibility.py}.
@@ -343,11 +346,11 @@ Symbol & Meaning & Defined in \\
 \midrule
 \endhead
 \multicolumn{3}{@{}l}{\emph{Indices and horizon}} \\
-$i \in \{1, \ldots, F\}$ & train & \\
-$\ell \in \{1, \ldots, L\}$ & component of a train & \\
-$(i, \ell)$ & a \emph{cell}: component $\ell$ of train $i$ & \\
+$i \in \{1, \ldots, F\}$ & vehicle & \\
+$\ell \in \{1, \ldots, L\}$ & component of a vehicle & \\
+$(i, \ell)$ & a \emph{cell}: component $\ell$ of vehicle $i$ & \\
 $j \in \{0, 1, \ldots, M\}$ & activity: $j = 0$ is a depot day, $j \geq 1$ a mission & \\
-$d_{jk}$ & number of trains that mission $j$ needs on day $k$, after the phase lookup &
+$d_{jk}$ & number of vehicles that mission $j$ needs on day $k$, after the phase lookup &
   \ref{sec:input_scalars} \\
 $k \in \{1, \ldots, T\}$ & day; index $k = 0$ holds the initial state & \\
 $H = [H_1, H_2]$, $T = H_1 + H_2$ & horizon input; a scalar $H$ means $H_1 = H_2 = H$ &
@@ -365,13 +368,13 @@ $C_M$; $C_{R,i\ell}$, $C_{\mathrm{rep},i\ell}$; $C_D$ & costs: depot day; repair
   replacement; damage penalty & \ref{sec:objective} \\
 $\mu^{\inc}_{i\ell jk}$, $v^{\inc}_{i\ell jk}$, $b^{\inc}_{i\ell jk}$,
   $K^{\inc}_{i\ell jk}$, $\beta_{i\ell jk}$ & mean, variance, support width and
-  cumulant generating function (CGF) of the increment of cell $(i,\ell)$ when train $i$
-  flies mission $j$ on day $k$, after the phase lookup; Gamma rate &
+  cumulant generating function (CGF) of the increment of cell $(i,\ell)$ when vehicle $i$
+  serves mission $j$ on day $k$, after the phase lookup; Gamma rate &
   \ref{sec:input_increments} \\
 $\mu^{\off}_{i\ell k}$, $v^{\off}_{i\ell k}$, $b^{\off}_{i\ell k}$, $K^{\off}_{i\ell k}$,
-  $\beta^{\off}_{i\ell}$ & the same parameters for a day on which train $i$ flies no mission (a depot or an idle
+  $\beta^{\off}_{i\ell}$ & the same parameters for a day on which vehicle $i$ serves no mission (a depot or an idle
   day), after the phase lookup; Gamma rate & \ref{sec:input_increments} \\
-$o_{ik} = 1 - \sum_{j=1}^{M} x_{ijk}$ & 1 if train $i$ flies no mission on day $k$ & \ref{sec:assignment} \\
+$o_{ik} = 1 - \sum_{j=1}^{M} x_{ijk}$ & 1 if vehicle $i$ serves no mission on day $k$ & \ref{sec:assignment} \\
 $\delta\mu_{i\ell k} = \sum_{j=1}^{M} x_{ijk}\, \mu^{\inc}_{i\ell jk} + o_{ik}\,\mu^{\off}_{i\ell k}$ & day increment
   of the mean; $\delta v$ (from $\sigma^2$ at a Wiener cell), $\delta R$ (from $(b^{\inc})^2$ and $(b^{\off})^2$) and $\delta K$ likewise & \\
 $\mu_{i\ell k}$, $v_{i\ell k}$, $R_{i\ell k}$, $K_{i\ell k}$ & tracked mean,
@@ -421,9 +424,9 @@ $E$ & evaluation horizon (input \texttt{evaluation\_horizon}) & \ref{sec:objecti
 \section{Input Specification}\label{sec:inputs}
 
 An input is one mapping from key names to values.
-A \emph{cell} is a pair $(i,\ell)$ of a train and a component.
+A \emph{cell} is a pair $(i,\ell)$ of a vehicle and a component.
 The column \emph{Applies to} uses the abbreviations G (Gaussian), IG (inverse Gaussian), W (Wiener), Ga (Gamma), RF (rainflow) and, for a rainflow cell, Mk (Markov), Ca (Cantelli), Ho (Hoeffding), Be (Bernstein), Ch (Chernoff); \emph{all} is every cell.
-A \emph{cell value} is a scalar, a list of $L$ numbers (one per component, copied to every train) or an $F \times L$ array; a scalar is copied to every cell.
+A \emph{cell value} is a scalar, a list of $L$ numbers (one per component, copied to every vehicle) or an $F \times L$ array; a scalar is copied to every cell.
 A \emph{selector} has the same shapes with strings.
 A \emph{profile} is defined in Section~\ref{sec:input_increments}; a \emph{flag} is \texttt{true} or \texttt{false}.
 No other broadcasting is accepted.
@@ -438,19 +441,19 @@ An integer key accepts a number with zero fractional part, such as \texttt{3.0};
 \subsection{Sizes and Horizon}\label{sec:input_scalars}
 
 \keytab
-\keyrow{\texttt{F}}{integer}{required}{all}{Number of trains; $F > M$ and $F > \max_k \sum_{j=1}^{M} d_{jk}$}
+\keyrow{\texttt{F}}{integer}{required}{all}{Number of vehicles; $F > M$ and $F > \max_k \sum_{j=1}^{M} d_{jk}$}
 \keyrow{\texttt{M}}{integer}{required}{all}{Number of missions}
-\keyrow{\texttt{L}}{integer}{inferred}{all}{Components per train; the length of the component axis of \texttt{model}. Required if \texttt{model} is one string and $L > 1$}
+\keyrow{\texttt{L}}{integer}{inferred}{all}{Components per vehicle; the length of the component axis of \texttt{model}. Required if \texttt{model} is one string and $L > 1$}
 \keyrow{\texttt{H}}{integer or \texttt{[H1, H2]}}{required}{all}{Horizon; a scalar $H$ means $H_1 = H_2 = H$}
-\keyrow{\texttt{vehicles\_per\_mission}}{integer, $(M)$ or $(M, H_2)$}{$1$}{all}{Number $d_{jk}$ of trains that mission $j$ needs on day $k$; an integer $\ge 0$. A shape without a day axis is repeated along the days}
+\keyrow{\texttt{vehicles\_per\_mission}}{integer, $(M)$ or $(M, H_2)$}{$1$}{all}{Number $d_{jk}$ of vehicles that mission $j$ needs on day $k$; an integer $\ge 0$. A shape without a day axis is repeated along the days}
 \keyrow{\texttt{vehicles\_per\_mission\_trans}}{integer, $(M)$ or $(M, H_1)$}{none}{all}{Values of the transitory phase}
-\keyrow{\texttt{eligible}}{flag or $(F, M)$ array of flags}{\texttt{true}}{all}{Eligibility $e_{ij}$: \texttt{true} if train $i$ may fly mission $j$. A flag is copied to every pair; a train never flies a mission for which its entry is \texttt{false}}
+\keyrow{\texttt{eligible}}{flag or $(F, M)$ array of flags}{\texttt{true}}{all}{Eligibility $e_{ij}$: \texttt{true} if vehicle $i$ may serve mission $j$. A flag is copied to every pair; a vehicle never serves a mission for which its entry is \texttt{false}}
 \tabend
 
 The horizon has $T = H_1 + H_2$ days: days $1,\ldots,H_1$ form the transitory phase, days $H_1+1,\ldots,T$ the operating phase.
 A profile has $H_2$ entries for the operating phase and, optionally, $H_1$ entries for the transitory phase.
 The value $d_{jk}$ of day $k$ is read from \texttt{vehicles\_per\_mission} and \texttt{vehicles\_per\_mission\_trans} with the phase lookup of Eq.~\eqref{eq:c_phase}, without the axes $i$ and $\ell$.
-A mission with $d_{jk} = 0$ is not flown on day $k$.
+A mission with $d_{jk} = 0$ is not served on day $k$.
 
 \subsection{Selectors}\label{sec:input_selectors}
 
@@ -508,7 +511,7 @@ A mission with $d_{jk} = 0$ is not flown on day $k$.
 
 \subsection{Increment Profiles and the Phase Lookup}\label{sec:input_increments}
 
-A profile gives a parameter of the damage increment when train $i$ flies mission $j \in \{1,\ldots,M\}$, for component $\ell$.
+A profile gives a parameter of the damage increment when vehicle $i$ serves mission $j \in \{1,\ldots,M\}$, for component $\ell$.
 Its canonical shape is $(F, L, M, H_*)$, with $H_* = H_2$ for an operating profile and $H_* = H_1$ for a transitory profile.
 The parser accepts the shapes scalar, $(M)$, $(L, M)$, $(L, M, H_*)$, $(F, L, M)$ and $(F, L, M, H_*)$, and expands each of them to $(F, L, M, H_*)$ before any row is built (eager broadcasting); a missing axis is repeated.
 \texttt{gamma\_beta} and \texttt{gamma\_beta\_trans} read a list as one rate per component and a two-dimensional array as one rate per cell; rates per mission have the shape $(F, L, M)$.
@@ -537,7 +540,7 @@ The symbols $\mu^{\inc}_{i\ell jk}$, $v^{\inc}_{i\ell jk}$, $b^{\inc}_{i\ell jk}
 \keyrow{\texttt{gamma\_beta\_trans}}{scalar, $(L)$, $(F, L)$, $(F, L, M)$ or $(F, L, M, H_1)$}{none}{Ga}{Rates of the transitory phase}
 \tabend
 
-\textbf{Off-mission increments.} An \emph{off-mission profile} gives a parameter of the damage increment of component $\ell$ on a day on which train $i$ flies no mission: a depot day without an intervention at the cell, or an idle day (for example the calendar ageing of a battery).
+\textbf{Off-mission increments.} An \emph{off-mission profile} gives a parameter of the damage increment of component $\ell$ on a day on which vehicle $i$ serves no mission: a depot day without an intervention at the cell, or an idle day (for example the calendar ageing of a battery).
 Its canonical shape is $(F, L, H_*)$; the parser accepts the shapes scalar, $(L)$, $(F, L)$, $(L, H_*)$ and $(F, L, H_*)$, and expands each of them to $(F, L, H_*)$.
 Its value on day $k$ follows Eq.~\eqref{eq:c_phase} without the axis $j$.
 The symbols $\mu^{\off}_{i\ell k}$, $v^{\off}_{i\ell k}$, $b^{\off}_{i\ell k}$ and $K^{\off}_{i\ell k}$ denote the values after the lookup.
@@ -567,7 +570,7 @@ An inverse Gaussian off-mission term has the same $\eta_{i\ell}$ as the mission 
 \subsection{Costs and Objective}\label{sec:input_costs}
 
 \keytab
-\keyrow{\texttt{C\_M}}{scalar}{required}{all}{Cost of one depot day of one train, whatever the number of interventions on that day}
+\keyrow{\texttt{C\_M}}{scalar}{required}{all}{Cost of one depot day of one vehicle, whatever the number of interventions on that day}
 \keyrow{\texttt{C\_R}}{cell value}{required}{all}{Repair cost $C_{R,i\ell}$ per unit of degradation removed; at a cell with $C_{R,i\ell} = 0$ the variable $z$ and its rows are not built}
 \keyrow{\texttt{C\_rep}}{cell value}{required}{all}{Replacement cost $C_{\mathrm{rep},i\ell}$}
 \keyrow{\texttt{C\_D}}{scalar}{required}{all}{Damage penalty coefficient $C_D$; if $C_D = 0$, the variable $u$ and its rows are not built, and \texttt{penalty\_type} only selects the formula of the reported value $u$ (Section~\ref{sec:output})}
@@ -586,15 +589,16 @@ An inverse Gaussian off-mission term has the same $\eta_{i\ell}$ as the mission 
 \optrow{\texttt{evaluation\_horizon}}{integer}{none}{Evaluation horizon $E$; required if \texttt{objective\_mode} is \texttt{evaluation\_total}}
 \optrow{\texttt{progress\_interval\_seconds}}{number}{$5.0$}{Minimum time between two records of the progress report (Section~\ref{sec:output_reports})}
 \optrow{\texttt{branch\_priority}}{mapping}{none}{Gurobi \texttt{BranchPriority} per family of binaries (Section~\ref{sec:search_controls}): keys \texttt{replacement}, \texttt{repair}, \texttt{depot}, \texttt{mission}, \texttt{other}; integer values; a missing key is $0$}
-\optrow{\texttt{partition}}{string}{\texttt{none}}{\texttt{none}, \texttt{trains} or \texttt{days}: the parts of Gurobi's partition heuristic (Section~\ref{sec:search_controls})}
-\optrow{\texttt{partition\_parts}}{integer}{$4$}{number of parts when \texttt{partition} is \texttt{days}, or \texttt{trains} without \texttt{train\_groups}}
-\optrow{\texttt{train\_groups}}{list of lists}{none}{the parts when \texttt{partition} is \texttt{trains}: train indices (0-based), each train in at most one list}
+\optrow{\texttt{partition}}{string}{\texttt{none}}{\texttt{none}, \texttt{vehicles} or \texttt{days}: the parts of Gurobi's partition heuristic (Section~\ref{sec:search_controls})}
+\optrow{\texttt{partition\_parts}}{integer}{$4$}{number of parts when \texttt{partition} is \texttt{days}, or \texttt{vehicles} without \texttt{vehicle\_groups}}
+\optrow{\texttt{vehicle\_groups}}{list of lists}{none}{the parts when \texttt{partition} is \texttt{vehicles}: vehicle indices (0-based), each vehicle in at most one list}
 \optrow{\texttt{partition\_place}}{integer}{none}{Gurobi \texttt{PartitionPlace} (bit vector of the moments at which the heuristic runs); none leaves Gurobi's default}
 \optrow{\texttt{relaxation\_rows}}{flag}{\texttt{false}}{If \texttt{true}: the rows V1, V2 and V3 that tighten the relaxation (Section~\ref{sec:relaxation_rows})}
 \optrow{\texttt{v3\_offmission}}{\texttt{"daily"}, \texttt{"max"}}{\texttt{"daily"}}{The off-mission term of V3: $\mu^{\off}_k x^m_k$ (Eq.~\eqref{eq:a_v13r}) or the constant $\widehat{\mu}^{\off}$ (Eq.~\eqref{eq:a_v3max})}
 \optrow{\texttt{mean\_dynamics}}{\texttt{"rows"}, \texttt{"removal"}}{\texttt{"rows"}}{The rows of the mean of a cell with repair cost: the encoding of Section~\ref{sec:encoding} with the relaxation rows, or the removal form (Section~\ref{sec:removal_form})}
 \optrow{\texttt{v3\_form}}{\texttt{"plus"}, \texttt{"drop"}}{\texttt{"plus"}}{V3 against the day increment (Eq.~\eqref{eq:a_v13r}) or against the net drop of the mean only (Eq.~\eqref{eq:a_v3drop}); \texttt{"drop"} is not allowed with \texttt{mean\_dynamics = "removal"}}
-\optrow{\texttt{symmetry\_breaking}}{flag}{\texttt{false}}{If \texttt{true}: the ordering rows of the classes of identical trains (Section~\ref{sec:symmetry})}
+\optrow{\texttt{bernstein\_support}}{\texttt{constant}, \texttt{schedule}}{\texttt{constant}}{The support of the Bernstein rows: one constant $b_{i\ell}$ per cell (Eq.~\eqref{eq:rf_bsupport}), or the schedule-dependent support (Section~\ref{sec:sched_support}): a binary $\zeta_{ij}$ per vehicle and mission, and conditional rows}
+\optrow{\texttt{symmetry\_breaking}}{flag}{\texttt{false}}{If \texttt{true}: the ordering rows of the classes of identical vehicles (Section~\ref{sec:symmetry})}
 \optrow{\texttt{relaxation\_warm\_start}}{flag}{\texttt{false}}{If \texttt{true} and no other warm start is applied, a relaxation start is computed (Section~\ref{sec:warm_starts})}
 \optrow{\texttt{relaxation\_time\_limit}}{number}{$60.0$}{Time limit of the relaxation start, in seconds}
 \optrow{\texttt{validation}}{mapping}{none}{Settings of the validators (Section~\ref{sec:validation_gamma}): \texttt{mode}, \texttt{repetitions}, \texttt{random\_seed}, \texttt{maximum\_schedule\_failure\_rate}, \texttt{confidence\_level}, \texttt{batch\_size}, \texttt{tolerance}; the key \texttt{tolerance} is the numerical tolerance of every check of the structural validator and of the Gamma validators (Section~\ref{sec:validation_tolerance}); \texttt{solve} does not read it}
@@ -651,7 +655,7 @@ A non-strict inequality $a \le b$ (or $a \ge b$) passes when it holds up to $10^
 \begin{itemize}[leftmargin=1.5em]
   \item $F$, $M$ and $L$ are positive integers, and $F > M$. A given \texttt{L} equals the length of the component axis of \texttt{model} when \texttt{model} is a list or an array.
   \item Every entry of \texttt{vehicles\_per\_mission} and \texttt{vehicles\_per\_mission\_trans} is an integer $\ge 0$, and $F > \max_{k} \sum_{j=1}^{M} d_{jk}$ over the days $k = 1, \ldots, T$.
-  \item \texttt{eligible} is a flag or an $(F, M)$ array of flags. On every day $k$ the eligible trains can cover the missions: in the bipartite network with a source arc of capacity $d_{jk}$ to each mission $j$, an arc of capacity $1$ from mission $j$ to each train $i$ with $e_{ij}$ true, and an arc of capacity $1$ from each train to a sink, the maximum flow equals $\sum_{j=1}^{M} d_{jk}$. The check runs once per distinct column $(d_{1k}, \ldots, d_{Mk})$; the message names the first day $k$ that fails and the missions whose demand is not covered.
+  \item \texttt{eligible} is a flag or an $(F, M)$ array of flags. On every day $k$ the eligible vehicles can cover the missions: in the bipartite network with a source arc of capacity $d_{jk}$ to each mission $j$, an arc of capacity $1$ from mission $j$ to each vehicle $i$ with $e_{ij}$ true, and an arc of capacity $1$ from each vehicle to a sink, the maximum flow equals $\sum_{j=1}^{M} d_{jk}$. The check runs once per distinct column $(d_{1k}, \ldots, d_{Mk})$; the message names the first day $k$ that fails and the missions whose demand is not covered.
   \item Every entry of \texttt{component\_names} is a string that is not empty after blanks are removed.
   \item $H$ is an integer $\ge 1$, or a pair of integers $H_1, H_2 \ge 1$.
   \item \texttt{model} entries are \texttt{gaussian}, \texttt{inverse\_gaussian}, \texttt{wiener}, \texttt{gamma} or \texttt{rainflow}; \texttt{repair\_model} entries are \texttt{ard1} or \texttt{ardinf}, for every model.
@@ -674,7 +678,7 @@ A non-strict inequality $a \le b$ (or $a \ge b$) passes when it holds up to $10^
 
 \textbf{Natural ranges and replacement states.}
 \begin{itemize}[leftmargin=1.5em]
-  \item Every initial value ($\mu_0$, $v_0$, $R_0$, $K_0$) and every replacement value ($\mu^{\new}$, $v^{\new}$, $R^{\new}$, $K^{\new}$; only if \texttt{allow\_replacement} is \texttt{true}) lies in $[0, \tau]$ for a mean and in $[0, \bar s_{\mathrm{row}}]$ for the other quantities (Eq.~\eqref{eq:a_mmu}): $V_{\max} = \tau^2/\bigl(\Phi^{-1}(1-\varepsilon)\bigr)^2$ for the variance at G and W cells; $\varepsilon\tau^2/(1-\varepsilon)$ at Ca cells; $\tau(\tau - 2c)/(2\kappa)$ at Be cells, with $c = \kappa b/3$ and $\kappa = \ln(1/\varepsilon)$; $2\tau^2/\kappa$ for $R$ at Ho cells; $s\tau - \kappa$ for $K$ at Ch cells (Sections~\ref{sec:dyn_gaussian} to~\ref{sec:dyn_rainflow}). Hence every starting anchor lies in its range.
+  \item Every initial value ($\mu_0$, $v_0$, $R_0$, $K_0$) and every replacement value ($\mu^{\new}$, $v^{\new}$, $R^{\new}$, $K^{\new}$; only if \texttt{allow\_replacement} is \texttt{true}) lies in $[0, \tau]$ for a mean and in $[0, \bar s_{\mathrm{row}}]$ for the other quantities (Eq.~\eqref{eq:a_mmu}): $V_{\max} = \tau^2/\bigl(\Phi^{-1}(1-\varepsilon)\bigr)^2$ for the variance at G and W cells; $\varepsilon\tau^2/(1-\varepsilon)$ at Ca cells; $\tau(\tau - 2c)/(2\kappa)$ at Be cells, with $c = \kappa b/3$ and $\kappa = \ln(1/\varepsilon)$; $2\tau^2/\kappa$ for $R$ at Ho cells; $s\tau - \kappa$ for $K$ at Ch cells (Sections~\ref{sec:dyn_gaussian} to~\ref{sec:dyn_rainflow}). Hence every starting anchor lies in its range. The range of a start or replacement value is the one of the \texttt{exact} form; the natural range of Eq.~\eqref{eq:a_mmu} is the larger of this value and the row bound of the form built.
   \item If \texttt{allow\_replacement} is \texttt{true}, the replacement state $(\mu^{\new}, v^{\new}, R^{\new}, K^{\new})$ of every cell satisfies every row that holds on a replacement day, in the form built at the cell: the reliability row in the form of \texttt{reliability\_impl} (for \texttt{pwl}, the cap of the segment that contains $\mu^{\new}$), its side row, and $v^{\new} \le V^{\mathrm{user}}_{\max,i\ell}$ where \texttt{v\_max\_user} is given (Sections~\ref{sec:dyn_gaussian} to~\ref{sec:dyn_rainflow} and~\ref{sec:linear_forms}).
 \end{itemize}
 
@@ -692,7 +696,7 @@ A non-strict inequality $a \le b$ (or $a \ge b$) passes when it holds up to $10^
   \item \texttt{allow\_repair} and \texttt{allow\_replacement} are flags or cell values of flags. \texttt{cycles} is an integer $\ge 1$ at every cell.
   \item A cell can lose damage in the operating phase if \texttt{allow\_replacement} is true at the cell, or if \texttt{allow\_repair} is true and the cell is not a Wiener cell and its law is $\ARDinf$, or $\ARDone$ with $\rho_{i\ell} = 1$.
     A cell that cannot lose damage and has $\mu^{\off}_{i\ell k} > 0$ on some day of the operating phase raises a \texttt{ValueError}: its damage grows on every day of the operating phase, so the loop rows (Section~\ref{sec:loop}) have no solution.
-    A cell that cannot lose damage and has $\mu^{\inc}_{i\ell jk} > 0$ for some mission $j$ with $d_{jk} > 0$ and $e_{ij}$ true on some day of the operating phase raises a \texttt{UserWarning}: its train can fly such missions in the operating phase only if the loop rows allow it.
+    A cell that cannot lose damage and has $\mu^{\inc}_{i\ell jk} > 0$ for some mission $j$ with $d_{jk} > 0$ and $e_{ij}$ true on some day of the operating phase raises a \texttt{UserWarning}: its vehicle can serve such missions in the operating phase only if the loop rows allow it.
 \end{itemize}
 
 \textbf{Gaussian, inverse Gaussian, Wiener and Gamma cells.}
@@ -707,7 +711,7 @@ A non-strict inequality $a \le b$ (or $a \ge b$) passes when it holds up to $10^
 \textbf{Rainflow cells.}
 \begin{itemize}[leftmargin=1.5em]
   \item Be: $v^{\inc}_{i\ell jk} \le (b^{\inc}_{i\ell jk})^2/4$ for every mission $j$ and day $k$, $v_{0} \le (b^{0})^2/4$ and, if \texttt{allow\_replacement} is \texttt{true}, $v^{\new} \le (b^{\new})^2/4$.
-  \item Be: $\tau_{i\ell} > 2\kappa\, b_{i\ell}/3$, with $\kappa = \ln(1/\varepsilon_{i\ell})$ and $b_{i\ell}$ the support constant of Section~\ref{sec:dyn_rainflow}.
+  \item Be: $\tau_{i\ell} > 2\kappa\, b_{i\ell}/3$, with $\kappa = \ln(1/\varepsilon_{i\ell})$ and $b_{i\ell}$ the support constant of Section~\ref{sec:dyn_rainflow}; with \texttt{bernstein\_support = "schedule"}, $b_{i\ell}$ is $b^{(0)}_{i\ell}$ of Section~\ref{sec:sched_support}, and $c_{i\ell} = \kappa\, b^{(0)}_{i\ell}/3$ in the next item and in the checks on the replacement state.
   \item Be with the form \texttt{tangent}: $\texttt{tangent\_ref}\cdot\tau_{i\ell} < \sqrt{\tau_{i\ell}\,(\tau_{i\ell} - 2c_{i\ell})}$, with $c_{i\ell} = \kappa\, b_{i\ell}/3$; Be with the form \texttt{pwl}: $\tau_{i\ell}/(2P) < \sqrt{\tau_{i\ell}\,(\tau_{i\ell} - 2c_{i\ell})}$, with $P = \texttt{pwl\_points}$.
   \item Ch: \texttt{s\_chernoff} is given and $s_{i\ell} > \ln(1/\varepsilon_{i\ell})/\tau_{i\ell}$. Every CGF is at least $s$ times its mean (Jensen's inequality), up to a relative tolerance of $10^{-9}$: \texttt{cgf} $\geq s\,$\texttt{mu} and \texttt{cgf\_off} $\geq s\,$\texttt{mu\_off} at every mission and day of both phases, $K_0 \geq s\,\mu_0$, and $K^{\new} \geq s\,\mu^{\new}$ if \texttt{allow\_replacement} is \texttt{true}.
   \item Ch: $K^{\inc}_{i\ell jk} \ge s_{i\ell}\,\mu^{\inc}_{i\ell jk}$ for every mission $j$ and day $k$, $K_{0} \ge s\,\mu_{0}$, at \texttt{ard1} cells $g^{K}_{0} \ge s\,g^{\mu}_{0}$, and, if \texttt{allow\_replacement} is \texttt{true}, $K^{\new} \ge s\,\mu^{\new}$.
@@ -719,6 +723,11 @@ A non-strict inequality $a \le b$ (or $a \ge b$) passes when it holds up to $10^
   \item \texttt{mip\_gap} $\ge 0$; a value below $0$ that passes through the tolerance is set to $0$, because Gurobi refuses a negative gap; \texttt{time\_limit}, \texttt{progress\_interval\_seconds} and \texttt{relaxation\_time\_limit} are $> 0$; \texttt{gurobi\_params} and \texttt{validation} are mappings; \texttt{fast}, \texttt{relaxation\_warm\_start} and \texttt{replacement\_as\_new} are flags.
   \item If \texttt{validation.tolerance} is given and not \texttt{null}, it is a finite number $> 0$; otherwise a \texttt{ValueError} names \texttt{validation.tolerance}.
   \item $C_M$, $C_D$, $C_{R,i\ell}$ and $C_{\mathrm{rep},i\ell}$ are finite and $\ge 0$.
+\end{itemize}
+
+\textbf{Warnings.}
+\begin{itemize}[leftmargin=1.5em]
+  \item $\varepsilon$ within $10^{-3}$ of the limit of its bound: $0.5 - \varepsilon_{i\ell} \le 10^{-3}$ at G and W cells, $1 - \varepsilon_{i\ell} \le 10^{-3}$ at RF Ca, Ho and Be cells. The natural range of the variance (or of $R$) grows without bound towards the limit (Section~\ref{sec:encoding}), so a big-M row with it is numerically weak: a binary within the integrality tolerance can switch it off. The input raises one \texttt{UserWarning} per kind of cell, with the number of such cells and the first cell $(i,\ell)$ and its $\varepsilon$; the input is not changed.
 \end{itemize}
 
 % ================================================================
@@ -737,11 +746,11 @@ Variable & Shape, type & Built when & Meaning \\
 \midrule
 \endhead
 $x_{ijk}$ & $F \times (M{+}1) \times T$, binary & always; upper bound $0$ for $j \ge 1$ where $e_{ij}$ is false &
-  1 if train $i$ flies mission $j$ on day $k$; $j = 0$: depot day \\
+  1 if vehicle $i$ serves mission $j$ on day $k$; $j = 0$: depot day \\
 $x^m_{i\ell k}$ & $F \times L \times T$, binary & cells with \texttt{allow\_repair = true} &
-  1 if component $\ell$ of train $i$ is repaired on day $k$ \\
+  1 if component $\ell$ of vehicle $i$ is repaired on day $k$ \\
 $x^r_{i\ell k}$ & $F \times L \times T$, binary & cells with \texttt{allow\_replacement = true} &
-  1 if component $\ell$ of train $i$ is replaced on day $k$ \\
+  1 if component $\ell$ of vehicle $i$ is replaced on day $k$ \\
 $n_{i\ell k}$ & binary & cells with \texttt{encoding = "indicator"} &
   1 on a day without intervention, Eq.~\eqref{eq:a_ind_sum} \\
 $\mu_{i\ell k}$ & continuous, $[0, M_\mu]$ (Eq.~\eqref{eq:a_mmu}) & every cell &
@@ -765,6 +774,7 @@ $y^{g,\mu}_{i\ell}$, $y^{g,v}_{i\ell}$, $y^{g,R}_{i\ell}$, $y^{g,K}_{i\ell}$ &
   start of the repetition of the anchor, Section~\ref{sec:loop} \\
 $w_{i\ell kp}$ & binary, $p = 1, \ldots, P$ & cells with a quadratic row in the
   \texttt{pwl} form, $P \geq 2$ & segment of the mean, Eq.~\eqref{eq:a_pwl_sum} \\
+$\zeta_{ij}$ & binary & vehicles with a Bernstein cell, option \texttt{bernstein\_support = "schedule"}, for the missions with $c_j > c_0$ & the vehicle $i$ may serve the mission $j$, Eq.~\eqref{eq:rf_sched_link} \\
 $z_{i\ell k}$ & continuous, $\geq 0$ & cells with $C_{R,i\ell} > 0$ and \texttt{allow\_repair = true}, on days whose cost
   enters the objective & degradation removed by a repair,
   Section~\ref{sec:repair_cost} \\
@@ -822,7 +832,7 @@ $C_D > 0$.
 
 \textbf{Cost terms} (shapes in Section~\ref{sec:inputs}).
 \begin{itemize}[nosep,leftmargin=1.5em]
-  \item $C_M \geq 0$, scalar: paid once per train per depot day ($x_{i0k} = 1$),
+  \item $C_M \geq 0$, scalar: paid once per vehicle per depot day ($x_{i0k} = 1$),
         whatever the number of interventions on that day. An idle day costs nothing.
   \item $C_{R,i\ell} \geq 0$: per unit of mean degradation removed by a repair
         (Section~\ref{sec:repair_cost}).
@@ -841,37 +851,37 @@ Every row holds for every day $k = 1, \ldots, T$ unless its section says otherwi
 \subsection{Assignment Constraints}
 \label{sec:assignment}
 
-Each train performs at most one activity per day:
+Each vehicle performs at most one activity per day:
 \begin{equation}
   \sum_{j=0}^{M} x_{ijk} \leq 1 \qquad \forall\, i, k .
   \label{eq:a_one_activity}
 \end{equation}
-Mission $j$ is flown by exactly $d_{jk}$ trains on day $k$ (Section~\ref{sec:input_scalars}):
+Mission $j$ is served by exactly $d_{jk}$ vehicles on day $k$ (Section~\ref{sec:input_scalars}):
 \begin{equation}
   \sum_{i=1}^{F} x_{ijk} = d_{jk} \qquad \forall\, j \in \{1, \ldots, M\},\; k .
   \label{eq:a_coverage}
 \end{equation}
-Exactly $\sum_{j} d_{jk}$ trains fly on day $k$; the other $F - \sum_{j} d_{jk} \ge 1$ trains are in the depot or idle.
+Exactly $\sum_{j} d_{jk}$ vehicles serve on day $k$; the other $F - \sum_{j} d_{jk} \ge 1$ vehicles are in the depot or idle.
 No other fleet-availability row is built. An idle day is an all-zero assignment row.
-A train flies only missions for which it is eligible (input \texttt{eligible}):
+A vehicle serves only missions for which it is eligible (input \texttt{eligible}):
 \begin{equation}
   x_{ijk} = 0 \qquad \forall\, i, k,\; j \in \{1, \ldots, M\} \text{ with } e_{ij} \text{ false},
   \label{eq:a_eligible}
 \end{equation}
 built as the upper bound $0$ of the variable.
-On a day without a mission, $o_{ik} = 1 - \sum_{j=1}^{M} x_{ijk} = 1$, and the cells of the train add their off-mission increment (Section~\ref{sec:input_increments}), which is $0$ unless an off-mission key is given.
+On a day without a mission, $o_{ik} = 1 - \sum_{j=1}^{M} x_{ijk} = 1$, and the cells of the vehicle add their off-mission increment (Section~\ref{sec:input_increments}), which is $0$ unless an off-mission key is given.
 
 \subsection{Depot-Day Compatibility}
 \label{sec:depot}
 
-A component may be repaired or replaced only on a depot day of its train, and at most
+A component may be repaired or replaced only on a depot day of its vehicle, and at most
 one of the two on the same day:
 \begin{equation}
   x^m_{i\ell k} + x^r_{i\ell k} \leq x_{i0k} \qquad \forall\, i, \ell, k .
   \label{eq:a_depot}
 \end{equation}
 At a cell with \texttt{allow\_replacement = false} the row reads $x^m_{i\ell k} \leq x_{i0k}$, at a cell with \texttt{allow\_repair = false} it reads $x^r_{i\ell k} \leq x_{i0k}$, and at a cell with both flags false it is not built.
-Several components of one train may receive interventions on the same depot day; a
+Several components of one vehicle may receive interventions on the same depot day; a
 component without an intervention keeps its state.
 
 \subsection{Symmetry-Breaking Rows}
@@ -879,14 +889,14 @@ component without an intervention keeps its state.
 
 Built only if the run option \texttt{symmetry\_breaking} is \texttt{true}.
 
-\textbf{Classes.} Two trains $i \neq i'$ are \emph{identical} if every input whose first index is the train has equal values at $i$ and $i'$: \texttt{eligible}, every cell value, every profile of both phases (operating, transitory, off-mission), the initial state, the replacement state, the flags and \texttt{cycles} (Section~\ref{sec:inputs}); \texttt{NaN} equals \texttt{NaN}. Identity is an equivalence; its classes with at least two trains are the \emph{classes of identical trains}. \texttt{load\_config} computes them once and stores them as lists of train indices in increasing order.
+\textbf{Classes.} Two vehicles $i \neq i'$ are \emph{identical} if every input whose first index is the vehicle has equal values at $i$ and $i'$: \texttt{eligible}, every cell value, every profile of both phases (operating, transitory, off-mission), the initial state, the replacement state, the flags and \texttt{cycles} (Section~\ref{sec:inputs}); \texttt{NaN} equals \texttt{NaN}. Identity is an equivalence; its classes with at least two vehicles are the \emph{classes of identical vehicles}. \texttt{load\_config} computes them once and stores them as lists of vehicle indices in increasing order.
 
 \textbf{Rows.} Let $w_k = T + 1 - k$ for $k = 1, \ldots, T$, and $f_i = \sum_{k=1}^{T} w_k\, x_{i0k}$. For every class $(i_1 < i_2 < \cdots < i_n)$ and $a = 1, \ldots, n-1$:
 \begin{equation}
   f_{i_a} \;\geq\; f_{i_{a+1}} .
   \label{eq:a_symmetry}
 \end{equation}
-Swapping two identical trains maps a feasible schedule to a feasible schedule of equal cost, so sorting the trains of each class by $f$ keeps an optimal schedule: the rows remove no optimal value. The rows use only the depot binaries $x_{i0k}$, which the cycles of a cell share (Section~\ref{sec:cycles}).
+Swapping two identical vehicles maps a feasible schedule to a feasible schedule of equal cost, so sorting the vehicles of each class by $f$ keeps an optimal schedule: the rows remove no optimal value. The rows use only the depot binaries $x_{i0k}$, which the cycles of a cell share (Section~\ref{sec:cycles}).
 
 
 \subsection{Search Controls}
@@ -898,7 +908,7 @@ These run options set Gurobi attributes of the variables; they add no row and ch
 
 \textbf{Partition heuristic.} With \texttt{partition} not \texttt{none}, every binary gets the attribute \texttt{Partition}, the index $p \in \{1, \ldots, P\}$ of its part, and every continuous variable gets $0$ (in every part). Gurobi's heuristic then solves one sub-MIP per part, with the binaries of the other parts fixed at the incumbent, so it needs an incumbent (a warm start or a solution found earlier). Parts:
 \begin{itemize}[nosep,leftmargin=1.5em]
-  \item \texttt{trains}: the lists of \texttt{train\_groups}, part $p$ = list $p$; a train in no list, and every binary of such a train, gets $-1$ (in no part). Without \texttt{train\_groups}: \texttt{partition\_parts} blocks of consecutive train indices of near-equal size.
+  \item \texttt{vehicles}: the lists of \texttt{vehicle\_groups}, part $p$ = list $p$; a vehicle in no list, and every binary of such a vehicle, gets $-1$ (in no part). Without \texttt{vehicle\_groups}: \texttt{partition\_parts} blocks of consecutive vehicle indices of near-equal size.
   \item \texttt{days}: \texttt{partition\_parts} blocks of consecutive days $1, \ldots, T$ of near-equal size; a binary belongs to the block of its day ($x^{r,c}$: the real day of its virtual day, Section~\ref{sec:cycles}).
 \end{itemize}
 With \texttt{partition\_place} given, the parameter \texttt{PartitionPlace} is set to it.
@@ -1021,9 +1031,21 @@ cell and day, and Gurobi indicator constraints:
 where $s^{\new}$ counts only if \texttt{allow\_replacement} is \texttt{true}, $\widehat{\delta s}^{\off}$ is the largest off-mission increment of $s$ at the cell (both phases; $0$ without off-mission increments), and $\bar s_{\mathrm{row}}$ is the largest value of $s$ that the rows of the cell allow on a day $k \geq 1$:
 \begin{itemize}[leftmargin=1.5em, nosep]
   \item mean: $\bar\mu$ of Eq.~\eqref{eq:ig_row} (IG); $A_1(\beta^*\tau, \varepsilon)/\beta^*$ of Eq.~\eqref{eq:gm_row} (Ga); $\varepsilon\tau$ (Mk); $\tau - \kappa/s$ (Ch, because $K_k \geq s\,\mu_k$); the bound $\bar\mu_{\mathrm{side}}$ of the side row (G, W, Ca, Ho, Be);
-  \item variance: $V_{\max}$ (G, W); $V^{\mathrm{C}}$ (Ca) or $V^{\mathrm{B}}$ (Be);
-  \item $R$: $2\tau^2/\kappa$ (Ho); $K$: $s_{i\ell}\tau - \kappa$ (Ch) (Section~\ref{sec:dyn_rainflow}).
+  \item variance: $\bar v_{\mathrm{row}}$ (G, W, Ca, Be) and $R$: $\bar R_{\mathrm{row}}$ (Ho), the largest value that the reliability row of the form built at the cell allows (below); $K$: $s_{i\ell}\tau - \kappa$ (Ch) (Section~\ref{sec:dyn_rainflow}).
 \end{itemize}
+\emph{Row bound of a quadratic row.} For the row $\chi \le \mathrm{cap}(\mu)$ of Section~\ref{sec:linear_forms} with the side row $0 \le \mu \le \bar\mu_{\mathrm{side}}$, where $\mathrm{cap}$ is $f$ (\texttt{exact}), the tangent of Eq.~\eqref{eq:a_tangent} or the largest cap of the segments that contain $\mu$ (\texttt{pwl}):
+\begin{equation}
+  \bar\chi_{\mathrm{row}} \;=\; \max_{0 \le \mu \le \bar\mu_{\mathrm{side}}} \mathrm{cap}(\mu).
+  \label{eq:a_chi_row}
+\end{equation}
+The cap is convex (\texttt{exact}) or piecewise linear (\texttt{tangent}, \texttt{pwl}), so the maximum is at $\mu = 0$, at $\mu = \bar\mu_{\mathrm{side}}$ or at the end of a segment. Where the tangent has a non-positive slope, which the checks of Section~\ref{sec:consistency_checks} give at a Bernstein cell, it is at $\mu = 0$:
+\begin{equation}
+  \bar\chi_{\mathrm{row}} = f(0) = c_2\tau^2 + c_1\tau \ (\texttt{exact}), \qquad
+  f(0) - c_2\mu_r^2 \ (\texttt{tangent}), \qquad
+  f(0) - c_2\bigl(\tau/(2P)\bigr)^2 \ (\texttt{pwl}).
+\end{equation}
+For \texttt{exact} this is $V_{\max} = \tau^2/\kappa_G^2$ (G, W), $V^{\mathrm{C}}$ (Ca), $V^{\mathrm{B}}$ (Be) and $2\tau^2/\kappa$ (Ho); it grows without bound as $\varepsilon \to 0.5$ (G, W) or $\varepsilon \to 1$ (Ca, Ho, Be). The built form never raises it. The bound is valid: on every day $k \ge 1$ the variable satisfies the row in the form built, $\chi_k \le \mathrm{cap}(\mu_k)$, with $0 \le \mu_k \le \bar\mu_{\mathrm{side}}$, so $\chi_k \le \bar\chi_{\mathrm{row}}$; the start and replacement values enter through $\max(s_0, s^{\new}, \cdot)$. The check of Section~\ref{sec:consistency_checks} that an initial or replacement value lies in $[0, \bar s_{\mathrm{row}}]$ uses the value of the \texttt{exact} form.
+
 An intervention day is a depot day (Eq.~\eqref{eq:a_depot}), so its increment is the off-mission increment. Hence the carry row~\eqref{eq:a_bigm_carry} is slack on every intervention day, and the repair, replacement and anchor rows are slack when their binary is off. An anchor has the range of its quantity.
 
 \textbf{Relaxation rows} (only if the run option \texttt{relaxation\_rows} is \texttt{true}).\label{sec:relaxation_rows}
@@ -1221,42 +1243,40 @@ $\delta v_k = \sum_{j=1}^{M} x_{ijk}\,v^{\inc}_{jk} + o_{ik}\,v^{\off}_{k}$.
 the next four, each row holds for $k = 1, \ldots, T$, and $e_k = x^m_k + x^r_k$. The
 $\ARDinf$ rows are built at $\ARDinf$ cells; the $\ARDone$ rows and the anchor rows at
 $\ARDone$ cells. With \texttt{allow\_replacement = false}, $x^r_k = 0$ and the
-replacement rows are not built. Big-M constants: $\tau$ for $\mu$ and $g^{\mu}$;
-$V_{\max} = \tau^2/\kappa_G^2$ for $v$ and $g^{v}$, with
-$\kappa_G = \Phi^{-1}(1-\varepsilon)$. On day $k = H_1 + 1$, every row that reads the
+replacement rows are not built. Big-M constants: the natural ranges $M_\mu$ for $\mu$ and $g^{\mu}$ and $M_v$ for $v$ and $g^{v}$ (Eq.~\eqref{eq:a_mmu}); with $\kappa_G = \Phi^{-1}(1-\varepsilon)$, their row bounds are $\tau$ and $V_{\max} = \tau^2/\kappa_G^2$ (the form of the row can lower $M_v$, Section~\ref{sec:encoding}). On day $k = H_1 + 1$, every row that reads the
 state or the anchor of day $k-1$ reads $y$ and $y^{g}$ of its quantity instead
 (Section~\ref{sec:encoding}); this holds in this section and the next four.
 
 \emph{Mean.}
 \begin{align}
-  &\text{no intervention:} & \mu_k &\geq \mu_{k-1} + \delta\mu_k - \tau\,(x^m_k + x^r_k),
+  &\text{no intervention:} & \mu_k &\geq \mu_{k-1} + \delta\mu_k - M_\mu\,(x^m_k + x^r_k),
     \label{eq:g_mu_carry} \\
-  &\text{repair, } \ARDinf\text{:} & \mu_k &\geq (1-\rho)\,\mu_{k-1} - \tau\,(1 - x^m_k),
+  &\text{repair, } \ARDinf\text{:} & \mu_k &\geq (1-\rho)\,\mu_{k-1} - M_\mu\,(1 - x^m_k),
     \label{eq:g_mu_inf} \\
   &\text{repair, } \ARDone\text{:} & \mu_k &\geq (1-\rho)\,\mu_{k-1} + \rho\, g^{\mu}_{k-1}
-    - \tau\,(1 - x^m_k),
+    - M_\mu\,(1 - x^m_k),
     \label{eq:g_mu_one} \\
-  &\text{replacement:} & \mu_k &\geq \mu^{\new} - \tau\,(1 - x^r_k), \quad
-    \mu_k \leq \mu^{\new} + \tau\,(1 - x^r_k).
+  &\text{replacement:} & \mu_k &\geq \mu^{\new} - M_\mu\,(1 - x^r_k), \quad
+    \mu_k \leq \mu^{\new} + M_\mu\,(1 - x^r_k).
     \label{eq:g_mu_repl}
 \end{align}
 
 \emph{Variance.}
 \begin{align}
-  &\text{no intervention:} & v_k &\geq v_{k-1} + \delta v_k - V_{\max}\,(x^m_k + x^r_k),
+  &\text{no intervention:} & v_k &\geq v_{k-1} + \delta v_k - M_v\,(x^m_k + x^r_k),
     \label{eq:g_v_carry} \\
   &\text{repair, } \ARDinf\text{:} & v_k &\geq (1-\rho)^2\, v_{k-1}
-    - V_{\max}\,(1 - x^m_k),
+    - M_v\,(1 - x^m_k),
     \label{eq:g_v_inf} \\
   &\text{repair, } \ARDone\text{:} & v_k &\geq (1-\rho)^2\, v_{k-1}
-    + \bigl(1 - (1-\rho)^2\bigr)\, g^{v}_{k-1} - V_{\max}\,(1 - x^m_k),
+    + \bigl(1 - (1-\rho)^2\bigr)\, g^{v}_{k-1} - M_v\,(1 - x^m_k),
     \label{eq:g_v_one} \\
-  &\text{replacement:} & v_k &\geq v^{\new} - V_{\max}\,(1 - x^r_k), \quad
-    v_k \leq v^{\new} + V_{\max}\,(1 - x^r_k).
+  &\text{replacement:} & v_k &\geq v^{\new} - M_v\,(1 - x^r_k), \quad
+    v_k \leq v^{\new} + M_v\,(1 - x^r_k).
     \label{eq:g_v_repl}
 \end{align}
 
-\emph{Anchors} ($\ARDone$), for $(y, M_y) \in \{(\mu, \tau),\, (v, V_{\max})\}$:
+\emph{Anchors} ($\ARDone$), for $(y, M_y) \in \{(\mu, M_\mu),\, (v, M_v)\}$:
 \begin{align}
   g^{y}_k - y_k &\leq M_y\,(1 - e_k), & y_k - g^{y}_k &\leq M_y\,(1 - e_k),
     \label{eq:g_anchor_set} \\
@@ -1322,25 +1342,25 @@ under $\ARDone$ also the anchor $g^{\mu}_k$. Day map:
 with $\delta\mu_k = \sum_{j=1}^{M} x_{ijk}\,\mu^{\inc}_{jk} + o_{ik}\,\mu^{\off}_{k}$.
 
 \textbf{Big-M rows} (\texttt{encoding = "bigm"}, the default; conditions in
-Section~\ref{sec:dyn_gaussian}). Big-M constant: $\tau$ for $\mu$ and $g^{\mu}$.
+Section~\ref{sec:dyn_gaussian}). Big-M constant: $M_\mu$ for $\mu$ and $g^{\mu}$ (Eq.~\eqref{eq:a_mmu}; its row bound is $\bar\mu$ of Eq.~\eqref{eq:ig_row}).
 \begin{align}
-  &\text{no intervention:} & \mu_k &\geq \mu_{k-1} + \delta\mu_k - \tau\,(x^m_k + x^r_k),
+  &\text{no intervention:} & \mu_k &\geq \mu_{k-1} + \delta\mu_k - M_\mu\,(x^m_k + x^r_k),
     \label{eq:ig_mu_carry} \\
-  &\text{repair, } \ARDinf\text{:} & \mu_k &\geq (1-\rho)\,\mu_{k-1} - \tau\,(1 - x^m_k),
+  &\text{repair, } \ARDinf\text{:} & \mu_k &\geq (1-\rho)\,\mu_{k-1} - M_\mu\,(1 - x^m_k),
     \label{eq:ig_mu_inf} \\
   &\text{repair, } \ARDone\text{:} & \mu_k &\geq (1-\rho)\,\mu_{k-1} + \rho\, g^{\mu}_{k-1}
-    - \tau\,(1 - x^m_k),
+    - M_\mu\,(1 - x^m_k),
     \label{eq:ig_mu_one} \\
-  &\text{replacement:} & \mu_k &\geq \mu^{\new} - \tau\,(1 - x^r_k), \quad
-    \mu_k \leq \mu^{\new} + \tau\,(1 - x^r_k).
+  &\text{replacement:} & \mu_k &\geq \mu^{\new} - M_\mu\,(1 - x^r_k), \quad
+    \mu_k \leq \mu^{\new} + M_\mu\,(1 - x^r_k).
     \label{eq:ig_mu_repl}
 \end{align}
 
 \emph{Anchor} ($\ARDone$):
 \begin{align}
-  g^{\mu}_k - \mu_k &\leq \tau\,(1 - e_k), & \mu_k - g^{\mu}_k &\leq \tau\,(1 - e_k),
+  g^{\mu}_k - \mu_k &\leq M_\mu\,(1 - e_k), & \mu_k - g^{\mu}_k &\leq M_\mu\,(1 - e_k),
     \label{eq:ig_anchor_set} \\
-  g^{\mu}_k - g^{\mu}_{k-1} &\leq \tau\, e_k, & g^{\mu}_{k-1} - g^{\mu}_k &\leq \tau\, e_k.
+  g^{\mu}_k - g^{\mu}_{k-1} &\leq M_\mu\, e_k, & g^{\mu}_{k-1} - g^{\mu}_k &\leq M_\mu\, e_k.
     \label{eq:ig_anchor_keep}
 \end{align}
 
@@ -1412,37 +1432,36 @@ mean follows Eq.~\eqref{eq:g_map_mu}. The variance follows
 \end{equation}
 
 \textbf{Big-M rows} (\texttt{encoding = "bigm"}, the default; conditions in
-Section~\ref{sec:dyn_gaussian}). Big-M constants: $\tau$ for $\mu$ and $g^{\mu}$;
-$V_{\max} = \tau^2/\kappa_G^2$ for $v$, with $\kappa_G = \Phi^{-1}(1-\varepsilon)$.
+Section~\ref{sec:dyn_gaussian}). Big-M constants: $M_\mu$ for $\mu$ and $g^{\mu}$ and $M_v$ for $v$ (Eq.~\eqref{eq:a_mmu}); with $\kappa_G = \Phi^{-1}(1-\varepsilon)$, their row bounds are $\tau$ and $V_{\max} = \tau^2/\kappa_G^2$.
 
 \emph{Mean.}
 \begin{align}
-  &\text{no intervention:} & \mu_k &\geq \mu_{k-1} + \delta\mu_k - \tau\,(x^m_k + x^r_k),
+  &\text{no intervention:} & \mu_k &\geq \mu_{k-1} + \delta\mu_k - M_\mu\,(x^m_k + x^r_k),
     \label{eq:w_mu_carry} \\
-  &\text{repair, } \ARDinf\text{:} & \mu_k &\geq (1-\rho)\,\mu_{k-1} - \tau\,(1 - x^m_k),
+  &\text{repair, } \ARDinf\text{:} & \mu_k &\geq (1-\rho)\,\mu_{k-1} - M_\mu\,(1 - x^m_k),
     \label{eq:w_mu_inf} \\
   &\text{repair, } \ARDone\text{:} & \mu_k &\geq (1-\rho)\,\mu_{k-1} + \rho\, g^{\mu}_{k-1}
-    - \tau\,(1 - x^m_k),
+    - M_\mu\,(1 - x^m_k),
     \label{eq:w_mu_one} \\
-  &\text{replacement:} & \mu_k &\geq \mu^{\new} - \tau\,(1 - x^r_k), \quad
-    \mu_k \leq \mu^{\new} + \tau\,(1 - x^r_k).
+  &\text{replacement:} & \mu_k &\geq \mu^{\new} - M_\mu\,(1 - x^r_k), \quad
+    \mu_k \leq \mu^{\new} + M_\mu\,(1 - x^r_k).
     \label{eq:w_mu_repl}
 \end{align}
 
 \emph{Variance} (both laws; no anchor).
 \begin{align}
-  &\text{no intervention, repair:} & v_k &\geq v_{k-1} + \delta v_k - V_{\max}\, x^r_k,
+  &\text{no intervention, repair:} & v_k &\geq v_{k-1} + \delta v_k - M_v\, x^r_k,
     \label{eq:w_vrow} \\
-  &\text{replacement:} & v_k &\geq v^{\new} - V_{\max}\,(1 - x^r_k), \quad
-    v_k \leq v^{\new} + V_{\max}\,(1 - x^r_k).
+  &\text{replacement:} & v_k &\geq v^{\new} - M_v\,(1 - x^r_k), \quad
+    v_k \leq v^{\new} + M_v\,(1 - x^r_k).
     \label{eq:w_v_repl}
 \end{align}
 
 \emph{Anchor} ($\ARDone$, mean only):
 \begin{align}
-  g^{\mu}_k - \mu_k &\leq \tau\,(1 - e_k), & \mu_k - g^{\mu}_k &\leq \tau\,(1 - e_k),
+  g^{\mu}_k - \mu_k &\leq M_\mu\,(1 - e_k), & \mu_k - g^{\mu}_k &\leq M_\mu\,(1 - e_k),
     \label{eq:w_anchor_set} \\
-  g^{\mu}_k - g^{\mu}_{k-1} &\leq \tau\, e_k, & g^{\mu}_{k-1} - g^{\mu}_k &\leq \tau\, e_k.
+  g^{\mu}_k - g^{\mu}_{k-1} &\leq M_\mu\, e_k, & g^{\mu}_{k-1} - g^{\mu}_k &\leq M_\mu\, e_k.
     \label{eq:w_anchor_keep}
 \end{align}
 
@@ -1463,8 +1482,8 @@ row $v_k \leq V^{\mathrm{user}}$ is added when \texttt{v\_max\_user} is given.
 
 \emph{Note.} The variance has no anchor and falls only at a replacement. The start rows
 $y^v \geq v_{H_1}$ and the loop row $v_T \leq y^v$ (Section~\ref{sec:loop}) force a replacement of the component
-in the operating phase whenever its train flies a mission there; with
-\texttt{allow\_replacement} false, the train cannot fly in the operating phase
+in the operating phase whenever its vehicle serves a mission there; with
+\texttt{allow\_replacement} false, the vehicle cannot serve in the operating phase
 (scoping document, section ``Loop constraint for each degradation model'').
 
 % ----------------------------------------------------------------
@@ -1504,25 +1523,25 @@ $a/\beta$. Terms:
 with $\delta\mu_k = \sum_{j=1}^{M} x_{ijk}\,\mu^{\inc}_{jk} + o_{ik}\,\mu^{\off}_{k}$.
 
 \textbf{Big-M rows} (\texttt{encoding = "bigm"}, the default; conditions in
-Section~\ref{sec:dyn_gaussian}). Big-M constant: $\tau$ for $\mu$ and $g^{\mu}$.
+Section~\ref{sec:dyn_gaussian}). Big-M constant: $M_\mu$ for $\mu$ and $g^{\mu}$ (Eq.~\eqref{eq:a_mmu}; its row bound is $A_1(\beta^*\tau,\varepsilon)/\beta^*$ of Eq.~\eqref{eq:gm_row}).
 \begin{align}
-  &\text{no intervention:} & \mu_k &\geq \mu_{k-1} + \delta\mu_k - \tau\,(x^m_k + x^r_k),
+  &\text{no intervention:} & \mu_k &\geq \mu_{k-1} + \delta\mu_k - M_\mu\,(x^m_k + x^r_k),
     \label{eq:gm_mu_carry} \\
-  &\text{repair, } \ARDinf\text{:} & \mu_k &\geq (1-\rho)\,\mu_{k-1} - \tau\,(1 - x^m_k),
+  &\text{repair, } \ARDinf\text{:} & \mu_k &\geq (1-\rho)\,\mu_{k-1} - M_\mu\,(1 - x^m_k),
     \label{eq:gm_mu_inf} \\
   &\text{repair, } \ARDone\text{:} & \mu_k &\geq (1-\rho)\,\mu_{k-1} + \rho\, g^{\mu}_{k-1}
-    - \tau\,(1 - x^m_k),
+    - M_\mu\,(1 - x^m_k),
     \label{eq:gm_mu_one} \\
-  &\text{replacement:} & \mu_k &\geq \mu^{\new} - \tau\,(1 - x^r_k), \quad
-    \mu_k \leq \mu^{\new} + \tau\,(1 - x^r_k).
+  &\text{replacement:} & \mu_k &\geq \mu^{\new} - M_\mu\,(1 - x^r_k), \quad
+    \mu_k \leq \mu^{\new} + M_\mu\,(1 - x^r_k).
     \label{eq:gm_mu_repl}
 \end{align}
 
 \emph{Anchor} ($\ARDone$):
 \begin{align}
-  g^{\mu}_k - \mu_k &\leq \tau\,(1 - e_k), & \mu_k - g^{\mu}_k &\leq \tau\,(1 - e_k),
+  g^{\mu}_k - \mu_k &\leq M_\mu\,(1 - e_k), & \mu_k - g^{\mu}_k &\leq M_\mu\,(1 - e_k),
     \label{eq:gm_anchor_set} \\
-  g^{\mu}_k - g^{\mu}_{k-1} &\leq \tau\, e_k, & g^{\mu}_{k-1} - g^{\mu}_k &\leq \tau\, e_k.
+  g^{\mu}_k - g^{\mu}_{k-1} &\leq M_\mu\, e_k, & g^{\mu}_{k-1} - g^{\mu}_k &\leq M_\mu\, e_k.
     \label{eq:gm_anchor_keep}
 \end{align}
 
@@ -1673,22 +1692,19 @@ known damage; a random initial or replacement damage needs its own \texttt{R\_0}
 Section~\ref{sec:dyn_gaussian}), with $\kappa = \ln(1/\varepsilon)$ and $c$ from
 Eq.~\eqref{eq:rf_bsupport}. The rows of $\mu$ are built at every cell, the rows of
 $v$ at Cantelli and Bernstein cells, the rows of $R$ at Hoeffding cells, and the rows
-of $K$ at Chernoff cells. Big-M constants: $\tau$ for $\mu$ and $g^{\mu}$;
-$M_v = V^{\mathrm{C}} = \varepsilon\tau^2/(1-\varepsilon)$ (Cantelli) or
-$M_v = V^{\mathrm{B}} = \tau(\tau - 2c)/(2\kappa)$ (Bernstein) for $v$ and $g^{v}$;
-$2\tau^2/\kappa$ for $R$ and $g^{R}$; $s\tau - \kappa$ for $K$ and $g^{K}$.
+of $K$ at Chernoff cells. Big-M constants: the natural ranges $M_\mu$ for $\mu$ and $g^{\mu}$, $M_v$ for $v$ and $g^{v}$, $M_R$ for $R$ and $g^{R}$, $M_K$ for $K$ and $g^{K}$ (Eq.~\eqref{eq:a_mmu}). Their row bounds are $\bar\mu_{\mathrm{side}}$ (or $\varepsilon\tau$ at Markov, $\tau - \kappa/s$ at Chernoff), $V^{\mathrm{C}} = \varepsilon\tau^2/(1-\varepsilon)$ (Cantelli) or $V^{\mathrm{B}} = \tau(\tau - 2c)/(2\kappa)$ (Bernstein), $2\tau^2/\kappa$ and $s\tau - \kappa$; the form of a quadratic row can lower $M_v$ and $M_R$ (Section~\ref{sec:encoding}).
 
 \emph{Mean} (every bound).
 \begin{align}
-  &\text{no intervention:} & \mu_k &\geq \mu_{k-1} + \delta\mu_k - \tau\,(x^m_k + x^r_k),
+  &\text{no intervention:} & \mu_k &\geq \mu_{k-1} + \delta\mu_k - M_\mu\,(x^m_k + x^r_k),
     \label{eq:rf_mu_carry} \\
-  &\text{repair, } \ARDinf\text{:} & \mu_k &\geq (1-\rho)\,\mu_{k-1} - \tau\,(1 - x^m_k),
+  &\text{repair, } \ARDinf\text{:} & \mu_k &\geq (1-\rho)\,\mu_{k-1} - M_\mu\,(1 - x^m_k),
     \label{eq:rf_mu_inf} \\
   &\text{repair, } \ARDone\text{:} & \mu_k &\geq (1-\rho)\,\mu_{k-1} + \rho\, g^{\mu}_{k-1}
-    - \tau\,(1 - x^m_k),
+    - M_\mu\,(1 - x^m_k),
     \label{eq:rf_mu_one} \\
-  &\text{replacement:} & \mu_k &\geq \mu^{\new} - \tau\,(1 - x^r_k), \quad
-    \mu_k \leq \mu^{\new} + \tau\,(1 - x^r_k).
+  &\text{replacement:} & \mu_k &\geq \mu^{\new} - M_\mu\,(1 - x^r_k), \quad
+    \mu_k \leq \mu^{\new} + M_\mu\,(1 - x^r_k).
     \label{eq:rf_mu_repl}
 \end{align}
 
@@ -1709,37 +1725,37 @@ $2\tau^2/\kappa$ for $R$ and $g^{R}$; $s\tau - \kappa$ for $K$ and $g^{K}$.
 \emph{Hoeffding budget} (Hoeffding).
 \begin{align}
   &\text{no intervention:} & R_k &\geq R_{k-1} + \delta R_k
-    - (2\tau^2/\kappa)\,(x^m_k + x^r_k),
+    - M_R\,(x^m_k + x^r_k),
     \label{eq:rf_R_carry} \\
   &\text{repair, } \ARDinf\text{:} & R_k &\geq (1-\rho)^2\, R_{k-1}
-    - (2\tau^2/\kappa)\,(1 - x^m_k),
+    - M_R\,(1 - x^m_k),
     \label{eq:rf_R_inf} \\
   &\text{repair, } \ARDone\text{:} & R_k &\geq (1-\rho)^2\, R_{k-1}
-    + \bigl(1 - (1-\rho)^2\bigr)\, g^{R}_{k-1} - (2\tau^2/\kappa)\,(1 - x^m_k),
+    + \bigl(1 - (1-\rho)^2\bigr)\, g^{R}_{k-1} - M_R\,(1 - x^m_k),
     \label{eq:rf_R_one} \\
-  &\text{replacement:} & R_k &\geq R^{\new} - (2\tau^2/\kappa)\,(1 - x^r_k), \quad
-    R_k \leq R^{\new} + (2\tau^2/\kappa)\,(1 - x^r_k).
+  &\text{replacement:} & R_k &\geq R^{\new} - M_R\,(1 - x^r_k), \quad
+    R_k \leq R^{\new} + M_R\,(1 - x^r_k).
     \label{eq:rf_R_repl}
 \end{align}
 
 \emph{Chernoff quantity} (Chernoff).
 \begin{align}
   &\text{no intervention:} & K_k &\geq K_{k-1} + \delta K_k
-    - (s\tau - \kappa)\,(x^m_k + x^r_k),
+    - M_K\,(x^m_k + x^r_k),
     \label{eq:rf_K_carry} \\
   &\text{repair, } \ARDinf\text{:} & K_k &\geq (1-\rho)\, K_{k-1}
-    - (s\tau - \kappa)\,(1 - x^m_k),
+    - M_K\,(1 - x^m_k),
     \label{eq:rf_K_inf} \\
   &\text{repair, } \ARDone\text{:} & K_k &\geq (1-\rho)\, K_{k-1} + \rho\, g^{K}_{k-1}
-    - (s\tau - \kappa)\,(1 - x^m_k),
+    - M_K\,(1 - x^m_k),
     \label{eq:rf_K_one} \\
-  &\text{replacement:} & K_k &\geq K^{\new} - (s\tau - \kappa)\,(1 - x^r_k), \quad
-    K_k \leq K^{\new} + (s\tau - \kappa)\,(1 - x^r_k).
+  &\text{replacement:} & K_k &\geq K^{\new} - M_K\,(1 - x^r_k), \quad
+    K_k \leq K^{\new} + M_K\,(1 - x^r_k).
     \label{eq:rf_K_repl}
 \end{align}
 
 \emph{Anchors} ($\ARDone$), for each pair
-$(y, M_y) \in \{(\mu, \tau),\, (v, M_v),\, (R, 2\tau^2/\kappa),\, (K, s\tau - \kappa)\}$
+$(y, M_y) \in \{(\mu, M_\mu),\, (v, M_v),\, (R, M_R),\, (K, M_K)\}$
 whose quantity $y$ the cell tracks:
 \begin{align}
   g^{y}_k - y_k &\leq M_y\,(1 - e_k), & y_k - g^{y}_k &\leq M_y\,(1 - e_k),
@@ -1828,6 +1844,41 @@ $\tau/(2P) < \sqrt{\tau(\tau - 2c)}$, $P = \texttt{pwl\_points}$
 \textbf{Optional row.} If \texttt{v\_max\_user} is given for a Cantelli or
 Bernstein cell: $v_k \leq V^{\mathrm{user}}$ on every day.
 
+\subsubsection{Schedule-dependent Bernstein support}\label{sec:sched_support}
+
+Run option \texttt{bernstein\_support = "schedule"} (default \texttt{"constant"}: Eq.~\eqref{eq:rf_bsupport} and the rows above, unchanged). It changes the rows of Bernstein cells only. Let $\kappa = \ln(1/\varepsilon)$ and, at the cell $(i,\ell)$,
+\begin{equation}
+  b^{(0)} = \max\bigl(b^0,\; b^{\new},\; \max_k b^{\off}_k\bigr), \qquad
+  b_j = \max\bigl(b^{(0)},\; \max_k b^{\inc}_{jk}\bigr), \qquad
+  c_0 = \frac{\kappa\, b^{(0)}}{3}, \quad c_j = \frac{\kappa\, b_j}{3},
+  \label{eq:rf_sched_support}
+\end{equation}
+with $b^{\new}$ counted only if \texttt{allow\_replacement} is true and the maxima over the days of both phases. Then $b^{(0)} \le b_j \le b$ and $c_0 \le c_j \le c$.
+
+\emph{Variables.} One binary $\zeta_{ij}$ for each vehicle $i$ and mission $j$ that a Bernstein cell of $i$ needs, built on first use, with the rows
+\begin{equation}
+  \zeta_{ij} \ge x_{ijk}, \qquad k = 1, \ldots, T
+  \label{eq:rf_sched_link}
+\end{equation}
+(only this direction). A vehicle that is not eligible for $j$ gets no $\zeta_{ij}$ and no row for $j$.
+
+\emph{Rows.} The unconditional row is Eq.~\eqref{eq:rf_bernstein} and its side row with $c_0$ in place of $c$ (so $\tau > 2c_0$ is the check of Section~\ref{sec:consistency_checks}), in the form \texttt{reliability\_impl}. For each mission $j$:
+\begin{itemize}[nosep,leftmargin=1.5em]
+  \item $c_j = c_0$: no row; the unconditional row is the row of $j$.
+  \item $2c_j \ge \tau$: $\zeta_{ij} = 0$ (upper bound $0$), no row. The vehicle $i$ does not serve $j$.
+  \item $c_0 < c_j$ and $2c_j < \tau$: on every day $k$ of the cell (every cycle), with $M^\zeta = 2\tau(\tau - c_0)$ and $f_j$, $f_j'$ of Eq.~\eqref{eq:a_quad} with $b_j$:
+  \begin{align}
+    \mu_k &\le \tau - c_j + (c_j - c_0)(1 - \zeta_{ij}), \label{eq:rf_sched_side} \\
+    2\kappa\, v_k &\le 2\kappa\,\mathrm{cap}_j(\mu_k) + M^\zeta (1 - \zeta_{ij}), \label{eq:rf_sched_row}
+  \end{align}
+  where $\mathrm{cap}_j$ is $f_j$ (\texttt{exact}), the tangent of $f_j$ at $\mu_r$ (\texttt{tangent}; \texttt{pwl} with $P = 1$: at $\tau/2$). For \texttt{pwl} with $P \ge 2$, one row per segment $p$ with the tangent of $f_j$ at $\hat\mu_p$ and the right side $M^\zeta (2 - \zeta_{ij} - w_{i\ell kp})$.
+\end{itemize}
+Eq.~\eqref{eq:rf_sched_row} is a nonconvex quadratic constraint in the form \texttt{exact} (\texttt{NonConvex} $= 2$ as before). The rows of the served missions and the unconditional row are together equivalent to the single row with the support $\max\{b^{(0)}, \max_{j:\,\zeta_{ij}=1} b_j\}$.
+
+\emph{Big-M ranges.} The natural ranges of Eq.~\eqref{eq:a_mmu} at a Bernstein cell are computed with $c_0$: $\bar\mu_{\mathrm{side}} = \tau - c_0$ and $V^{\mathrm{B}} = \tau(\tau - 2c_0)/(2\kappa)$. The replacement state satisfies the unconditional row (not the rows of the missions).
+
+\emph{Validity of $M^\zeta$.} At a point of the unconditional row, $0 \le \mu \le \tau - c_0$, so for the exact row $2\kappa v - 2\kappa f_j(\mu) \le 2\kappa f_0(\mu) - 2\kappa f_j(\mu) = 2(c_j - c_0)(\tau - \mu) \le 2(c_j - c_0)\tau$. For a tangent of $f_j$ at any $\mu_q \in [0, \tau]$ the difference adds $(\mu - \mu_q)^2 \le \tau^2$, because $f_j$ has the second derivative $1/\kappa$ and the tangent of $f_0$ is below $f_0$. So the difference is at most $\tau^2 + 2(c_j - c_0)\tau < \tau^2 + \tau(\tau - 2c_0) = M^\zeta$, since $2c_j < \tau$. The constant of the side row is $c_j - c_0$: at a point of the unconditional row, $\mu \le \tau - c_0 = (\tau - c_j) + (c_j - c_0)$.
+
 % ----------------------------------------------------------------
 \subsection{Repair Cost Variable}
 \label{sec:repair_cost}
@@ -1857,7 +1908,7 @@ true one (scoping document, section ``Cost function'').
 
 The scalar $u \geq 0$ and its rows are built only when $C_D > 0$; with $C_D = 0$ the
 input \texttt{penalty\_type} only selects the formula of the reported value $u$
-(Section~\ref{sec:output}). One row per train and day:
+(Section~\ref{sec:output}). One row per vehicle and day:
 \begin{align}
   \texttt{inf\_norm} \text{ (default)}:&\quad
     u \;\geq\; \sum_{\ell=1}^{L} \mu_{i\ell k} \qquad \forall\, i, k,
@@ -1868,7 +1919,7 @@ input \texttt{penalty\_type} only selects the formula of the reported value $u$
 \end{align}
 At the optimum $u = \max_{i,k} \sum_{\ell} \mu_{i\ell k}$ (\texttt{inf\_norm}) or
 $u = \max_{i,k} \sum_{\ell} \mu_{i\ell k}^2$ (\texttt{quadratic}): the largest damage of
-one train on one day. Eq.~\eqref{eq:a_u_quad} is a rotated second-order cone; it does
+one vehicle on one day. Eq.~\eqref{eq:a_u_quad} is a rotated second-order cone; it does
 not need \texttt{NonConvex}. If $C_D > 0$ and \texttt{penalty\_type = "quadratic"}, every cell
 with a quadratic reliability row must have \texttt{reliability\_impl = "exact"};
 otherwise a \texttt{ValueError} is raised (Section~\ref{sec:consistency_checks}). At a
@@ -1906,13 +1957,13 @@ operating phase satisfies the reliability requirement, for every model, both law
 both encodings, every form, and any $H_1$, $H_2$ (scoping document, section
 ``Stochastic loop constraint'').
 
-\emph{Consequences.} An $\ARDone$ cell with $\rho_{i\ell} < 1$ whose train flies, in the
+\emph{Consequences.} An $\ARDone$ cell with $\rho_{i\ell} < 1$ whose vehicle serves, in the
 operating phase, a mission with a positive mean increment for the cell must be
 replaced at least once in that phase; with \texttt{allow\_replacement = false} its
-train cannot fly such a mission there, and the model is infeasible if the fleet
+vehicle cannot serve such a mission there, and the model is infeasible if the fleet
 cannot cover the missions otherwise (scoping document, section ``Stochastic loop
 constraint''). A Wiener cell likewise needs a replacement in the operating phase
-when its train flies a mission there (Section~\ref{sec:dyn_wiener}).
+when its vehicle serves a mission there (Section~\ref{sec:dyn_wiener}).
 
 At a cell with $C_{i\ell} > 1$ the loop rows read the last cycle of the cell
 (Section~\ref{sec:cycles}).
@@ -1947,10 +1998,10 @@ $\mathcal{K} = \{H_1 + 1, \ldots, T\}$ the days of the operating phase.
         $g^{s,c}$, $x^{r,c}$, $n^c$ and $z^c$ in place of $s$, $g^s$, $x^r$, $n$ and $z$, and
         with the shared $x$ and $x^m$: dynamics, repair, replacement and anchor rows,
         reliability and side rows, and Eq.~\eqref{eq:a_z}.
-  \item Damage penalty: on a day $k \in \mathcal{K}$, train $i$ has one row of
+  \item Damage penalty: on a day $k \in \mathcal{K}$, vehicle $i$ has one row of
         Eq.~\eqref{eq:a_u_inf} or~\eqref{eq:a_u_quad} per $c \in \{1, \ldots, C_i\}$, with
         $C_i = \max_\ell C_{i\ell}$, that reads the copy $((c-1) \bmod C_{i\ell}) + 1$ of
-        each cell. The rows are exact when every $C_{i\ell}$ of the train divides $C_i$.
+        each cell. The rows are exact when every $C_{i\ell}$ of the vehicle divides $C_i$.
   \item Chaining: the rows of day $H_1 + 1$ of cycle $c$ read $y^s_{i\ell}$ and
         $y^{g,s}_{i\ell}$ for $c = 1$, and $s^{c-1}_{i\ell T}$ and $g^{s,c-1}_{i\ell T}$ for
         $c \geq 2$, in place of the values of day $H_1$.
@@ -1987,11 +2038,11 @@ section that the reference names; this section does not repeat the rows.
 \textbf{Objective.} Minimise Eq.~\eqref{eq:a_objective}, the mode chosen by
 \texttt{objective\_mode}, with the day cost Eq.~\eqref{eq:a_daycost}.
 
-\textbf{Fleet rows.} For every train $i$ and day $k$: one activity,
+\textbf{Fleet rows.} For every vehicle $i$ and day $k$: one activity,
 Eq.~\eqref{eq:a_one_activity}. For every mission $j \geq 1$ and day $k$: coverage,
 Eq.~\eqref{eq:a_coverage}. For every cell and day: depot-day compatibility,
 Eq.~\eqref{eq:a_depot}. If \texttt{symmetry\_breaking} is true: the ordering rows
-Eq.~\eqref{eq:a_symmetry} of every class of identical trains.
+Eq.~\eqref{eq:a_symmetry} of every class of identical vehicles.
 
 \textbf{Rows of a cell.} For every cell $(i,\ell)$, with the model, repair law,
 tail bound, encoding and reliability form of the cell:
@@ -2026,7 +2077,7 @@ tail bound, encoding and reliability form of the cell:
 \end{enumerate}
 
 \textbf{Damage penalty.} Where $C_D > 0$: Eq.~\eqref{eq:a_u_inf}
-(\texttt{inf\_norm}) or Eq.~\eqref{eq:a_u_quad} (\texttt{quadratic}), for every train
+(\texttt{inf\_norm}) or Eq.~\eqref{eq:a_u_quad} (\texttt{quadratic}), for every vehicle
 and day.
 
 \textbf{Domains.} The variables and their domains are those of
@@ -2035,18 +2086,18 @@ variable $y^s_{i\ell}$ of each tracked quantity, and $y^{g,s}_{i\ell}$ of each a
 is continuous with domain $[0, M_s]$ and has no day index.
 
 The table gives, for each kind of cell, the tracked quantities with their repair
-factor $a$ (Eq.~\eqref{eq:a_psi}), their natural ranges $M_s$
-(Section~\ref{sec:encoding}) and the reliability row. Each tracked quantity has a
+factor $a$ (Eq.~\eqref{eq:a_psi}), their row bounds, from which the natural ranges $M_s$ follow (Eq.~\eqref{eq:a_mmu},
+Section~\ref{sec:encoding}), and the reliability row. Each tracked quantity has a
 start variable $y^s$ with the same range, and no reliability row reads $y$.
 
 \begingroup\small
 \begin{longtable}{@{}L{3.1cm}L{4.4cm}L{3.0cm}L{4.0cm}@{}}
 \toprule
-Cell & Tracked quantities (factor $a$) & Natural ranges $M_s$ & Reliability row \\
+Cell & Tracked quantities (factor $a$) & Row bounds in $M_s$ (Eq.~\eqref{eq:a_mmu}) & Reliability row \\
 \midrule
 \endfirsthead
 \toprule
-Cell & Tracked quantities (factor $a$) & Natural ranges $M_s$ & Reliability row \\
+Cell & Tracked quantities (factor $a$) & Row bounds in $M_s$ (Eq.~\eqref{eq:a_mmu}) & Reliability row \\
 \midrule
 \endhead
 Gaussian & $\mu$ ($1-\rho$), $v$ ($(1-\rho)^2$) & $\tau$, $V_{\max}$ &
@@ -2100,7 +2151,7 @@ In the column \emph{Shape}, a dash marks a scalar or a string.
 \typerow{\texttt{x}}{$F \times (M{+}1) \times T$}{Assignment $x_{ijk}$ (Section~\ref{sec:variables}), rounded to exactly $0$ or $1$}
 \typerow{\texttt{m}}{$F \times L \times T$}{Repair $x^m_{i\ell k}$, rounded to exactly $0$ or $1$}
 \typerow{\texttt{r}}{$F \times L \times T$}{Replacement $x^r_{i\ell k}$, rounded to exactly $0$ or $1$; zero if \texttt{allow\_replacement} is \texttt{false}}
-\typerow{\texttt{idle}}{$F \times L \times T$}{$\text{idle}_{i\ell k} = x_{i0k} - x^m_{i\ell k} - x^r_{i\ell k}$: component $\ell$ is in the depot without an intervention (mark \texttt{D} of Section~\ref{sec:plotting}); it is $0$ on an idle day of the train (Section~\ref{sec:assignment}). It is computed from the rounded \texttt{x}, \texttt{m} and \texttt{r}}
+\typerow{\texttt{idle}}{$F \times L \times T$}{$\text{idle}_{i\ell k} = x_{i0k} - x^m_{i\ell k} - x^r_{i\ell k}$: component $\ell$ is in the depot without an intervention (mark \texttt{D} of Section~\ref{sec:plotting}); it is $0$ on an idle day of the vehicle (Section~\ref{sec:assignment}). It is computed from the rounded \texttt{x}, \texttt{m} and \texttt{r}}
 \typerow{\texttt{mu}}{$F \times L \times T$}{Tracked mean degradation}
 \typerow{\texttt{v}}{$F \times L \times T$}{Tracked variance; \texttt{NaN} at cells that track no variance (IG, Ga, RF with Mk, Ho or Ch)}
 \typerow{\texttt{z}}{$F \times L \times T$}{Repair-cost variable; \texttt{NaN} wherever $z$ is not built, on every day: at cells with $C_{R,i\ell} = 0$ or \texttt{allow\_repair = false}. On the transitory days of the mode \texttt{operating\_average}: Equation~\eqref{eq:c_zpost}}
@@ -2559,7 +2610,7 @@ A binary variable that these values fix through its defining rows (the selector 
 \subsection{Start, Hints and Completion}
 \label{sec:warm_start_modes}
 
-If \texttt{symmetry\_breaking} is \texttt{true}, the source is relabelled before the mapping: inside each class of identical trains (Section~\ref{sec:symmetry}), the trains of the source are sorted by $f$ of Eq.~\eqref{eq:a_symmetry}, computed on the depot binaries of the source after the day mapping (Section~\ref{sec:warm_map}), with the weights $w_k$ of the model, in non-increasing order, with ties kept in index order. All the arrays of a train move together. The report gives the number of trains that moved (\texttt{symmetry\_relabelled}).
+If \texttt{symmetry\_breaking} is \texttt{true}, the source is relabelled before the mapping: inside each class of identical vehicles (Section~\ref{sec:symmetry}), the vehicles of the source are sorted by $f$ of Eq.~\eqref{eq:a_symmetry}, computed on the depot binaries of the source after the day mapping (Section~\ref{sec:warm_map}), with the weights $w_k$ of the model, in non-increasing order, with ties kept in index order. All the arrays of a vehicle move together. The report gives the number of vehicles that moved (\texttt{symmetry\_relabelled}).
 
 \tabstart{p{3.4cm}p{11.6cm}}{Mode & Effect}
 \rejrow{\texttt{"start"}}{sets \texttt{Start} of every mapped variable; continuous variables get no value. The completion runs if the source requests it}
@@ -2643,11 +2694,11 @@ build_greedy_warm_start(cfg, *, repair_trigger=0.70)
 A proxy state $\hat s_{i\ell}$ starts at $\mu_{0,i\ell}$. For each day $k = 1,\ldots,T$:
 \begin{enumerate}[nosep,label=\arabic*.]
   \item Order the missions by decreasing $\max_{i,\ell} \mu^{\inc}_{i\ell jk}/\tau_{i\ell}$; a tie goes to the larger $j$.
-  \item In this order, give each mission $j$ its $d_{jk}$ trains, one at a time: each time the train $i$ without a mission on day $k$ and with $e_{ij}$ true that minimises, in lexicographic order,
+  \item In this order, give each mission $j$ its $d_{jk}$ vehicles, one at a time: each time the vehicle $i$ without a mission on day $k$ and with $e_{ij}$ true that minimises, in lexicographic order,
     $\bigl(\max_\ell (\hat s_{i\ell} + \mu^{\inc}_{i\ell jk})/\tau_{i\ell},\ \sum_\ell (\hat s_{i\ell} + \mu^{\inc}_{i\ell jk})/\tau_{i\ell}\bigr)$; a tie goes to the smaller $i$.
     Add $\mu^{\inc}_{i\ell jk}$ to $\hat s_{i\ell}$.
-  \item If a mission finds no eligible train without a mission, the assignment of day $k$ is rebuilt: a maximum bipartite matching between the $\sum_j d_{jk}$ places of the missions (mission $j$ has $d_{jk}$ places) and the trains, with an edge where $e_{ij}$ is true, computed with the function \texttt{maximum\_bipartite\_matching} of \texttt{scipy.sparse.csgraph}. The eligibility check (Section~\ref{sec:consistency_checks}) guarantees that it covers every place. The proxy states of day $k$ are recomputed from this assignment.
-  \item A train without a mission is idle, unless some component with \texttt{allow\_repair} true has $\hat s_{i\ell} > r\,\tau_{i\ell}$, with the state before the off-mission increment of the day: then $x_{i0k} = 1$, and every such component is repaired ($x^m_{i\ell k} = 1$, $\hat s_{i\ell} \leftarrow (1-\rho_{i\ell})\,\hat s_{i\ell}$ for every repair law). Every component of the train that is not repaired adds $\mu^{\off}_{i\ell k}$ to $\hat s_{i\ell}$.
+  \item If a mission finds no eligible vehicle without a mission, the assignment of day $k$ is rebuilt: a maximum bipartite matching between the $\sum_j d_{jk}$ places of the missions (mission $j$ has $d_{jk}$ places) and the vehicles, with an edge where $e_{ij}$ is true, computed with the function \texttt{maximum\_bipartite\_matching} of \texttt{scipy.sparse.csgraph}. The eligibility check (Section~\ref{sec:consistency_checks}) guarantees that it covers every place. The proxy states of day $k$ are recomputed from this assignment.
+  \item A vehicle without a mission is idle, unless some component with \texttt{allow\_repair} true has $\hat s_{i\ell} > r\,\tau_{i\ell}$, with the state before the off-mission increment of the day: then $x_{i0k} = 1$, and every such component is repaired ($x^m_{i\ell k} = 1$, $\hat s_{i\ell} \leftarrow (1-\rho_{i\ell})\,\hat s_{i\ell}$ for every repair law). Every component of the vehicle that is not repaired adds $\mu^{\off}_{i\ell k}$ to $\hat s_{i\ell}$.
 \end{enumerate}
 The construction pass schedules no replacement.
 
@@ -2662,7 +2713,7 @@ For each cell:
       \item the violations of the side row $\mu \le \bar\mu_{\mathrm{side}}$ and, where \texttt{v\_max\_user} is given, of $v \le V^{\mathrm{user}}_{\max}$, divided by $\tau$ and by the natural range of $v$.
     \end{itemize}
     The row is taken in the form built at the cell (Sections~\ref{sec:dyn_gaussian}--\ref{sec:dyn_rainflow}): the exact row for \texttt{"exact"}, the tangent row for \texttt{"tangent"}, and for \texttt{"pwl"} the cap of the segment that contains the mean of the day (where two segments contain it, at a boundary, their caps agree; the first segment for a negative mean and the last segment for a mean above $\tau$, with the tangent of the segment taken at the mean itself) (Section~\ref{sec:linear_forms}).
-  \item While $e > 10^{-10}$ and repair is allowed at the cell: for every free day $k \in \{H_1+1,\ldots,T\}$ (the train has no mission, the cell no intervention), put a repair of the cell on day $k$ (the train goes to the depot) and recompute $e$; keep the repair with the smallest $e$, a tie to the later day.
+  \item While $e > 10^{-10}$ and repair is allowed at the cell: for every free day $k \in \{H_1+1,\ldots,T\}$ (the vehicle has no mission, the cell no intervention), put a repair of the cell on day $k$ (the vehicle goes to the depot) and recompute $e$; keep the repair with the smallest $e$, a tie to the later day.
   \item If no repair lowers $e$ by more than $10^{-10}$, or repair is not allowed, and replacement is allowed at the cell, repeat the trial with a replacement.
   \item If no trial lowers $e$, count one failure for the cell and go to the next cell.
 \end{enumerate}
@@ -2680,6 +2731,83 @@ At a cell with $C_{i\ell} > 1$ the reference trajectory runs through the $C_{i\e
 \rejrow{\texttt{maximum\_repeatability\_excess}}{the largest excess term of a cell before the division by the natural ranges, over all cells, after the loop pass}
 \rejrow{\texttt{maximum\_proxy\_ratio}}{the largest $\hat s_{i\ell}/\tau_{i\ell}$ of the construction pass and the largest reference mean over $\tau_{i\ell}$ of the schedule returned; both are taken over the days, so the initial state $\mu_0/\tau$ is not counted}
 \rejrow{\texttt{assignment\_order}}{for each day, the missions in the order treated, numbered from $1$}
+\tabend
+
+\subsection{Rotation Heuristic}
+\label{sec:rotation}
+
+Builds a source from the input: a periodic rotation of the vehicles through the depot, then a cost-aware improvement of the interventions. Module \texttt{fleet\_management.rotation\_warm\_start}, not exported; it needs \texttt{numpy} and \texttt{scipy} only. The greedy heuristic (Section~\ref{sec:greedy}) stays as the other built-in start.
+
+\begin{lstlisting}[language=Python]
+build_rotation_warm_start(cfg, policy="default", *, improve=True,
+                          improve_time_limit=600.0, mission_weight=0.0,
+                          renewed_share=1.0)
+    -> (dict, RotationWarmStartReport)
+\end{lstlisting}
+
+\blockhead{Arguments}
+\tabstart{p{4.3cm}p{2.3cm}p{8.2cm}}{Argument & Default & Rule}
+\typerow{\texttt{cfg}}{required}{The normalised configuration (\texttt{load\_config}, Section~\ref{sec:data_flow})}
+\typerow{\texttt{policy}}{\texttt{"default"}}{\texttt{"default"} or \texttt{"repairs-as-needed"} (Steps 4 and 5)}
+\typerow{\texttt{improve}}{\texttt{true}}{Run the improvement step (Step 6)}
+\typerow{\texttt{improve\_time\_limit}}{\texttt{600.0}}{Seconds of the improvement step}
+\typerow{\texttt{mission\_weight}}{\texttt{0.0}}{If $>0$, the cost of a mission pair also has $\texttt{mission\_weight} \cdot \delta_{ijk}$, with $\delta_{ijk} = \sum_\ell w_{i\ell}\,\mu^{\inc}_{i\ell jk}$ over the cells with a cap row; $w_{i\ell} = C^{R}_{i\ell}$ at a repairable cell that is not renewed, else $C^{\mathrm{rep}}_{i\ell}/\bar\mu_{i\ell}$ at a replaceable cell, times \texttt{renewed\_share} at a renewed cell}
+\typerow{\texttt{renewed\_share}}{\texttt{1.0}}{Factor of $w_{i\ell}$ at renewed cells}
+\tabend
+
+\blockhead{Errors}
+\tabstart{p{3.4cm}p{11.6cm}}{Exception & Raised when}
+\rejrow{\texttt{ValueError}}{\texttt{policy} is unknown, or the depot has no free slot, or $F > n_{\mathrm{lane}} H_2$}
+\tabend
+
+\blockhead{Keys of the returned source}
+\tabstart{p{5.2cm}p{9.8cm}}{Key & Content}
+\rejrow{\texttt{H1}, \texttt{H2}, \texttt{x}, \texttt{m}, \texttt{r}}{as in a source (Section~\ref{sec:warm_interface})}
+\rejrow{\texttt{r\_cycles}}{only if some cell has $C_{i\ell} > 1$ (Section~\ref{sec:cycles})}
+\rejrow{\texttt{complete\_binary\_start}}{\texttt{true}}
+\rejrow{\texttt{completion\_time\_limit}}{$60$}
+\tabend
+
+\blockhead{Definitions}
+A cell $(i,\ell)$ is \emph{renewed} if $C_{i\ell} = 1$ and \texttt{allow\_replacement} is true. A cell has a \emph{bound} $B_{i\ell}$: the cap of its reliability row if the row is a cap, else $\bar\mu_{\mathrm{side}}$ (bound on the mean). The period is $H_2$. The depot pattern repeats with this period from day $1$.
+
+\blockhead{Steps of the construction}
+\begin{enumerate}[nosep,label=\arabic*.]
+  \item \textbf{Lanes.} $n_{\mathrm{lane}} = F - \max_k \sum_j d_{jk}$. The visit count is the largest $n \ge 1$ with $n F \le n_{\mathrm{lane}} H_2$ and $\lceil F / n_{\mathrm{lane}} \rceil \le \lfloor H_2/n \rfloor$; the spacing is $s = \lfloor H_2/n \rfloor$. Lane $a$ has $\lfloor F/n_{\mathrm{lane}} \rfloor + [a < F \bmod n_{\mathrm{lane}}]$ places. The vehicle at place $b$ is in the depot on the days $k$ with $(k-1) \bmod H_2 \in \{(b + qs) \bmod H_2 : q = 0,\ldots,n-1\}$.
+  \item \textbf{Order.} The time to the bound of vehicle $i$ is $\min_\ell (B_{i\ell} - s_{0,i\ell}) / \dot s_{i\ell}$ over the cells with $\dot s_{i\ell} > 0$, on the row quantity ($\mu$ for a quadratic row), with $\dot s_{i\ell} = \max\{\max_{j:\,e_{ij}} \max_k \mu^{\inc}_{i\ell jk},\ \max_k \mu^{\off}_{i\ell k}\}$. The vehicles in increasing order of this time take rank $0, 1, \ldots$; rank $\varrho$ goes to lane $\varrho \bmod n_{\mathrm{lane}}$, place $\lfloor \varrho / n_{\mathrm{lane}} \rfloor$. While some day has fewer available vehicles than it needs, or no assignment of its missions to eligible available vehicles, the vehicle of a group in the depot on the first such day swaps its place with the vehicle of another place of the closest rank that is not in the depot, if this lowers the number of such days (at most $200$ swaps; else \texttt{RuntimeError}).
+  \item \textbf{Missions.} Each day, a minimum-cost assignment of the places of the missions to the available vehicles (\texttt{scipy.optimize.linear\_sum\_assignment}). A pair $(i,j)$ costs $10^6$ if not eligible; else $a_{ij} + 200 \max\{0,\ \rho_{ij} - 0.9\}$ (plus the term of \texttt{mission\_weight}). $a_{ij}$ is $0$ if $i$ served $j$ the day before, $1$ if it served another mission, $0.5$ otherwise. $\rho_{ij} = \max_\ell (\hat\mu_{i\ell} + \mu^{\inc}_{i\ell jk}\, w_i)/\bar\mu_{i\ell}$ over the renewed cells with a cap row on $\mu$; $\hat\mu_{i\ell}$ is their mean, reset to the replacement value on a depot day and increased by the increment of the mission served; $w_i$ is the number of days to the next depot day of $i$.
+  \item \textbf{Interventions, policy \texttt{"default"}.} At every depot day of $i$: a renewed cell is replaced; another cell with \texttt{allow\_repair} true is repaired (the repair is shared by the cycles).
+  \item \textbf{Replacements of the cycles.} At a cell with $C_{i\ell} > 1$ and \texttt{allow\_replacement} true: a forward simulation of the chained cycles (Section~\ref{sec:cycles}), the first operating year from a start $y^\star$ (initially $0$), puts a replacement at a depot day where the cell is not repaired if its state at the end of the day before the next depot day would be above $0.995\,B_{i\ell}$. The reference trajectory then gives the start $y$ of the repetitions, the smallest value with $y \ge \zeta_{H_1}$ and $\zeta_T(y) \le y$. The plan is repeated from $\max(y^\star, y)$ until $y \le y^\star$ (at most $8$ rounds). If it does not settle, it is made with an additional replacement on the last depot day of the last cycle.
+  \item \textbf{Policy \texttt{"repairs-as-needed"}.} After the missions, at every renewed cell and every repairable non-renewed cell with $C_{i\ell} > 1$, the actions (nothing, repair, replacement for a renewed cell; nothing, repair for the other) on the operating depot days are searched exhaustively (not if there are more than $6$ such days). The plan with the smallest cost (Step 6) whose cell settles with every state at most $0.995$ of the cap is kept. A cell without a plan keeps the default one. The repairable cells keep their plan in Step 5.
+\end{enumerate}
+
+\blockhead{Cell check and cost}
+The run of a cell is its reference trajectory (Section~\ref{sec:encoding}), the transitory phase from the initial values and the operating phase from the fixed point $y$. The cell passes if the run settles and the excess of its reliability row is at most $10^{-9}$: $(\max \text{ state})/\text{cap} - 1$ at a cap row, else the excess of Step~2 of the loop pass of the greedy heuristic. The cost of a cell is $w_{\mathrm{init}} J^{\mathrm{init}}_{i\ell} + w_{\mathrm{op}} J^{\mathrm{op}}_{i\ell}$, with the terms of the objective (Section~\ref{sec:objective}) and the weights of the objective mode: $(0,1)$ for \texttt{operating\_average}, $(1,1)$ for \texttt{total}, $(1, (E-H_1)/H_2)$ for \texttt{evaluation\_total}. The depot days do not change, so the objective is the sum of the cell costs plus a constant.
+
+\blockhead{Improvement step}
+Run if \texttt{improve} is true. One pass over the cells that pass. For each intervention of the cell (replacements first, then repairs, by day), in this order:
+\begin{enumerate}[nosep,label=\arabic*.]
+  \item Remove it; if the cell passes and its cost is lower by more than $10^{-9}$ (relative), keep this change and go to the next intervention.
+  \item Else, for each later depot day of the same vehicle in the same phase (transitory or operating) that has no intervention excluding it, and for a replacement in the same cycle, put the intervention there; keep the first change that passes with a lower cost.
+  \item If no change is kept, the intervention stays.
+\end{enumerate}
+The pass stops when \texttt{improve\_time\_limit} seconds have passed. The missions and the depot days do not change. If the improved schedule fails the structural validator (Section~\ref{sec:validation_structural}) or has a higher objective than the construction, the schedule of the construction is returned.
+
+\blockhead{Report keys}
+\texttt{RotationWarmStartReport.as\_dict()} returns plain Python types.
+\tabstart{p{5.2cm}p{9.8cm}}{Key & Content}
+\rejrow{\texttt{policy}}{the policy}
+\rejrow{\texttt{repairs}, \texttt{replacements}}{the number of ones in \texttt{m} and in \texttt{r}}
+\rejrow{\texttt{feasible}}{true if the structural validator passes (on the result of the reference trajectory, without polish) and every cell passes}
+\rejrow{\texttt{validator\_passed}, \texttt{maximum\_violation}}{the verdict and the largest violation of the structural validator}
+\rejrow{\texttt{cells\_above\_cap}, \texttt{cells\_not\_settled}}{the number of cells with state over cap above $1 + 10^{-9}$, and of cells whose run does not settle}
+\rejrow{\texttt{maximum\_state\_ratio}}{the largest state over cap among the cap rows}
+\rejrow{\texttt{objective}}{the objective of the schedule returned, recomputed as the validator does}
+\rejrow{\texttt{objective\_before\_improvement}}{the same for the construction}
+\rejrow{\texttt{improvement\_gain}}{the difference of the two}
+\rejrow{\texttt{improvement\_trials}, \texttt{improvement\_removed}, \texttt{improvement\_moved}, \texttt{improvement\_seconds}}{the runs tried, the interventions removed and moved, and the time of the step}
+\rejrow{\texttt{lanes}, \texttt{visits\_per\_bus}}{$n_{\mathrm{lane}}$ and $n$}
+\rejrow{\texttt{notes}}{the swaps, the cells whose plan did not settle, the passes of the missions and the statistics of the improvement}
 \tabend
 
 % ================================================================
@@ -2724,19 +2852,19 @@ plot_management(input_file_path, plot_file_path=None) -> None
 \blockhead{Layout}
 A grid on the left, a summary panel on the right.
 \begin{itemize}[nosep]
-  \item \textbf{Rows.} One per cell $(i,\ell)$, ordered by train, then component. Each label has two lines, ``Train $i$ --- \emph{component name}'' and the model name. A heavier line separates the trains.
+  \item \textbf{Rows.} One per cell $(i,\ell)$, ordered by vehicle, then component. Each label has two lines, ``Vehicle $i$ --- \emph{component name}'' and the model name. A heavier line separates the vehicles.
   \item \textbf{Columns.} ``initial'' ($\mu_{0,i\ell}$) and the days $1,\ldots,T$. Only if $0 < H_1 < T$: a vertical dashed line after day $H_1$, and the labels ``transitory'' and ``operating'' above the grid. Thin grey lines separate the cells.
   \item \textbf{Colour.} A green-to-red scale of $\mu_{i\ell k}/\tau_{i\ell}$, clipped to $[0,1]$; colour bar ``tracked mean / failure threshold''.
   \item \textbf{Marks.} One per field of a day, given by the first rule of the table below that applies; none in the column ``initial''. A value counts as $1$ if it is above $0.5$. A legend names the five marks.
-  \item \textbf{Titles and labels.} Figure title ``Fleet-management result overview''; grid title ``Schedule and tracked mean degradation''; axis labels ``Day'' and ``Train and component''.
+  \item \textbf{Titles and labels.} Figure title ``Fleet-management result overview''; grid title ``Schedule and tracked mean degradation''; axis labels ``Day'' and ``Vehicle and component''.
 \end{itemize}
 
 \tabstart{p{1.6cm}p{13.4cm}}{Mark & Rule for cell $(i,\ell)$ on day $k$}
 \rejrow{\texttt{P}}{replacement: $x^r_{i\ell k} = 1$}
 \rejrow{\texttt{R}}{repair: $x^m_{i\ell k} = 1$}
-\rejrow{\texttt{M}$_j$}{train $i$ flies mission $j \geq 1$: $x_{ijk} = 1$ (the mark shows $j$)}
+\rejrow{\texttt{M}$_j$}{vehicle $i$ serves mission $j \geq 1$: $x_{ijk} = 1$ (the mark shows $j$)}
 \rejrow{\texttt{D}}{depot day without intervention: $x_{i0k} = 1$, $x^m_{i\ell k} = x^r_{i\ell k} = 0$}
-\rejrow{\texttt{I}}{idle day of the train (Section~\ref{sec:assignment})}
+\rejrow{\texttt{I}}{idle day of the vehicle (Section~\ref{sec:assignment})}
 \tabend
 
 \blockhead{Summary panel}
@@ -2806,7 +2934,7 @@ The dashboards and the validators of the Gamma model take the model of each cell
 \subsection{Tolerance of the checks}
 \label{sec:validation_tolerance}
 
-A binary that Gurobi accepts within \texttt{IntFeasTol} inside a big-M row can move a tracked state by $\texttt{IntFeasTol} \times M_s$, with $M_s$ the natural range of the state at the cell (Section~\ref{sec:encoding}); the defaults below allow for it.
+A binary that Gurobi accepts within \texttt{IntFeasTol} inside a big-M row can move a tracked state by $\texttt{IntFeasTol} \times M_s$, with $M_s$ the natural range of the state at the cell (Section~\ref{sec:encoding}). Rows chained over many days add these gaps (a gap of one day is carried to the next day until a repair or a replacement reduces it). The validators therefore polish the solution first (Section~\ref{sec:validation_polish}) and check it with \texttt{FeasibilityTol} alone. The defaults below apply to a validator called with \texttt{polish=False}, and to the check \texttt{binary}, which reads the saved binaries against \texttt{IntFeasTol}.
 The structural validator and the Gamma validators resolve the tolerance of each check in this order:
 \begin{enumerate}[nosep,label=\arabic*.]
   \item The explicit argument (\texttt{tol} or \texttt{tolerance}), if it is not \texttt{None}: one value for every check.
@@ -2820,8 +2948,35 @@ The structural validator and the Gamma validators resolve the tolerance of each 
 \rejrow{a probability or a cost}{\texttt{FeasibilityTol}}
 \tabend
 
+With the polish (the default), the default tolerance is \texttt{FeasibilityTol} for every check except \texttt{binary}. An explicit argument or the key \texttt{tolerance} of \texttt{validation} still replaces it.
+
 A check over several cells passes when no cell exceeds its own tolerance.
 The dashboards pass the tolerance of their sidebar as the explicit argument.
+
+\subsection{Polish of a Solution}
+\label{sec:validation_polish}
+
+Module \texttt{validation/polish.py}. \texttt{polish\_result(cfg, result) -> (polished, report)} returns a copy of a result with the continuous part recomputed from exactly integer binaries. The validators call it before their checks (argument \texttt{polish}, default \texttt{True}).
+
+\begin{enumerate}[nosep,label=\arabic*.]
+  \item \textbf{Binaries.} \texttt{x}, \texttt{m}, \texttt{r} and \texttt{r\_cycles} are rounded to the nearest integer; \texttt{idle} and \texttt{idle\_cycles} are recomputed from them. The saved binaries must lie within \texttt{IntFeasTol} of $\{0,1\}$ (check \texttt{binary}; a validator that raises on a non-binary array raises before the polish).
+  \item \textbf{States.} Every tracked quantity $s$ of a cell (the mean, and $v$, $R$ or $K$ where tracked) and its anchor are the reference trajectory $\zeta$ of Section~\ref{sec:encoding}: the rows with every inequality replaced by an equality. This is the smallest value that the rows allow. The keys that the result holds are replaced: \texttt{mu}, \texttt{v}, \texttt{R}, \texttt{K}, \texttt{g\_}$q$, and, at a cell with $C_{i\ell} > 1$, the keys \texttt{q\_cycles}.
+  \item \textbf{Start of the repetitions.} Let $\Phi$ be the map of the operating phase (all its $C_{i\ell}$ cycles, chained) from $(y^s, y^{g,s})$ to $(s_T, g^s_T)$, and $h = (s_{H_1}, g^s_{H_1})$. $\Phi$ is affine and monotone. The polished start is the least $y \ge h$ with $y \ge \Phi(y)$, componentwise: it is found by iterating $y \leftarrow \max\{h, \Phi(y)\}$ from $h$, and, if the iteration has not settled in $300$ steps, by solving the linear system on each set of components that $\Phi$ binds and keeping the smallest verified solution. Without a solution (the state grows over a repetition), $y = h$, and the loop check reports the growth $\Phi(h) - h$. The keys \texttt{y\_}$q$ and \texttt{y\_g\_}$q$ that the result holds are replaced.
+  \item \textbf{Repair cost.} $z_{i\ell k} = x^m_{i\ell k}\,\max\{0,\ \rho_{i\ell}(\mu_{i\ell,k-1} - g^{\mu}_{i\ell,k-1})\}$ (the smallest value of Eq.~\eqref{eq:a_z}; $g^{\mu} \equiv 0$ under $\ARDinf$; day $H_1 + 1$ reads $y^{\mu}$ and $y^{g,\mu}$, and the first day of cycle $c > 1$ the last day of cycle $c-1$). An entry that is \texttt{NaN} stays \texttt{NaN}.
+  \item \textbf{Peak damage.} $u$ is recomputed from the polished means (Eq.~\eqref{eq:c_u}).
+\end{enumerate}
+
+\blockhead{Rows checked on the polished states}
+The reliability row of the cell in the form built at the cell, its side row $\mu \le \bar\mu_{\mathrm{side}}$ and the bound \texttt{v\_max\_user} hold on every day of both phases and of every cycle, with an absolute tolerance \texttt{FeasibilityTol} (or the explicit tolerance). At a Bernstein cell the support of the row is \texttt{config.row\_support}: $b$ with \texttt{bernstein\_support = "constant"}, $b_0$ with \texttt{"schedule"}. With \texttt{"schedule"}, each mission $j$ that the vehicle serves on some day adds on every day the row of the support $b_{\ell j}$ (\texttt{config.mission\_support}) and the side row $\mu \le \tau - c_j$ (Section~\ref{sec:dyn_rainflow}); a served mission with $2c_j \ge \tau$ breaks the row.
+
+\blockhead{Report}
+\tabstart{p{5.2cm}p{9.8cm}}{Key & Content}
+\rejrow{\texttt{applied}}{\texttt{true}}
+\rejrow{\texttt{binary\_rounding}}{the largest distance of a saved binary from the integer it is rounded to}
+\rejrow{\texttt{max\_state\_change}}{per key, the largest $|\text{polished} - \text{saved}|$ over the entries that are numbers}
+\rejrow{\texttt{violations}}{one record per cell, row and day that the polished states break: \texttt{row} (\texttt{reliability}, \texttt{side}, \texttt{v\_max\_user}, \texttt{reliability\_schedule}, \texttt{side\_schedule}, \texttt{zero\_support\_mission}), \texttt{i}, \texttt{l}, \texttt{k} (0-based day, \texttt{null} for \texttt{zero\_support\_mission}), \texttt{cycle} (1-based; \texttt{null} in the transitory phase and at a cell with one cycle), \texttt{quantity}, \texttt{violation}, and \texttt{mission} (1-based) for the rows of a mission}
+\rejrow{\texttt{unpolished}}{for information: \texttt{passed}, \texttt{max\_violation} and \texttt{tolerance} of the same checks on the saved values with the tolerances of Section~\ref{sec:validation_tolerance}}
+\tabend
 
 \subsection{Structural Validator}
 \label{sec:validation_structural}
@@ -2830,7 +2985,7 @@ Checks the saved schedule and objective of a result against the input. The repor
 
 \begin{lstlisting}[language=Python]
 validate(input_path, results_path, validation_path="validation.yaml",
-         tol=None) -> dict
+         tol=None, polish=True) -> dict
 \end{lstlisting}
 
 \blockhead{Arguments}
@@ -2839,6 +2994,7 @@ validate(input_path, results_path, validation_path="validation.yaml",
 \typerow{\texttt{results\_path}}{required}{Result file}
 \typerow{\texttt{validation\_path}}{\texttt{"validation.yaml"}}{Report file: \texttt{.yaml}, \texttt{.yml} or \texttt{.json}; no extension gets \texttt{.yaml}; the folder is created}
 \typerow{\texttt{tol}}{\texttt{None}}{Tolerance of the checks: one value for every check; \texttt{None} applies the resolution of Section~\ref{sec:validation_tolerance}}
+\typerow{\texttt{polish}}{\texttt{True}}{Polish the result before the checks (Section~\ref{sec:validation_polish}); with \texttt{False} the saved values are checked as they are, with the tolerances of Section~\ref{sec:validation_tolerance}}
 \tabend
 
 \blockhead{Errors}
@@ -2852,7 +3008,7 @@ validate(input_path, results_path, validation_path="validation.yaml",
 \begin{itemize}[nosep]
   \item \textbf{Status rule.} The status is not a check. A feasible incumbent is validated like an optimal solution, and the report echoes the status.
   \item \textbf{Cycles.} At a cell with $C_{i\ell} > 1$ the checks read the result keys of the cycles (Section~\ref{sec:output}): \texttt{binary}, \texttt{depot\_gating} and \texttt{idle} every cycle, \texttt{loop\_}$q$ the last cycle, and \texttt{objective} the cost of Eq.~\eqref{eq:cy_cost}.
-  \item \textbf{Pass rule.} A check passes if no cell has a violation above its tolerance (Section~\ref{sec:validation_tolerance}). The checks \texttt{binary}, \texttt{one\_activity}, \texttt{mission\_coverage}, \texttt{eligibility}, \texttt{depot\_gating} and \texttt{idle} use the tolerance for binaries, the checks \texttt{loop\_}$q$ the tolerance of a tracked quantity at the cell, and \texttt{objective} the tolerance for a cost. The violation of a check is its largest violation over the cells, and its tolerance is the tolerance at that cell.
+  \item \textbf{Pass rule.} A check passes if no cell has a violation above its tolerance (Section~\ref{sec:validation_tolerance}). With the polish, the check \texttt{binary} reads the saved binaries against \texttt{IntFeasTol}, and every other check reads the polished result against \texttt{FeasibilityTol} (the checks \texttt{loop\_}$q$ read the polished states and the polished start $y$, so they fail only if the state grows over a repetition). The violation of a check is its largest violation over the cells, and its tolerance is the tolerance at that cell. With \texttt{polish=False}: the checks \texttt{binary}, \texttt{one\_activity}, \texttt{mission\_coverage}, \texttt{eligibility}, \texttt{depot\_gating} and \texttt{idle} use the tolerance for binaries, the checks \texttt{loop\_}$q$ the tolerance of a tracked quantity at the cell, and \texttt{objective} the tolerance for a cost.
 \end{itemize}
 
 \tabstart{p{2.6cm}p{7.2cm}p{5.2cm}}{Check & Condition & Violation}
@@ -2866,9 +3022,9 @@ validate(input_path, results_path, validation_path="validation.yaml",
 \typerow{\texttt{objective}}{the saved objective $o$ is not below the recomputed objective $r$}{$\max\{0,\ r - o\}/\max\{1, |o|\}$}
 \tabend
 
-The recomputed objective is Eq.~\eqref{eq:a_objective} in the objective mode of the input, with the day cost of Eq.~\eqref{eq:a_daycost} on the saved $x$, $z$ ($0$ where \texttt{NaN}) and $x^r$, the costs of the input, and the saved $u$.
+The recomputed objective is Eq.~\eqref{eq:a_objective} in the objective mode of the input, with the day cost of Eq.~\eqref{eq:a_daycost} on the saved $x$, $z$ ($0$ where \texttt{NaN}) and $x^r$, the costs of the input, and the saved $u$. With the polish, the recomputed objective reads the polished $z$ and $u$.
 
-The key \texttt{y\_}$q$ counts as saved if it holds at least one number. A difference of the table that is not a number is skipped. The report lists the checks in the order of the table. The eight checks \texttt{loop\_}$q$ are always listed; a check whose key is absent, or has no pair of numbers at days $H_1$ and $T$, has violation $0$. The internal function \texttt{check\_result(cfg, result, tol=None) -> dict} runs the checks, and the errors on sizes, shapes and arrays, on a \texttt{FleetConfig} and a result dictionary, and returns the report without writing it; \texttt{validate} and the dashboards call it.
+The key \texttt{y\_}$q$ counts as saved if it holds at least one number. A difference of the table that is not a number is skipped. The report lists the checks in the order of the table. The eight checks \texttt{loop\_}$q$ are always listed; a check whose key is absent, or has no pair of numbers at days $H_1$ and $T$, has violation $0$. The internal function \texttt{check\_result(cfg, result, tol=None, polish=True) -> dict} runs the checks, and the errors on sizes, shapes and arrays, on a \texttt{FleetConfig} and a result dictionary, and returns the report without writing it; \texttt{validate} and the dashboards call it.
 
 \blockhead{Report keys}
 \tabstart{p{5.2cm}p{9.8cm}}{Key & Content}
@@ -2876,8 +3032,9 @@ The key \texttt{y\_}$q$ counts as saved if it holds at least one number. A diffe
 \rejrow{\texttt{solver\_objective}, \texttt{recomputed\_objective}}{saved objective $o$ and recomputed objective $r$}
 \rejrow{\texttt{tolerance}}{the single value (argument \texttt{tol}, else the key \texttt{tolerance} of \texttt{validation}), or, if the defaults per check apply, the mapping \texttt{\{FeasibilityTol, IntFeasTol\}} of the two Gurobi tolerances in use}
 \rejrow{\texttt{checks}}{a list of records with \texttt{name}, \texttt{passed}, \texttt{violation} (the largest over the cells) and \texttt{tolerance} (at the cell of that violation)}
-\rejrow{\texttt{passed}}{true if all checks passed}
-\rejrow{\texttt{max\_violation}}{maximum violation}
+\rejrow{\texttt{polish}}{with the polish: the report of Section~\ref{sec:validation_polish}; absent with \texttt{polish=False}}
+\rejrow{\texttt{passed}}{true if all checks passed and, with the polish, the polished states break no row (\texttt{polish.violations} is empty)}
+\rejrow{\texttt{max\_violation}}{the largest violation of the checks and of \texttt{polish.violations}}
 \tabend
 
 \subsection{Dashboards}
@@ -2890,7 +3047,7 @@ python -m streamlit run src/fleet_management/validator_dashboard.py
 \begin{itemize}[nosep]
   \item \textbf{Sidebar.} It selects the mode, the input file (default \texttt{input.yaml}), the result file (default \texttt{output.yaml}) and the tolerance (default $10^{-6}$). The button ``Load'' loads the pair.
   \item \textbf{When the sidebar is read.} The mode and the tolerance are read when ``Load'' is pressed. The loading runs the validators and builds every table with that tolerance. A later change of the tolerance has no effect until the next load. A page shows only if its mode is the mode of the last load; after a change of mode, the page asks for ``Load''.
-  \item \textbf{Loading.} The dashboards read only these two files: the input with the input reader and \texttt{load\_config}, the result with \texttt{read\_result} (Section~\ref{sec:output_files}). The errors of \texttt{validate} on sizes, shapes and arrays apply. A result whose \texttt{model} differs from the input at some cell raises a \texttt{ValueError}. A failed load shows the error and no page.
+  \item \textbf{Loading.} The dashboards read only these two files: the input with the input reader and \texttt{load\_config}, the result with \texttt{read\_result} (Section~\ref{sec:output_files}). The errors of \texttt{validate} on sizes, shapes and arrays apply. A result whose \texttt{model} differs from the input at some cell raises a \texttt{ValueError}. A failed load shows the error and no page. The structural check of the tab Validation polishes the result (Section~\ref{sec:validation_polish}) and uses the tolerance of the sidebar.
   \item \textbf{Tolerance.} At least $10^{-12}$, step $10^{-6}$.
   \item \textbf{Code.} \texttt{main()} of \texttt{validator\_dashboard.py} builds the page; it runs under \texttt{if \_\_name\_\_ == "\_\_main\_\_"}. Each mode has a loading function and a page function. Result inspector, in \texttt{validation/dashboard\_inspector.py}: \texttt{load\_inspector} and \texttt{render\_result\_inspector}. Gamma diagnostic, in \texttt{validation/dashboard\_gamma.py}: \texttt{load\_gamma\_diagnostic} and \texttt{render\_gamma\_diagnostic}. Streamlit is imported only inside \texttt{main} and the page functions; every module loads without it.
 \end{itemize}
@@ -2900,18 +3057,18 @@ Every model.
 
 \tabstart{p{3.4cm}p{11.6cm}}{Tab & Content}
 \rejrow{\emph{Overview}}{status, objective, models, $H_1$, $H_2$, $T$, number of reliability violations, largest $\mu/\tau$, cells with the smallest margin}
-\rejrow{\emph{Reliability}}{the margin table, by train, component and day, sorted by margin; filters for train, component and violations only}
+\rejrow{\emph{Reliability}}{the margin table, by vehicle, component and day, sorted by margin; filters for vehicle, component and violations only}
 \rejrow{\emph{Repeatability}}{the loop rows of each cell and saved tracked quantity (Section~\ref{sec:loop})}
-\rejrow{\emph{Train timeline}}{the means of one train with $\tau$ and the marks of Section~\ref{sec:plotting}}
+\rejrow{\emph{Vehicle timeline}}{the means of one vehicle with $\tau$ and the marks of Section~\ref{sec:plotting}}
 \rejrow{\emph{Heatmap}}{margins over cells and days}
-\rejrow{\emph{Component comparison}}{one component across the trains, and a table by train with the largest $\mu$ and the smallest margin}
+\rejrow{\emph{Component comparison}}{one component across the vehicles, and a table by vehicle with the largest $\mu$ and the smallest margin}
 \rejrow{\emph{Validation}}{the checks of \texttt{validate}}
 \rejrow{\emph{Raw data}}{the margin table, with the button ``Download as CSV'' (file \texttt{result\_inspector.csv})}
 \tabend
 
 \begin{itemize}[nosep,leftmargin=1.5em]
   \item \textbf{Margin} of a cell on a day: the slack of the exact form of its reliability row on the saved tracked states, by the table below; at a row with a side row, the smaller of the two slacks. The row holds if the margin is at least $-\texttt{tolerance}$; \texttt{NaN} entries are left out. $\beta^*$ follows Eq.~\eqref{eq:gm_betastar}.
-  \item \textbf{Margin table.} One row per cell and day with a margin, with the columns train, component, model, day, phase (``transitory'' or ``operating''), $\mu$, $\tau$, $\mu/\tau$, margin and ``holds''.
+  \item \textbf{Margin table.} One row per cell and day with a margin, with the columns vehicle, component, model, day, phase (``transitory'' or ``operating''), $\mu$, $\tau$, $\mu/\tau$, margin and ``holds''.
   \item \textbf{Gamma cap.} At a Gamma cell in which no term has a rate, $\beta^*$ is not defined and the cap is $\tau$ (Section~\ref{sec:dyn_gamma}). The margin table, the replay field \texttt{cap} and the tab of the Gamma diagnostic use this cap.
 \end{itemize}
 
@@ -2926,11 +3083,11 @@ Every model.
 \typerow{RF, Ch}{$\ln\varepsilon-(K-s\tau)$}{Eq.~\eqref{eq:rf_chernoff}}
 \tabend
 
-Trains and days are numbered from $1$; components are shown by name. The Overview lists the ten cells and days with the smallest margins. Its largest $\mu/\tau$ is the maximum of $\mu_{i\ell k}/\tau_{i\ell}$ of the result over every cell and day with a number, also where the margin is missing; it is \texttt{NaN} if there is none.
+Vehicles and days are numbered from $1$; components are shown by name. The Overview lists the ten cells and days with the smallest margins. Its largest $\mu/\tau$ is the maximum of $\mu_{i\ell k}/\tau_{i\ell}$ of the result over every cell and day with a number, also where the margin is missing; it is \texttt{NaN} if there is none.
 
 Repeatability has one row for each cell and each saved quantity $q$ of \texttt{loop\_}$q$ with numbers at days $H_1$ and $T$. The columns are $q_{i\ell H_1}$, $y^q_{i\ell}$, $q_{i\ell T}$, the margins $y^q_{i\ell}-q_{i\ell T}$ and $y^q_{i\ell}-q_{i\ell H_1}$, the smaller of the two margins, and ``holds'' (the smaller margin is at least $-\texttt{tolerance}$). A row of a quantity whose \texttt{y\_}$q$ is not a number at that cell is left out. If the result has no \texttt{y\_}$q$ for the quantity, the columns $y^q_{i\ell}$ and the margin at $H_1$ are \texttt{NaN}, and the margin is $q_{i\ell H_1}-q_{i\ell T}$.
 
-The Train timeline has the column ``initial'' ($\mu_{0,i\ell}$), a dashed line at $\tau_{i\ell}$ for each component, a dotted line after day $H_1$ and the mark of each day above its point. The Heatmap has one row per cell, a red-to-green scale symmetric about $0$ and a black line after day $H_1$. The tab Validation shows the report of \texttt{check\_result} with the tolerance of the last load.
+The Vehicle timeline has the column ``initial'' ($\mu_{0,i\ell}$), a dashed line at $\tau_{i\ell}$ for each component, a dotted line after day $H_1$ and the mark of each day above its point. The Heatmap has one row per cell, a red-to-green scale symmetric about $0$ and a black line after day $H_1$. The tab Validation shows the report of \texttt{check\_result} with the tolerance of the last load.
 
 \blockhead{Mode ``Gamma diagnostic''}
 Gamma cells. The mode runs the replay and the exact validators (Section~\ref{sec:validation_gamma}). It needs no schedule inside the input file.
@@ -2942,7 +3099,7 @@ Tabs, in this order:
   \item the exact tail probability of the true damage against $\varepsilon$, also as a heatmap;
   \item raw data: the table of the tracked mean and the cap, and the table of the tails, each with a button ``Download \ldots{} as CSV'' (files \texttt{gamma\_means.csv} and \texttt{gamma\_tails.csv}).
 \end{itemize}
-The validators run with the tolerance of the last load; an input without a Gamma cell raises a \texttt{ValueError}. The overview shows \texttt{repairs}, \texttt{replacements} (counted over the Gamma cells only), \texttt{valid}, the number of records in \texttt{violations}, the list \texttt{global\_violations} and \texttt{maximum\_errors} of the replay report. The cap is that of the margin table. The mean tab shows, for the chosen cell, a plot and the rows of the table (day, $\mu$, cap, margin, ``holds''). The tail tab takes \texttt{exact\_tail\_upper\_bound} from each record of \texttt{steps} (\texttt{include\_steps=True}); a day holds if $\varepsilon_{i\ell}$ minus that bound is at least $-\texttt{tolerance}$. The tab shows a plot of the chosen cell and a heatmap with one row per Gamma cell, a black line after day $H_1$ and a colour scale from $0$ to the largest $\varepsilon_{i\ell}$ of the Gamma cells (a larger value has the colour of the top); the heatmap marks a day that does not hold with ``!''. The table of the tails has the columns train, component, day, event, tail upper bound, $\varepsilon$, slack and ``holds''.
+The validators run with the tolerance of the last load; an input without a Gamma cell raises a \texttt{ValueError}. The overview shows \texttt{repairs}, \texttt{replacements} (counted over the Gamma cells only), \texttt{valid}, the number of records in \texttt{violations}, the list \texttt{global\_violations} and \texttt{maximum\_errors} of the replay report. The cap is that of the margin table. The mean tab shows, for the chosen cell, a plot and the rows of the table (day, $\mu$, cap, margin, ``holds''). The tail tab takes \texttt{exact\_tail\_upper\_bound} from each record of \texttt{steps} (\texttt{include\_steps=True}); a day holds if $\varepsilon_{i\ell}$ minus that bound is at least $-\texttt{tolerance}$. The tab shows a plot of the chosen cell and a heatmap with one row per Gamma cell, a black line after day $H_1$ and a colour scale from $0$ to the largest $\varepsilon_{i\ell}$ of the Gamma cells (a larger value has the colour of the top); the heatmap marks a day that does not hold with ``!''. The table of the tails has the columns vehicle, component, day, event, tail upper bound, $\varepsilon$, slack and ``holds''.
 
 \subsection{Validators of the Gamma Model}
 \label{sec:validation_gamma}
@@ -2955,8 +3112,9 @@ These rules hold for each validator of this subsection.
   \item \textbf{Tolerance.} \texttt{tolerance} (default \texttt{None}) must be positive if it is given. With \texttt{None}, the key \texttt{tolerance} of the block \texttt{validation} applies if present, else the defaults per check (Section~\ref{sec:validation_tolerance}). A check over several cells passes when no cell exceeds its own tolerance. The report key \texttt{tolerance} is the single value, or the mapping \texttt{\{FeasibilityTol, IntFeasTol\}}.
   \item \textbf{Gamma cells.} The Gamma cells are the cells whose entry of the result key \texttt{model} is \texttt{gamma}; this key must have the shape $F \times L$ and equal the input key \texttt{model}.
   \item \textbf{Cycles.} A Gamma cell with $C_{i\ell} > 1$ is replayed after the transitory phase cycle by cycle, in the order $c = 1, \ldots, C_{i\ell}$, chained as in Section~\ref{sec:cycles}; on an operating day of cycle $c$ its event reads $x^{r,c}$ (\texttt{r\_cycles}) in place of $x^r$. A record of a violation carries the key \texttt{cycle}.
-  \item \textbf{Event of a day.} The event of a cell on day $k$ is \texttt{"replacement"} if $x^r_{i\ell k} = 1$, else \texttt{"repair"} if $x^m_{i\ell k} = 1$, else \texttt{"mission"} if train $i$ flies a mission, else \texttt{"idle"}. Every validator applies it, also on a day with a global violation.
+  \item \textbf{Event of a day.} The event of a cell on day $k$ is \texttt{"replacement"} if $x^r_{i\ell k} = 1$, else \texttt{"repair"} if $x^m_{i\ell k} = 1$, else \texttt{"mission"} if vehicle $i$ serves a mission, else \texttt{"idle"}. Every validator applies it, also on a day with a global violation.
   \item \textbf{Off-mission terms.} On an \texttt{"idle"} day, and on a depot day without an intervention at the cell, the damage gains the off-mission term: a Gamma variable with mean $\mu^{\off}_{i\ell k}$ and rate $\beta^{\off}_{i\ell}$, independent of the other terms; there is no term where $\mu^{\off}_{i\ell k} = 0$. Every validator treats it like a mission term: the replay adds its mean, the exact tail and the Monte Carlo draws include it.
+  \item \textbf{Polish.} The replay validator and the exact validator have the argument \texttt{polish} (default \texttt{True}). The saved binaries must be within the tolerance for binaries of $\{0,1\}$, and the required arrays must be present and finite at the Gamma cells (the errors below); the result is then polished (Section~\ref{sec:validation_polish}), and the saved \texttt{mu}, \texttt{g\_mu}, \texttt{z}, \texttt{y\_mu} and \texttt{y\_g\_mu} of the checks are the polished ones. The default tolerance of every field is then \texttt{FeasibilityTol}. The report has the key \texttt{polish} (\texttt{applied}, \texttt{binary\_rounding}, \texttt{max\_state\_change}). The Monte Carlo validator reads only the binaries.
   \item \textbf{Indices.} In a report, \texttt{i}, \texttt{l} and \texttt{k} are 0-based array indices; \texttt{k} is day $k+1$.
   \item \textbf{Order of a file version.} It checks the suffix of \texttt{report\_path} before it reads a file, reads the result with \texttt{read\_result}, writes the report with \texttt{null} for a value that is not finite, and only then raises the \texttt{AssertionError}.
 \end{itemize}
@@ -2973,7 +3131,7 @@ It reads \texttt{x}, \texttt{m}, \texttt{r} (optional), \texttt{mu}, \texttt{z} 
 
 \begin{lstlisting}[language=Python]
 validate_gamma_replay_schedule(cfg, result, *, tolerance=None,
-                               raise_on_failure=False) -> dict
+                               raise_on_failure=False, polish=True) -> dict
 validate_gamma_replay_files(input_path, result_path, report_path=None,
                             **kwargs) -> dict
 \end{lstlisting}
@@ -2983,9 +3141,9 @@ validate_gamma_replay_files(input_path, result_path, report_path=None,
   \item Collect the global violations (strings in \texttt{global\_violations}) over every cell of the fleet, one string per occurrence:
   \begin{itemize}[nosep]
     \item a result horizon other than $T$, or a result without the key \texttt{T};
-    \item a train with more than one activity;
-    \item a mission $j$ flown on day $k$ by a number of trains other than $d_{jk}$;
-    \item a mission flown by a train that is not eligible for it ($e_{ij}$ false);
+    \item a vehicle with more than one activity;
+    \item a mission $j$ served on day $k$ by a number of vehicles other than $d_{jk}$;
+    \item a mission served by a vehicle that is not eligible for it ($e_{ij}$ false);
     \item a repair at a cell with \texttt{allow\_repair} false, or a replacement at a cell with \texttt{allow\_replacement} false;
     \item a repair and a replacement of a cell on one day;
     \item an intervention on a day with a mission or without a depot day.
@@ -3031,7 +3189,8 @@ Module \texttt{gamma\_utils.gamma\_tail\_validator}, not exported.
 \begin{lstlisting}[language=Python]
 validate_gamma_tail_bound_schedule(cfg, result, *, tolerance=None,
     convolution_tolerance=1e-12, max_series_terms=100000,
-    include_steps=False, raise_on_failure=False) -> dict
+    include_steps=False, raise_on_failure=False, chernoff_fallback=True,
+    series_time_limit=None, polish=True) -> dict
 validate_gamma_tail_bound_files(input_path, result_path, report_path=None,
                                 **kwargs) -> dict
 \end{lstlisting}
@@ -3041,6 +3200,8 @@ validate_gamma_tail_bound_files(input_path, result_path, report_path=None,
 \typerow{\texttt{convolution\_tolerance}}{\texttt{1e-12}}{Must lie in $(0,1)$; bound on the remaining mixture mass of the series}
 \typerow{\texttt{max\_series\_terms}}{\texttt{100000}}{Must be positive and an integer; a number with zero fractional part is accepted, a flag is not; maximum number of series terms}
 \typerow{\texttt{include\_steps}}{\texttt{False}}{With \texttt{True}, the report holds the list \texttt{steps}}
+\typerow{\texttt{chernoff\_fallback}}{\texttt{True}}{If the series exceeds \texttt{max\_series\_terms} or \texttt{series\_time\_limit}, the tail is bounded by the Chernoff bound (below); with \texttt{False} the series raises a \texttt{RuntimeError}}
+\typerow{\texttt{series\_time\_limit}}{\texttt{None}}{Seconds after which a series is stopped; \texttt{None}: no limit}
 \tabend
 
 \blockhead{Steps}
@@ -3055,7 +3216,11 @@ For each Gamma cell and day $k = 1,\ldots,T$:
   Under $\ARDone$ the initial damage is a frozen part of mean $g^{\mu}_0$ and a repairable part of mean $\mu_0 - g^{\mu}_0$, both with rate $\beta_0$ or both constants; a replacement term is frozen. A repair multiplies a repairable constant by $1 - \rho$.
   \item Treat an initial or replacement damage without a rate (\texttt{gamma\_beta\_0} or \texttt{gamma\_beta\_new} omitted) as a known constant $c$, not as a term. The tail is then $\Pr(\text{sum of the terms} > \tau - c)$; it is $1$ if $c \ge \tau$ and some term exists; without terms it is $1$ if $c > \tau$, else $0$.
   \item Compute the tail $\Pr(D_k > \tau)$ by the Moschopoulos series (with equal rates, the Gamma tail). The rates are equal if \texttt{numpy.allclose} holds with relative tolerance $10^{-13}$ and absolute tolerance $0$; the tail is then one Gamma tail, with remaining mass $0$ and $1$ series term.
-  \item Take as upper bound the partial sum plus the remaining mixture mass, which is at most \texttt{convolution\_tolerance}.
+  \item Take as upper bound the partial sum plus the remaining mixture mass, which is at most \texttt{convolution\_tolerance}. If the series does not reach it within \texttt{max\_series\_terms} terms or \texttt{series\_time\_limit} seconds (a component that has been repaired many times has many distinct rates), and \texttt{chernoff\_fallback} is true, take the Chernoff bound of the weighted Gamma sum. For terms of shape $a_i$ and rate $b_i$, and the threshold $t = \tau - c$ with $c$ the constant of step 2,
+  \begin{equation}
+    \Pr\Bigl(\sum_i X_i > t\Bigr) \le \inf_{0 < \theta < \min_i b_i} \exp(-\theta t) \prod_i \bigl(1 - \theta / b_i\bigr)^{-a_i}.
+  \end{equation}
+  In log form the right side is convex in $\theta$ with the increasing derivative $-t + \sum_i a_i/(b_i - \theta)$; the bound is $1$ if this derivative is not negative at $\theta = 0$ ($t$ at most the mean), else the root is found by bisection. Every $\theta$ in the interval gives a valid bound. The bound is at least the exact tail, and its cost is linear in the number of terms.
   \item The weights, the mass and the tail of the series are summed in \texttt{numpy.longdouble}. The weights are computed in log scale, so a small first weight causes no error.
 \end{enumerate}
 
@@ -3071,7 +3236,7 @@ A day passes if:
 \blockhead{Errors}
 \tabstart{p{3.4cm}p{11.6cm}}{Exception & Raised when}
 \rejrow{\texttt{ValueError}}{\texttt{convolution\_tolerance} is not in $(0,1)$; \texttt{max\_series\_terms} is not a positive integer}
-\rejrow{\texttt{RuntimeError}}{the series does not reach \texttt{convolution\_tolerance} within \texttt{max\_series\_terms} terms (the series needs at least $2$ terms if the rates differ)}
+\rejrow{\texttt{RuntimeError}}{\texttt{chernoff\_fallback} is false and the series does not reach \texttt{convolution\_tolerance} within \texttt{max\_series\_terms} terms or \texttt{series\_time\_limit} seconds (the series needs at least $2$ terms if the rates differ)}
 \tabend
 
 \blockhead{Report keys}
@@ -3081,7 +3246,8 @@ A day passes if:
 \rejrow{\texttt{worst\_reliability}}{the step that attains the minimum}
 \rejrow{\texttt{maximum\_remaining\_mass}}{maximum remaining mass}
 \rejrow{\texttt{maximum\_series\_terms\_used}, \texttt{total\_series\_terms}, \texttt{exact\_tail\_evaluations}}{largest and total number of series terms; number of tails with at least one series term (a tail that is $0$ or $1$ by the constant alone has none); \texttt{timing} adds \texttt{exact\_tail\_seconds}}
-\rejrow{\texttt{steps}}{with \texttt{include\_steps=True}, per cell and day: \texttt{i}, \texttt{l}, \texttt{k}, \texttt{event}, \texttt{epsilon}, \texttt{constant}, \texttt{exact\_mean}, \texttt{saved\_mean}, \texttt{frozen\_mean}, \texttt{saved\_anchor}, \texttt{exact\_tail\_estimate}, \texttt{exact\_tail\_upper\_bound}, \texttt{remaining\_mass}, \texttt{series\_terms}, \texttt{reliability\_slack}, \texttt{terms}; \texttt{frozen\_mean} and \texttt{saved\_anchor} are \texttt{null} outside $\ARDone$; \texttt{worst\_reliability} is the first step with the smallest slack}
+\rejrow{\texttt{chernoff\_evaluations}}{number of tails that the Chernoff bound gave; \texttt{exact\_tail\_evaluations} counts the tails with at least one series term, so the two never overlap}
+\rejrow{\texttt{steps}}{with \texttt{include\_steps=True}, per cell and day: \texttt{i}, \texttt{l}, \texttt{k}, \texttt{event}, \texttt{epsilon}, \texttt{constant}, \texttt{exact\_mean}, \texttt{saved\_mean}, \texttt{frozen\_mean}, \texttt{saved\_anchor}, \texttt{exact\_tail\_estimate}, \texttt{exact\_tail\_upper\_bound}, \texttt{remaining\_mass}, \texttt{series\_terms}, \texttt{tail\_method} (\texttt{"constant"}, \texttt{"series"} or \texttt{"chernoff"}), \texttt{reliability\_slack}, \texttt{terms}; at a Chernoff step \texttt{exact\_tail\_estimate} is \texttt{null}, \texttt{remaining\_mass} is $0$ and \texttt{series\_terms} is $0$; \texttt{frozen\_mean} and \texttt{saved\_anchor} are \texttt{null} outside $\ARDone$; \texttt{worst\_reliability} is the first step with the smallest slack}
 \rejrow{\texttt{terms}}{the list of the Gamma terms of the day, in the order frozen part, then repairable part. A record has \texttt{shape}, \texttt{rate}, \texttt{mean}, \texttt{source} (\texttt{"initial"}, \texttt{"initial\_anchor"}, \texttt{"replacement"}, \texttt{"off\_mission"} (a day without a mission) or \texttt{"mission\_}$j$\texttt{"}), \texttt{created\_step} (0-based day of creation, $-1$ for the initial damage), \texttt{repairs} (number of repairs applied) and \texttt{part} (\texttt{"frozen"} or \texttt{"active"}). A step at a cell with $C_{i\ell} > 1$ also has the key \texttt{cycle}. A step of \texttt{steps} always has \texttt{terms}; \texttt{worst\_reliability} has it also without \texttt{include\_steps}}
 \tabend
 
@@ -3135,6 +3301,33 @@ The validator raises no error for a global violation of the schedule; it applies
 \rejrow{\texttt{cells}}{for each Gamma cell: \texttt{i}, \texttt{l}, \texttt{component}, \texttt{repair\_model}, \texttt{threshold}, \texttt{analytical\_epsilon}, \texttt{failed\_replays}, \texttt{failure\_rate}, \texttt{failure\_rate\_upper\_confidence\_bound}, \texttt{worst\_time\_step}, \texttt{worst\_step\_failures}, \texttt{worst\_step\_failure\_rate}, \texttt{worst\_step\_upper\_confidence\_bound}, \texttt{maximum\_sampled\_damage}, \texttt{maximum\_threshold\_excess}, and, at a cell with $C_{i\ell} > 1$ only, \texttt{worst\_cycle} (the 1-based cycle of the worst day, \texttt{null} in the transitory phase); \texttt{worst\_time\_step} is the 0-based index of the day with the largest failure rate over the runs, and a tie goes to the earliest day; the three \texttt{worst\_step\_} keys are the failures, the rate and the upper bound of that day}
 \tabend
 
+\subsubsection{Monte Carlo replay validator of every model}\label{sec:validation_gamma_laws}
+
+Module \texttt{validation/replay\_mc.py}. The case \texttt{models=("gamma",)} is the validator of the Gamma model. The schedule is fixed; the cells of every model are sampled, with the laws of the table below.
+
+\begin{lstlisting}[language=Python]
+validate_replay_mc(cfg, result, *, repetitions=100000, random_seed=20260908,
+    maximum_schedule_failure_rate=None, confidence_level=0.95, batch_size=20000,
+    tolerance=None, models=None, on_unsupported="exclude", check_epsilon=True,
+    raise_on_failure=False) -> dict
+\end{lstlisting}
+
+The arguments of the Gamma validator keep their rules. \texttt{models} limits the cells to those models (default: all that can be sampled). \texttt{on\_unsupported} is \texttt{"exclude"} (a cell that cannot be sampled is listed in \texttt{excluded\_cells} with the reason) or \texttt{"raise"} (a \texttt{ValueError} that names the cell); a \texttt{ValueError} also if no cell is left. \texttt{check\_epsilon} adds the comparison with $\varepsilon$.
+
+\blockhead{Laws}
+\tabstart{p{3.0cm}p{12.0cm}}{Model & Draw of a term of mean $a$ and variance $w$}
+\rejrow{Gaussian}{$\mathcal{N}(a, w)$: a mission increment ($\mu^{\inc}_{jk}$, $v^{\inc}_{jk}$), the off-mission term, the initial damage $\mathcal{N}(\mu_0, v_0)$, a replacement $\mathcal{N}(\mu^{\new}, v^{\new})$}
+\rejrow{Inverse Gaussian}{$\mathrm{IG}(a, a/\eta)$; the initial damage and a replacement likewise}
+\rejrow{Wiener}{the mean is deterministic and follows the repair law. The noise starts as $\mathcal{N}(0, v_0)$, gains $\mathcal{N}(0, \sigma^2)$ on a mission day, is not changed by a repair, and restarts as $\mathcal{N}(0, v^{\new})$ at a replacement. The damage is the mean plus the noise}
+\rejrow{Gamma}{$\mathrm{Gamma}(\beta a, \beta)$ as in the Monte Carlo validator of the Gamma model}
+\rejrow{Rainflow, Cantelli and Bernstein}{$\mathrm{Gamma}$ with mean $a$ and variance $w$ (shape $a^2/w$, rate $a/w$): the draws are non-negative (Assumption A0); a term with $w = 0$ is the constant $a$}
+\rejrow{Rainflow, Markov, Hoeffding and Chernoff}{refused: the input gives the mean and the width, or a CGF at one point, not one law, and holds no samples of the increments}
+\tabend
+A zero mean gives zero. Under $\ARDone$ the initial damage is split at the starting anchor $g_0$ into two independent terms of means $g_0$ and $s_0 - g_0$ (Gaussian, Gamma, rainflow; the variances are split likewise), or, for the inverse Gaussian law, into the fractions $g_0/s_0$ and $1 - g_0/s_0$ of one draw. The repair laws and the failure event are those of the Monte Carlo validator of the Gamma model (steps 3 to 5).
+
+\blockhead{Report}
+The keys of the Monte Carlo validator of the Gamma model, with \texttt{validator} = ``Monte Carlo replay validator'' and \texttt{scope} listing the models sampled. Each record of \texttt{cells} has also \texttt{model}, \texttt{worst\_step\_lower\_confidence\_bound} (the one-sided Clopper--Pearson lower bound of the worst day), \texttt{epsilon\_met} (the observed failure rate of the worst day is at most $\varepsilon_{i\ell}$) and \texttt{epsilon\_exceeded\_with\_confidence} (the lower bound is above $\varepsilon_{i\ell}$). With \texttt{check\_epsilon}, \texttt{valid} is false if some cell exceeds $\varepsilon$ with confidence, or the schedule target of the Gamma validator is not met. The validator of the Gamma model has the same report as before (no keys \texttt{model}, \texttt{epsilon\_met}, \texttt{epsilon\_exceeded\_with\_confidence}, \texttt{worst\_step\_lower\_confidence\_bound}).
+
 \subsubsection{Dispatcher}
 
 Runs the validators that \texttt{mode} selects.
@@ -3143,7 +3336,7 @@ Runs the validators that \texttt{mode} selects.
 validate_gamma_schedule(cfg, result, *, mode=None, repetitions=None,
     random_seed=None, maximum_schedule_failure_rate=None,
     confidence_level=None, batch_size=None, tolerance=None,
-    raise_on_failure=False) -> dict
+    raise_on_failure=False, polish=True) -> dict
 validate_gamma_schedule_files(input_path, result_path, report_path=None,
                               **kwargs) -> dict
 \end{lstlisting}
@@ -3157,7 +3350,7 @@ validate_gamma_schedule_files(input_path, result_path, report_path=None,
 \begin{itemize}[nosep]
   \item \textbf{None rule.} An argument that is \texttt{None} takes the value of the key of the same name in the input block \texttt{validation} (Section~\ref{sec:run_options}), otherwise its default; for \texttt{tolerance} the default is the resolution of Section~\ref{sec:validation_tolerance}. A key of the block whose value is \texttt{null} counts as absent. The direct call of a validator function does not read the block.
   \item \textbf{Default.} The default of \texttt{mode} is \texttt{"deterministic"}.
-  \item \textbf{Reports.} In mode \texttt{"deterministic"} the report is the replay report with the key \texttt{mode}. In mode \texttt{"stochastic"} it is the Monte Carlo report. In mode \texttt{"both"} it also has the keys \texttt{validator} (``Gamma replay and Monte Carlo validators'') and \texttt{mode}. The validators run without raising; \texttt{raise\_on\_failure} applies to the report of the dispatcher.
+  \item \textbf{Reports.} In mode \texttt{"deterministic"} the report is the replay report with the key \texttt{mode}. In mode \texttt{"stochastic"} it is the Monte Carlo report. In mode \texttt{"both"} it also has the keys \texttt{validator} (``Gamma replay and Monte Carlo validators'') and \texttt{mode}. The argument \texttt{polish} goes to the replay validator. The validators run without raising; \texttt{raise\_on\_failure} applies to the report of the dispatcher.
 \end{itemize}
 
 \blockhead{Errors}
@@ -3173,7 +3366,7 @@ The formats are YAML (\texttt{.yaml}, \texttt{.yml}), JSON (\texttt{.json}) and 
 One reader serves every function that takes an input path.
 \begin{itemize}[leftmargin=1.5em]
   \item A file holds one mapping from the keys of Section~\ref{sec:inputs} to values, with the same keys and meaning in the three formats.
-  \item An array is a nested list in YAML and JSON; the outermost list runs over the first axis of the shape (train, component, mission, day).
+  \item An array is a nested list in YAML and JSON; the outermost list runs over the first axis of the shape (vehicle, component, mission, day).
   \item YAML is read in the safe mode.
   \item A file whose data are not a mapping (for example a list) raises a \texttt{TypeError}.
 \end{itemize}
@@ -3225,7 +3418,7 @@ The table lists the keys that each cell type requires, and the optional keys tha
 
 \subsection{YAML Example (Mixed Models)}\label{sec:schema_example}
 
-Three trains, two missions, two components; the six cells use G, IG, W, Ga, RF with Be and RF with Ch.
+Three vehicles, two missions, two components; the six cells use G, IG, W, Ga, RF with Be and RF with Ch.
 The example passes every check of Section~\ref{sec:consistency_checks}.
 
 \begin{lstlisting}
@@ -3245,7 +3438,7 @@ tau: 1.0
 epsilon: [[0.05, 0.05], [0.05, 0.05], [0.10, 0.10]]
 tangent_ref: 0.4        # tangent cell only
 pwl_points: 6           # pwl cell only
-rho: [0.8, 0.7]         # per component, the same for every train
+rho: [0.8, 0.7]         # per component, the same for every vehicle
 
 mu_0: [[0.12, 0.10], [0.15, 0.08], [0.09, 0.14]]
 v_0: [[0.0004, null], [0.0005, null], [0.0004, null]]
