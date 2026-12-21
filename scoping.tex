@@ -5871,11 +5871,41 @@ So Cantelli, the simplest bound, can compete with Bernstein only for short accum
 \end{itemize}
 
 \paragraph{Simulator check.}
-The simulator of Section~\ref{sec:cs_simulation} validated two depot-rotation schedules: the weekly instance (65 buses, eight lines) and an instance of line 83 alone (14 buses).
-In 1,000 runs, no component passed its risk level in any week (Euler jobs 24871460--96, 14 Dec 2026).
-For the weekly instance, the largest share of failed units was 0.00085 for the battery (level 0.001) and 0.00088 for the inverter (level 0.011).
-These results inherit the limits of the simulator (Section~\ref{sec:cs_calibration}).
-In these runs one day of a bus was one simulated block, with fewer km than a bus of the instance runs (Section~\ref{sec:cs_plausibility}), so their shares of failed units are too low.
+The simulator of Section~\ref{sec:cs_simulation} validated one schedule of each weekly instance: the base instance and the three calibrated instances (Section~\ref{sec:cs_calibration}).
+Each schedule is the depot-rotation start of its instance, with the policy that repairs only where needed and the improvement step (Section~\ref{sec:impl_warm}).
+Each validation has 1,000 runs over 10 operating years (Euler jobs 25531977--80, 21 Dec 2026).
+Table~\ref{tab:cs_validation} gives the result.
+\begin{table}[htbp]
+\centering
+\caption{Validation of the depot-rotation starts by the simulator. Share: the largest share of failed units at the end of a week, over buses and runs. Level: $\varepsilon$, and $\delta + \varepsilon$ for the inverter. Cells above the cap: the cells of the schedule whose state passes the cap of their instance.}
+\label{tab:cs_validation}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedleft\arraybackslash}p{1.2cm}>{\raggedleft\arraybackslash}p{1.6cm}>{\raggedleft\arraybackslash}p{1.6cm}>{\raggedleft\arraybackslash}p{1.6cm}>{\raggedleft\arraybackslash}p{1.6cm}@{}}
+\toprule
+\rowcolor{headgrey}
+\textbf{Component} & \textbf{Level} & \textbf{Base} & \textbf{Mean} & \textbf{Quantile} & \textbf{Worst case} \\
+\midrule
+Battery, share & 0.001 & 0.0019 & 0 & 0 & 0 \\
+Inverter, share & 0.011 & 0.0020 & 0.0031 & 0.0011 & 0.0012 \\
+Steer tires, share & 0.001 & 0.0054 & 0.0018 & 0.0004 & 0.0004 \\
+Drive tires, share & 0.001 & 0.0056 & $<0.0001$ & $<0.0001$ & $<0.0001$ \\
+Battery, cells above the cap & -- & 0 & 26 & 36 & 40 \\
+Steer tires, cells above the cap & -- & 0 & 25 & 65 & 65 \\
+Drive tires, cells above the cap & -- & 0 & 0 & 84 & 89 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+\begin{itemize}
+  \item \textbf{Base instance.} The schedule meets every row of its instance, but the simulated shares exceed the level for the battery, the steer tires and the first drive axle.
+    The generator's increments are below the simulated ones (Section~\ref{sec:cs_plausibility}), so a schedule planned with them is not safe in the simulated operation.
+  \item \textbf{Calibrated instances.} The rotation start visits each bus three times a year, and this does not meet the caps of the calibrated instances.
+    So these schedules break their own rows, and they do not test the method; that test needs a feasible schedule, for example from the solver.
+  \item \textbf{Battery.} No battery fails, even in cells above their cap.
+    In the worst cell (bus 43, mean aggregation), the cap is 28\,\% of~$\tau$ and the model's mean 34\,\%; the simulated median is 33\,\% and the 90\,\% quantile 48\,\% (Euler, plot of the validation, 200 runs).
+    So the calibrated mean matches the simulation, and the cap lies far below the simulated failures: the Gamma model overstates the spread below the threshold (Section~\ref{sec:cs_components}, \emph{Traction battery}): at the model's mean its coefficient of variation is $1/\sqrt{\beta\mu} = 0.49$, against about 0.35 in the simulation (our computation).
+  \item \textbf{Tires.} With the mean aggregation the steer tires exceed their level; with the quantile and the worst case all tires stay below it, although many of their cells are above the cap.
+    These two instances raise the mean increment above the simulated mean (Section~\ref{sec:cs_plausibility}, Table~\ref{tab:cs_cal_output}), so a cell above their cap can still be below the simulated failures.
+\end{itemize}
 
 \subsection{Validation and simulation}
 
