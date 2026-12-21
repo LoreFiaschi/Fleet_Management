@@ -32,12 +32,15 @@ def run_validate(cfg, args):
     n_runs = int(args.runs) if args.runs is not None else int(cfg["n_runs"])
     if n_runs < 1:
         raise SystemExit("Option --runs must be at least 1, got %d." % n_runs)
+    epsilon = args.epsilon if args.epsilon is not None else cfg.get("epsilon")
+    if epsilon is not None and not 0.0 < float(epsilon) < 1.0:
+        raise SystemExit("Option --epsilon must be in (0, 1), got %r." % (epsilon,))
     name = args.name or os.path.splitext(os.path.basename(args.schedule))[0] + ("_" + args.tag if args.tag else "")
     cfg["validation_name"] = name
     if args.lines:
         cfg["schedule_lines"] = [x.strip() for x in args.lines.split(",") if x.strip()]
     from . import montecarlo
-    return montecarlo.run(cfg, args.schedule, args.instance, n_runs, cfg["out_dir"]), validation_dir(cfg, name)
+    return montecarlo.run(cfg, args.schedule, args.instance, n_runs, cfg["out_dir"], epsilon=epsilon), validation_dir(cfg, name)
 
 
 def main(argv=None):
@@ -55,6 +58,9 @@ def main(argv=None):
     p.add_argument("--schedule", default=None, help="validate: the schedule (.npz)")
     p.add_argument("--instance", default=None, help="validate: the instance of the schedule (.h5)")
     p.add_argument("--runs", type=int, default=None, help="validate: repetitions of step 8 (default: n_runs of sim.yaml)")
+    p.add_argument("--epsilon", type=float, default=None,
+                   help="validate: risk level epsilon of the validator, for every kind (default: the epsilon of each "
+                        "cell of the instance; also the key epsilon of sim.yaml)")
     p.add_argument("--lines", default=None, help="validate: line names of the schedule's missions, in order, "
                                                  "separated by commas (default: montecarlo's choice); "
                                                  "calibrate: the lines of the calibration")

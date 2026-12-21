@@ -524,25 +524,50 @@ def split_block(items, vp, t, cfg, temp_c):
     return parts
 
 
+def split_temperature(cfg, t, temps=None):
+    """The weekly temperature (C) at which the blocks of the bus type `t` are split: the one of the 52 weekly
+    temperatures with the largest HVAC power laws.p_hvac(T, name, v_j) of the type on the line (v_j: the line's speed),
+    since the temperature enters the energy of a block only through the HVAC power; the coldest of them on a tie."""
+    temps = [float(x) for x in (laws.read_weekly_temperature() if temps is None else temps)]
+    line = str(cfg.get("line"))
+    v = float(_lines()[line]["v"]) if line in _lines() else None
+    best = None
+    for x in sorted(temps):
+        p = laws.p_hvac(x, t.get("name"), v)
+        if best is None or p > best[0] + 1e-12:
+            best = (p, x)
+    return best[1]
+
+
+def split_temperatures(cfg, types):
+    """Dict type key -> the temperature of `split_temperature`, for the report."""
+    return {laws.type_key(t): split_temperature(cfg, t) for t in types}
+
+
 def compute_splits(cfg, trip_frames, types, temp_c=None):
     """blocks_split.csv rows (SPLIT_COLUMNS) for the bus types: every block of `trip_frames` (dict bus -> list of
-    (departure id, frame), seed 1) split at the coldest weekly temperature (or `temp_c`). A block that needs no cut
-    keeps its name (the bus number); the parts of a cut block are <block>.1, <block>.2, ..."""
-    if temp_c is None:
-        temp_c = float(min(laws.read_weekly_temperature()))
+    (departure id, frame), seed 1) split, for each bus type, at the weekly temperature of its largest HVAC power
+    (`split_temperature`), or at `temp_c` for every type when it is given. A block that needs no cut keeps its name
+    (the bus number); the parts of a cut block are <block>.1, <block>.2, ... The temperature of each type is in
+    ``df.attrs["temp_c"]`` (dict type key -> C)."""
+    chosen = {}
     rows = []
     for t in types:
         key = laws.type_key(t)
         vp = config.vehicle(cfg, key)
+        tc = float(temp_c) if temp_c is not None else split_temperature(cfg, t)
+        chosen[key] = tc
         for bus, items in trip_frames.items():
             items = [(d, f) for d, f in items if f is not None and len(f) > 0]
             if not items:
                 continue
-            parts = split_block(items, vp, t, cfg, temp_c)
+            parts = split_block(items, vp, t, cfg, tc)
             for j, (its, flagged) in enumerate(parts, start=1):
                 rows.append({"type": key, "part": str(bus) if len(parts) == 1 else "%s.%d" % (bus, j), "block": bus,
                              "trips": ";".join(d for d, _ in its), "flag": FLAG_SINGLE if flagged else ""})
-    return pd.DataFrame(rows, columns=SPLIT_COLUMNS)
+    df = pd.DataFrame(rows, columns=SPLIT_COLUMNS)
+    df.attrs["temp_c"] = chosen
+    return df
 
 
 def split_summary(df):
@@ -710,7 +735,8 @@ def run(cfg):
     split_lines = split_summary(pd.read_csv(sp_path, dtype={"part": str, "block": str, "flag": str})) \
         if os.path.isfile(sp_path) else ["blocks_split.csv: none"]
     config.append_report(cfg, "Steps 5 and 6: power, energy, state of charge", [
-        "blocks longer than the range, cut at the coldest weekly temperature with seed 1 (blocks_split.csv):"] + split_lines + [
+        "blocks longer than the range, cut with seed 1 at the weekly temperature of the largest HVAC power of each type (%s) (blocks_split.csv):"
+        % ", ".join("%s %.2f C" % kv for kv in sorted(split_temperatures(cfg, laws.types_for_line(cfg["line"])).items()))] + split_lines + [
         "seeds: %d; blocks (parts) with a series: %d; bus types: %s" % (len(config.seeds(cfg)), n_blocks, ", ".join(sorted(types))),
         "rows of energy.csv: %d (blocks x types x seeds x 52 weeks)" % len(df),
         "depot returns (seed 1, all blocks, first type): %d; seconds above the traction cap (all blocks, types and seeds): %d"

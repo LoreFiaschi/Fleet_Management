@@ -143,6 +143,17 @@ def test_validate_options(stub):
     assert cfg["schedule_lines"] == ["83", "31"] and os.path.normpath(out_dir) == os.path.normpath(str(out))
 
 
+def test_validate_epsilon_option(stub):
+    tmp, out, calls = stub
+    base = ["validate", "--schedule", str(tmp / "plan_a.npz"), "--instance", str(tmp / "inst.h5")]
+    cli.main(base)
+    assert calls[-1][1]["epsilon"] is None
+    cli.main(base + ["--epsilon", "0.02"])
+    assert calls[-1][1]["epsilon"] == 0.02
+    with pytest.raises(SystemExit):
+        cli.main(base + ["--epsilon", "0"])
+
+
 def test_nested_set_of_a_number_and_of_a_list(stub):
     tmp, out, calls = stub
     cli.main(["validate", "--schedule", str(tmp / "plan_a.npz"), "--instance", str(tmp / "inst.h5"),

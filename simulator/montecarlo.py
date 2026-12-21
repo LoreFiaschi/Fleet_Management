@@ -32,16 +32,18 @@ def wilson(k, n, z=Z95):
     return (0.0 if k <= 0 else max(0.0, centre - half)), (1.0 if k >= n else min(1.0, centre + half))
 
 
-def levels(model):
-    """Risk level of each kind: epsilon (battery), delta + epsilon (inverter), epsilon / n_a (one tire)."""
+def levels(model, epsilon=None):
+    """Risk level of each kind: epsilon (battery), delta + epsilon (inverter), epsilon (one tire). epsilon is the
+    validator's own value when given, else the mean epsilon of the cell in the instance."""
     out = []
     for cell in range(5):
-        valid_bus = model.unit_valid[:, fl.UNIT_CELL == cell].any(axis=1)
-        eps = float(np.mean(model.epsilon[valid_bus, cell])) if valid_bus.any() else float("nan")
+        if epsilon is not None:
+            eps = float(epsilon)
+        else:
+            valid_bus = model.unit_valid[:, fl.UNIT_CELL == cell].any(axis=1)
+            eps = float(np.mean(model.epsilon[valid_bus, cell])) if valid_bus.any() else float("nan")
         if cell == fl.INV:
             eps += DELTA_INVERTER
-        elif cell >= fl.STEER:
-            eps /= fl.N_TIRES[cell]
         out.append(eps)
     return out
 
@@ -69,10 +71,10 @@ def simulate(model, n_runs, mc_seed=1, chunk=CHUNK, record_first=True, trace=Non
     return total, first
 
 
-def share_rows(model, res):
+def share_rows(model, res, epsilon=None):
     """Rows (kind, repetition, week, p, low, high, level) of every kind and week of the time line."""
     rep_of, wk_of, _, _ = fl.timeline(model)
-    lev = levels(model)
+    lev = levels(model, epsilon)
     rows = []
     for cell in range(5):
         n = int(res.n_units[cell]) * res.n_runs
@@ -93,10 +95,10 @@ def write_montecarlo_csv(rows, path):
             w.writerow((r[0], r[1], r[2]) + tuple("%.6g" % v for v in r[3:]))
 
 
-def summary(model, res, rows):
+def summary(model, res, rows, epsilon=None):
     """Per kind: the largest p_k (and its week), per repetition the largest p_k, the share with a failure."""
     out = {}
-    lev = levels(model)
+    lev = levels(model, epsilon)
     for cell, kind in enumerate(fl.KINDS):
         mine = [r for r in rows if r[0] == kind]
         if not mine:
@@ -193,8 +195,9 @@ def load_model(cfg, schedule_path, instance_path, out_dir):
     return model, icfg, sched, lines
 
 
-def run(cfg, schedule_path, instance_path, n_runs=None, out_dir=None):
-    """Steps 8 and 9 for a schedule and its instance. Returns the summary dict (see ``summary``)."""
+def run(cfg, schedule_path, instance_path, n_runs=None, out_dir=None, epsilon=None):
+    """Steps 8 and 9 for a schedule and its instance. Returns the summary dict (see ``summary``). epsilon: the
+    validator's own risk level (None: the instance's epsilon of each cell); cfg["epsilon"] is read when it is None."""
     t0 = time.time()
     n_runs = int(n_runs if n_runs is not None else cfg.get("n_runs", 1000))
     mc_seed = int(cfg.get("mc_seed", 1))
@@ -205,9 +208,11 @@ def run(cfg, schedule_path, instance_path, n_runs=None, out_dir=None):
     model, icfg, sched, lines = load_model(cfg, schedule_path, instance_path, out_dir)
     res, first = simulate(model, n_runs, mc_seed)
     fl.write_failures_csv(model, first, os.path.join(folder, "failures.csv"))
-    rows = share_rows(model, res)
+    if epsilon is None and cfg.get("epsilon") is not None:
+        epsilon = float(cfg["epsilon"])
+    rows = share_rows(model, res, epsilon)
     write_montecarlo_csv(rows, os.path.join(folder, "montecarlo.csv"))
-    summ = summary(model, res, rows)
+    summ = summary(model, res, rows, epsilon)
     write_md(model, summ, os.path.join(folder, "montecarlo.md"), n_runs, mc_seed)
     counts = {}
     for nm in model.type_name:
@@ -223,6 +228,8 @@ def run(cfg, schedule_path, instance_path, n_runs=None, out_dir=None):
            "- units per bus: battery 1, inverter 1, steer tires 2, drive tires 4 per drive axle",
            "- planned actions at the start of a week; the week's 7 days follow (a depot week adds the battery's "
            "off-mission law)",
+           "- epsilon of the validator: %s" % ("%.4g (every kind; the inverter adds delta = %.2g)" % (epsilon, DELTA_INVERTER)
+                                               if epsilon is not None else "the instance's epsilon of each cell"),
            "- time: %.1f s" % (time.time() - t0), ""]
     with open(os.path.join(folder, "report.md"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write("\n".join(rep))

@@ -288,7 +288,15 @@ def test_levels():
     mod = make_model(valid_cells=(0, 1, 2))
     lev = mc.levels(mod)
     assert lev[fl.BAT] == pytest.approx(0.01) and lev[fl.INV] == pytest.approx(0.02)
-    assert lev[fl.STEER] == pytest.approx(0.005)                  # epsilon / 2 for one steer tire
+    assert lev[fl.STEER] == pytest.approx(0.01)                   # the instance's epsilon for one steer tire, not epsilon / n_a
+
+
+def test_levels_with_the_validators_own_epsilon():
+    mod = make_model(valid_cells=(0, 1, 2, 3, 4))
+    lev = mc.levels(mod, epsilon=0.03)
+    assert lev[fl.BAT] == pytest.approx(0.03) and lev[fl.INV] == pytest.approx(0.04)     # delta + epsilon
+    assert all(lev[c] == pytest.approx(0.03) for c in (fl.STEER, 3, 4))
+    assert mc.levels(mod)[fl.STEER] == pytest.approx(0.01)
 
 
 # ---------------------------------------------------------------------------
@@ -337,7 +345,7 @@ def test_end_to_end_small_instance(tmp_path):
     assert ((first["p"] >= 0) & (first["p"] <= 1)).all()
     assert (first["ci_low"] <= first["p"]).all() and (first["p"] <= first["ci_high"]).all()
     assert len(first[first["kind"] == "battery"]) == H1 + int(icfg.cycles.max()) * H2
-    assert first.loc[first["kind"] == "tire_steer", "level"].iloc[0] == pytest.approx(0.0005)
+    assert first.loc[first["kind"] == "tire_steer", "level"].iloc[0] == pytest.approx(0.001)
     assert first.loc[first["kind"] == "inverter", "level"].iloc[0] == pytest.approx(0.011)
     fails = pd.read_csv(folder / "failures.csv")
     assert set(fails["record"]) <= {"first_failure", "action", "max_state"}

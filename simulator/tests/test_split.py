@@ -166,3 +166,36 @@ def test_parts_flow_through_steps_5_to_8(tmp_path):
     again = energy.iter_seed_series(dict(cfg, n_seeds=1))
     next(again)
     assert pd.read_csv(d / "blocks_split.csv", dtype=str, keep_default_na=False).equals(sp)
+
+
+# ---- the weekly temperature of the split of each bus type ---------------------------------------------------
+
+MAN = {"name": "MAN Lion's City 18 E", "short": "MAN 18 E", "mass": 10000.0, "e_nom": 1000.0}
+HESS = {"name": "HESS lighTram 10 Plug", "short": "HESS", "mass": 10000.0, "e_nom": 1000.0}
+TEMPS = [-5.0, 0.0, 6.0, 7.0, 9.0, 12.0, 20.0, 0.0]
+
+
+def test_split_temperature_of_a_man_type_is_the_week_of_its_largest_hvac_power():
+    v = float(energy._lines()[CFG["line"]]["v"])
+    t = energy.split_temperature(CFG, MAN, TEMPS)
+    assert t >= laws.HP_T_DIESEL
+    assert t == 7.0 and laws.p_hvac(7.0, MAN["name"], v) == max(laws.p_hvac(x, MAN["name"], v) for x in TEMPS)
+    assert laws.p_hvac(t, MAN["name"], v) > laws.p_hvac(-5.0, MAN["name"], v)
+
+
+def test_split_temperature_of_the_hess_is_the_coldest_week_and_ties_take_the_coldest():
+    assert energy.split_temperature(CFG, HESS, TEMPS) == -5.0
+    assert energy.split_temperature(CFG, HESS, [12.0, 20.0, 10.0, 15.0]) == 10.0         # equal power: the coldest
+    assert energy.split_temperature(CFG, MAN, [-3.0, 0.0]) in (-3.0, 0.0)
+
+
+def test_a_block_that_fits_at_the_coldest_week_is_cut_at_the_chosen_week_of_a_man_type(monkeypatch):
+    monkeypatch.setattr(laws, "read_weekly_temperature", lambda: TEMPS)
+    v = float(energy._lines()[CFG["line"]]["v"])
+    assert laws.p_hvac(7.0, MAN["name"], v) > laws.p_hvac(-5.0, MAN["name"], v)
+    cfg = dict(CFG, vehicles={"MAN_18_E": VP})
+    its = items(5, rows=3500)                                   # 5 trips: fits at -5 C (0.36 kW), not at 7 C (6.24 kW)
+    assert len(energy.split_block(its, VP, MAN, cfg, -5.0)) == 1 and len(energy.split_block(its, VP, MAN, cfg, 7.0)) == 2
+    df = energy.compute_splits(cfg, {1: its}, [MAN])
+    assert df.attrs["temp_c"] == {"MAN_18_E": 7.0} and len(df) > 1
+    assert len(energy.compute_splits(cfg, {1: its}, [MAN], temp_c=-5.0)) == 1       # the override
