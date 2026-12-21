@@ -16,6 +16,7 @@ variables", Annals of the Institute of Statistical Mathematics 37, 541-544
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 
 import numpy as np
@@ -46,13 +47,17 @@ def moschopoulos_tail_probability(
     *,
     tolerance: float = 1e-12,
     max_series_terms: int = 100_000,
+    time_limit: float | None = None,
 ) -> ConvolutionTail:
     """Tail probability of a sum of independent, differently rated Gammas.
 
     The returned interval is ``[estimate, upper_bound]``.  All omitted series
     terms have non-negative mixture weights, so ``estimate + remaining_mass``
     is a rigorous truncation upper bound up to floating-point roundoff.
+    With ``time_limit`` (seconds) the series stops with a ``RuntimeError`` that
+    says "time limit" once it has run that long.
     """
+    started = time.perf_counter()
 
     shape_array, rate_array = _validate_parameters(shapes, rates, threshold)
     if tolerance <= 0.0 or tolerance >= 1.0:
@@ -110,6 +115,11 @@ def moschopoulos_tail_probability(
     zero, one = np.longdouble(0.0), np.longdouble(1.0)
 
     for k in range(1, max_series_terms):
+        if time_limit is not None and k % 64 == 0 and time.perf_counter() - started > time_limit:
+            raise RuntimeError(
+                f"Moschopoulos series did not reach the requested tolerance within the "
+                f"time limit of {time_limit:g} s after {k} terms (did not reach)."
+            )
         index_gamma[k] = np.dot(shapes_ld, np.power(complement, k))
         scaled[k] = np.dot(index_gamma[1:k + 1], scaled[k - 1::-1]) / k
         if scaled[k] > 1e100:
@@ -139,6 +149,40 @@ def moschopoulos_tail_probability(
         "Moschopoulos series did not reach the requested tolerance within "
         f"{max_series_terms} terms; remaining mass={remaining:.3e}."
     )
+
+
+def chernoff_tail_bound(shapes: ArrayLike, rates: ArrayLike, threshold: float) -> float:
+    """Chernoff upper bound of ``Pr(S > threshold)``, ``S`` a sum of independent Gammas.
+
+    ``Pr(S > t) <= inf_{0 < theta < min b_i} exp(-theta t) prod_i (1 - theta / b_i)^(-a_i)``
+    for terms of shape ``a_i`` and rate ``b_i``. In log form
+    ``f(theta) = -theta t - sum_i a_i ln(1 - theta / b_i)`` is convex, with the increasing
+    derivative ``f'(theta) = -t + sum_i a_i / (b_i - theta)``. If ``f'(0) = E S - t >= 0`` the
+    infimum is at ``theta -> 0`` and the bound is 1. Otherwise ``f'`` has one root in
+    ``(0, min b_i)``, found by bisection. Every ``theta`` in the interval gives a valid
+    bound, so the accuracy of the root only affects the tightness. The cost does not depend
+    on the number of repairs: it is linear in the number of terms.
+    """
+    shape_array, rate_array = _validate_parameters(shapes, rates, threshold)
+    if float(np.sum(shape_array / rate_array)) >= threshold:
+        return 1.0
+    b_min = float(np.min(rate_array))
+
+    def derivative(theta: float) -> float:
+        return float(np.sum(shape_array / (rate_array - theta))) - threshold
+
+    low, high = 0.0, b_min
+    for _ in range(200):                      # f' < 0 at low, f' > 0 near b_min
+        mid = 0.5 * (low + high)
+        if mid <= low or mid >= high:
+            break
+        if derivative(mid) < 0.0:
+            low = mid
+        else:
+            high = mid
+    theta = low if low > 0.0 else 0.5 * (low + high)
+    log_bound = -theta * threshold - float(np.sum(shape_array * np.log1p(-theta / rate_array)))
+    return float(min(1.0, np.exp(log_bound)))
 
 
 def _validate_parameters(

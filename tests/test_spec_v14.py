@@ -1,13 +1,13 @@
 """Symmetry-breaking rows (version 1.4 of the specification).
 
 Every expected outcome comes from spec/spec.tex: the subsection "Symmetry-Breaking Rows" (the classes
-of identical trains, ``w_k = T + 1 - k``, ``f_i = sum_k w_k x_{i0k}``, the rows of Eq. a_symmetry), the
+of identical vehicles, ``w_k = T + 1 - k``, ``f_i = sum_k w_k x_{i0k}``, the rows of Eq. a_symmetry), the
 run option ``symmetry_breaking`` and the first paragraph of "Start, Hints and Completion" (the
 relabelling of a warm-start source, the report key ``symmetry_relabelled``).
 
 The classes and the relabelling need no Gurobi. The tests that build or solve a model skip without
 ``gurobipy``; the solving tests also skip on the recording stand-in of the scratchpad.
-Fleet of the inputs: F = 4 trains, M = 1 mission, L = 1 component, H = [1, 2], so T = 3.
+Fleet of the inputs: F = 4 vehicles, M = 1 mission, L = 1 component, H = [1, 2], so T = 3.
 """
 
 import numpy as np
@@ -27,27 +27,27 @@ def _small(**changes):
 # ---------------------------------------------------------------------------
 # Classes (no Gurobi)
 # ---------------------------------------------------------------------------
-def test_identical_trains_form_one_class():
+def test_identical_vehicles_form_one_class():
     cfg = load_config(_small())
     assert cfg.symmetry_classes == [[0, 1, 2, 3]]
     assert symmetry_classes(cfg) == [[0, 1, 2, 3]]
 
 
-def test_a_train_that_differs_in_one_value_of_one_profile_is_not_in_the_class():
+def test_a_vehicle_that_differs_in_one_value_of_one_profile_is_not_in_the_class():
     mu = np.full((4, 1, 1, 2), 0.05)
-    mu[2, 0, 0, 1] = 0.06                           # train 2, last day only
+    mu[2, 0, 0, 1] = 0.06                           # vehicle 2, last day only
     cfg = load_config(_small(mu=mu))
     assert cfg.symmetry_classes == [[0, 1, 3]]
 
 
-def test_a_class_needs_two_trains():
+def test_a_class_needs_two_vehicles():
     mu_0 = np.array([[0.1], [0.2], [0.3], [0.1]])
     assert load_config(_small(mu_0=mu_0)).symmetry_classes == [[0, 3]]
     mu_0 = np.array([[0.1], [0.2], [0.3], [0.4]])
     assert load_config(_small(mu_0=mu_0)).symmetry_classes == []
 
 
-def test_a_flag_and_the_eligibility_separate_trains():
+def test_a_flag_and_the_eligibility_separate_vehicles():
     allow_repair = np.array([[True], [True], [False], [True]])
     assert load_config(_small(allow_repair=allow_repair)).symmetry_classes == [[0, 1, 3]]
     eligible = np.ones((4, 1), dtype=bool)
@@ -57,13 +57,13 @@ def test_a_flag_and_the_eligibility_separate_trains():
 
 def test_nan_equals_nan():
     cfg = load_config(_small())
-    assert np.isnan(cfg.gamma_beta_0).all() and np.isnan(cfg.v_max_user).all()   # NaN at every train
+    assert np.isnan(cfg.gamma_beta_0).all() and np.isnan(cfg.v_max_user).all()   # NaN at every vehicle
     assert cfg.symmetry_classes == [[0, 1, 2, 3]]
     v_max_user = np.array([[np.nan], [0.01], [np.nan], [np.nan]])
     assert load_config(_small(v_max_user=v_max_user)).symmetry_classes == [[0, 2, 3]]
 
 
-def test_two_classes_are_listed_by_their_first_train():
+def test_two_classes_are_listed_by_their_first_vehicle():
     mu_0 = np.array([[0.1], [0.2], [0.1], [0.2]])
     assert load_config(_small(mu_0=mu_0)).symmetry_classes == [[0, 2], [1, 3]]
 
@@ -79,7 +79,7 @@ def test_the_run_option_defaults_to_false_and_is_checked():
 # Relabelling of a source (no Gurobi)
 # ---------------------------------------------------------------------------
 def _source():
-    """T' = 3 days, 4 trains, one mission: train 0 flies every day, trains 1 to 3 stay in the depot."""
+    """T' = 3 days, 4 vehicles, one mission: vehicle 0 serves every day, vehicles 1 to 3 stay in the depot."""
     x = np.zeros((4, 2, 3))
     x[0, 1, :] = 1.0
     x[1:, 0, :] = 1.0
@@ -94,28 +94,28 @@ def _source():
 def test_relabel_sorts_by_f_in_non_increasing_order_and_ties_by_index():
     source = _source()
     out, moved = symmetry_relabel(source, [[0, 1, 2, 3]])
-    # f = 0 for train 0 and f = 3 + 2 + 1 = 6 for trains 1, 2, 3: the order is 1, 2, 3, 0
+    # f = 0 for vehicle 0 and f = 3 + 2 + 1 = 6 for vehicles 1, 2, 3: the order is 1, 2, 3, 0
     assert moved == 4
     assert (out["x"][:3, 0, :] == 1).all() and (out["x"][3, 1, :] == 1).all()
     assert out["x"][0:3, 1, :].sum() == 0
 
 
-def test_relabel_moves_every_array_of_a_train_together():
+def test_relabel_moves_every_array_of_a_vehicle_together():
     source = _source()
     out, _ = symmetry_relabel(source, [[0, 1, 2, 3]])
     order = [1, 2, 3, 0]
     for key in ("x", "m", "r", "r_cycles"):
         assert np.array_equal(out[key], source[key][order])
-    assert out["m"][2, 0, 1] == 1.0 and out["r"][1, 0, 2] == 1.0       # trains 3 and 2 moved
+    assert out["m"][2, 0, 1] == 1.0 and out["r"][1, 0, 2] == 1.0       # vehicles 3 and 2 moved
     assert out["H1"] == 1 and out["H2"] == 2
     assert source["x"][0, 1, 0] == 1.0                                  # the input is unchanged
 
 
-def test_relabel_counts_only_the_trains_that_moved():
+def test_relabel_counts_only_the_vehicles_that_moved():
     x = np.zeros((4, 2, 3))
     x[0, 0, :] = 1.0                                # f = 6
     x[1, 0, 0] = 1.0                                # f = 3
-    x[2, 0, 0] = 1.0                                # f = 3 (tie with train 1: index order)
+    x[2, 0, 0] = 1.0                                # f = 3 (tie with vehicle 1: index order)
     x[3, 1, :] = 1.0                                # f = 0
     source = {"H1": 1, "H2": 2, "x": x}
     out, moved = symmetry_relabel(source, [[0, 1, 2, 3]])
@@ -125,16 +125,16 @@ def test_relabel_counts_only_the_trains_that_moved():
     swapped = {"H1": 1, "H2": 2, "x": x[[0, 2, 1, 3]]}
     assert symmetry_relabel(swapped, [[1, 2]])[1] == 0             # a tie keeps its place
     x2 = x.copy()
-    x2[2, 0, :] = 1.0                               # train 2: f = 6, train 1: f = 3
+    x2[2, 0, :] = 1.0                               # vehicle 2: f = 6, vehicle 1: f = 3
     out, moved = symmetry_relabel({"H1": 1, "H2": 2, "x": x2}, [[1, 2]])
     assert moved == 2
     assert np.array_equal(out["x"][1], x2[2]) and np.array_equal(out["x"][2], x2[1])
 
 
 def _long_source():
-    """T' = 5 days (H1' = 1, H2' = 4), 4 trains, one mission. The model has H = [1, 2], T = 3, so
-    its days 0, 1, 2 read the source days 0, 1, 2. Train 0 is in the depot on the source days 1 and 3,
-    train 1 on the source day 0 only, trains 2 and 3 never."""
+    """T' = 5 days (H1' = 1, H2' = 4), 4 vehicles, one mission. The model has H = [1, 2], T = 3, so
+    its days 0, 1, 2 read the source days 0, 1, 2. Vehicle 0 is in the depot on the source days 1 and 3,
+    vehicle 1 on the source day 0 only, vehicles 2 and 3 never."""
     x = np.zeros((4, 2, 5))
     x[:, 1, :] = 1.0
     for i, days in ((0, (1, 3)), (1, (0,))):
@@ -153,10 +153,10 @@ def test_relabel_computes_f_on_the_days_of_the_model():
     assert np.array_equal(out["x"], source["x"][[1, 0, 2, 3]])
 
 
-def test_relabel_leaves_the_trains_outside_a_class_in_place():
+def test_relabel_leaves_the_vehicles_outside_a_class_in_place():
     source = _source()
     out, moved = symmetry_relabel(source, [[1, 2, 3]])
-    assert moved == 0                                # trains 1, 2, 3 are tied
+    assert moved == 0                                # vehicles 1, 2, 3 are tied
     assert out is source
 
 
@@ -226,10 +226,10 @@ def test_a_warm_start_that_violates_the_order_is_relabelled():
     report = base.apply_binary_warm_start(ctx, _source(), "start")
     assert report["applied"] and report["symmetry_relabelled"] == 4
     ctx.model.update()
-    for k in range(3):                              # the flying train of the source is now train 3
+    for k in range(3):                              # the serving vehicle of the source is now vehicle 3
         assert ctx.x[3, 1, k].Start == 1.0 and ctx.x[0, 0, k].Start == 1.0
         assert ctx.x[0, 1, k].Start == 0.0
-    assert ctx.m_rep[2, 0, 1].Start == 1.0          # the repair of source train 3 sits at index 2
+    assert ctx.m_rep[2, 0, 1].Start == 1.0          # the repair of source vehicle 3 sits at index 2
     ctx.model.dispose()
 
 

@@ -1,4 +1,4 @@
-# Covers: source of the JSON and HDF5 inputs of the end-to-end tests; a Gaussian-only fleet, two trains, one mission, H = [1, 2].
+# Covers: source of the JSON and HDF5 inputs of the end-to-end tests; a Gaussian-only fleet, two vehicles, one mission, H = [1, 2].
 F: 2
 M: 1
 L: 1

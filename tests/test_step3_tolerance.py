@@ -35,6 +35,16 @@ from fleet_management.validation.tolerance import (
 )
 from fleet_management.validation.validator import check_result, validate
 
+# These tests check the saved values as saved. The polish default (``validation/polish.py``)
+# recomputes them, so these functions run with ``polish=False``; ``tests/test_polish.py``
+# tests the polish.
+import functools as _functools
+check_result = _functools.partial(check_result, polish=False)
+validate = _functools.partial(validate, polish=False)
+validate_gamma_replay_schedule = _functools.partial(validate_gamma_replay_schedule, polish=False)
+validate_gamma_tail_bound_schedule = _functools.partial(validate_gamma_tail_bound_schedule, polish=False)
+validate_gamma_schedule = _functools.partial(validate_gamma_schedule, polish=False)
+
 DATA = Path(__file__).parent / "data" / "tools" / "validation"
 DEFAULTS = {"FeasibilityTol": 1e-6, "IntFeasTol": 1e-5}
 STATE_TOL = 1e-6 + 1e-5 * 1.0          # FeasibilityTol + IntFeasTol * M_mu, with M_mu = tau = 1

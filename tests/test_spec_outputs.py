@@ -417,7 +417,7 @@ def test_nan_rules(name, changes):
 
 @pytest.mark.parametrize("name, changes", CASES)
 def test_idle(name, changes):
-    """Spec 1734: idle = x_{i0k} - m - r, and 0 on an idle day of the train."""
+    """Spec 1734: idle = x_{i0k} - m - r, and 0 on an idle day of the vehicle."""
     res, _, data = _solved(name, changes)
     x0 = res["x"][:, 0, :][:, None, :]
     assert _close(res["idle"], x0 - res["m"] - res["r"])

@@ -55,11 +55,11 @@ def make(base, **changes):
 
 
 def hand_schedule():
-    """F = 2 trains, M = 1 mission, L = 1 component, T = 4 days (H = [2, 2]).
+    """F = 2 vehicles, M = 1 mission, L = 1 component, T = 4 days (H = [2, 2]).
 
-    Train 0 (the cell under study): day 1 flies the mission, day 2 repair (depot), day 3 idle,
-    day 4 replacement (depot). Train 1: idle on day 1, flies the mission on days 2, 3, 4.
-    Every mission is flown by exactly one train each day (spec Eq. a_coverage).
+    Vehicle 0 (the cell under study): day 1 serves the mission, day 2 repair (depot), day 3 idle,
+    day 4 replacement (depot). Vehicle 1: idle on day 1, serves the mission on days 2, 3, 4.
+    Every mission is served by exactly one vehicle each day (spec Eq. a_coverage).
     """
     F, M, L, T = 2, 1, 1, 4
     x = np.zeros((F, M + 1, T), dtype=int)
@@ -112,7 +112,7 @@ def test_day_profile_each_key_is_looked_up_on_its_own():
     close(rm.day_profile(cfg, "v")[0, 0, 0], [0.00001, 0.00002, 0.00001, 0.00002])
 
 
-def test_day_profile_per_train_and_mission():
+def test_day_profile_per_vehicle_and_mission():
     # F = 3, L = 1, M = 2, H = [3, 2] (T = 5). value[i, j, h] = 0.01 (1 + 4 i + 2 j + h).
     # Days 1..3 read h = 0,1,0 (wrap with period 2); days 4, 5 read h = 0,1.
     vals = np.array([[[[0.01 * (1 + 4 * i + 2 * j + h) for h in range(2)] for j in range(2)]]
@@ -301,11 +301,11 @@ def test_constants_markov_and_ig_linear_rows():
 # 2. reference_trajectory (spec 829, Eqs. g_map_mu, g_map_v, ig_map, w_map_v, a_anchor)
 # ---------------------------------------------------------------------------
 def test_trajectory_gaussian_ardinf():
-    # Train 0, schedule of hand_schedule(), rho = 0.5, (1-rho)^2 = 0.25.
+    # Vehicle 0, schedule of hand_schedule(), rho = 0.5, (1-rho)^2 = 0.25.
     # mu: 0.1 | day 1 mission: 0.1 + 0.2 = 0.3 | day 2 repair: 0.5 * 0.3 = 0.15 | day 3 idle: 0.15 |
     #     day 4 replacement: mu_new = 0.05.
     # v:  0.0004 | 0.0004 + 0.001 = 0.0014 | 0.25 * 0.0014 = 0.00035 | 0.00035 | v_new = 0.0001.
-    # Train 1 (idle, then mission on days 2-4): mu 0.1, 0.1, 0.3, 0.5, 0.7; v 0.0004, 0.0004, 0.0014, 0.0024, 0.0034.
+    # Vehicle 1 (idle, then mission on days 2-4): mu 0.1, 0.1, 0.3, 0.5, 0.7; v 0.0004, 0.0004, 0.0014, 0.0024, 0.0034.
     x, m, r = hand_schedule()
     t = rm.reference_trajectory(make(G_BASE), x, m, r)
     close(t["mu"][0, 0], [0.1, 0.3, 0.15, 0.15, 0.05])
@@ -328,7 +328,7 @@ def test_trajectory_gaussian_ard1_with_starting_anchors():
     close(t["v"][0, 0], [0.0004, 0.0014, 0.0005, 0.0005, 0.0001])
     close(t["g_mu"][0, 0], [0.05, 0.05, 0.175, 0.175, 0.05])
     close(t["g_v"][0, 0], [0.0002, 0.0002, 0.0005, 0.0005, 0.0001])
-    # train 1 never has an intervention: its anchors stay at the starting anchors
+    # vehicle 1 never has an intervention: its anchors stay at the starting anchors
     close(t["g_mu"][1, 0], [0.05] * 5)
     close(t["g_v"][1, 0], [0.0002] * 5)
     # the anchor after a replacement equals the replacement value
@@ -383,9 +383,9 @@ def test_trajectory_inverse_gaussian_ardinf_and_ard1():
 
 
 def test_trajectory_wiener_ardinf_repair_keeps_the_variance():
-    # sigma = 0.02, sigma^2 = 0.0004 per mission. Train 0: v 0.0004 | day 1 mission: 0.0008 |
+    # sigma = 0.02, sigma^2 = 0.0004 per mission. Vehicle 0: v 0.0004 | day 1 mission: 0.0008 |
     # day 2 repair: kept, 0.0008 | day 3 idle: 0.0008 | day 4 replacement: v_new = 0.0001.
-    # mu as Gaussian ARDINF: 0.1, 0.3, 0.15, 0.15, 0.05. Train 1: v = 0.0004 + 0.0004 n, n missions so far.
+    # mu as Gaussian ARDINF: 0.1, 0.3, 0.15, 0.15, 0.05. Vehicle 1: v = 0.0004 + 0.0004 n, n missions so far.
     x, m, r = hand_schedule()
     t = rm.reference_trajectory(make(W_BASE), x, m, r)
     close(t["mu"][0, 0], [0.1, 0.3, 0.15, 0.15, 0.05])
@@ -406,8 +406,8 @@ def test_trajectory_wiener_ard1_has_a_mean_anchor_and_no_variance_anchor():
 
 
 def test_trajectory_uses_the_phase_lookup_of_the_increments():
-    # H = [2, 2]; mu operating [0.2, 0.3], transitory [0.05, 0.06]; train 1 flies days 2-4.
-    # Train 1 (no intervention): mu_0 0.1; day 2 (k <= H1, transitory index 1): + 0.06 = 0.16;
+    # H = [2, 2]; mu operating [0.2, 0.3], transitory [0.05, 0.06]; vehicle 1 serves days 2-4.
+    # Vehicle 1 (no intervention): mu_0 0.1; day 2 (k <= H1, transitory index 1): + 0.06 = 0.16;
     # day 3 (operating index 0): + 0.2 = 0.36; day 4 (operating index 1): + 0.3 = 0.66. v = 0.
     cfg = make(IG_BASE, mu=[[[0.2, 0.3]]], mu_trans=[[[0.05, 0.06]]])
     x, m, r = hand_schedule()
@@ -586,7 +586,7 @@ def test_linear_form_caps_never_exceed_the_exact_cap():
 # 5. minimal_z, u_value, costs (spec Eq. a_z, c_u, a_daycost, a_phases, a_objective, d_projected)
 # ---------------------------------------------------------------------------
 def test_minimal_z_ardinf():
-    # Train 0 repairs on day 2: z = max(0, rho (mu_1 - 0)) = 0.5 * 0.3 = 0.15. Every other day 0
+    # Vehicle 0 repairs on day 2: z = max(0, rho (mu_1 - 0)) = 0.5 * 0.3 = 0.15. Every other day 0
     # (the replacement day 4 included).
     x, m, r = hand_schedule()
     cfg = make(G_BASE)
@@ -621,8 +621,8 @@ def test_minimal_z_is_nan_where_the_repair_cost_is_zero_and_never_negative():
 
 
 def test_u_value_inf_norm_and_quadratic():
-    # Reference mu, train 0: 0.3, 0.15, 0.15, 0.05; train 1: 0.1, 0.3, 0.5, 0.7 (days 1..4).
-    # inf_norm: max over trains and days of the sum over components (L = 1) = 0.7.
+    # Reference mu, vehicle 0: 0.3, 0.15, 0.15, 0.05; vehicle 1: 0.1, 0.3, 0.5, 0.7 (days 1..4).
+    # inf_norm: max over vehicles and days of the sum over components (L = 1) = 0.7.
     # quadratic: 0.7^2 = 0.49.
     x, m, r = hand_schedule()
     cfg = make(G_BASE)
@@ -633,7 +633,7 @@ def test_u_value_inf_norm_and_quadratic():
 
 
 def test_u_value_sums_over_components():
-    # Two components on one train: mu = 0.3 and 0.4 on a day -> inf_norm sum 0.7, quadratic 0.09 + 0.16 = 0.25.
+    # Two components on one vehicle: mu = 0.3 and 0.4 on a day -> inf_norm sum 0.7, quadratic 0.09 + 0.16 = 0.25.
     cfg = make(dict(G_BASE, model=["gaussian", "gaussian"]), L=2)
     mu = np.zeros((2, 2, 4))
     mu[0, 0, 2], mu[0, 1, 2] = 0.3, 0.4
@@ -653,7 +653,7 @@ def _hand_costs(**changes):
 
 def test_costs_total_mode():
     # C_M = 2, C_R = 10, C_rep = 7, C_D = 3; ARD1 with anchors: z[0, day 2] = 0.125; u = 0.7 (inf_norm).
-    # Depot days: train 0 on days 2 and 4. Day costs (Eq. a_daycost):
+    # Depot days: vehicle 0 on days 2 and 4. Day costs (Eq. a_daycost):
     #   c1 = 0; c2 = 2 + 10 * 0.125 = 3.25; c3 = 0; c4 = 2 + 7 = 9.
     # H1 = H2 = 2: J_init = c1 + c2 = 3.25, J_op = c3 + c4 = 9, J_op/H2 = 4.5.
     # total: 3.25 + 9 + 3 * 0.7 = 14.35.
@@ -748,7 +748,7 @@ def _enum_cfg(L=1, **changes):
 
 
 def test_enumerate_schedules_count_with_and_without_replacement():
-    # F = 2, M = 1, L = 1, T = 2. Per day: 2 choices of the flying train; the other train is idle, in
+    # F = 2, M = 1, L = 1, T = 2. Per day: 2 choices of the serving vehicle; the other vehicle is idle, in
     # the depot without intervention, repaired, or (with replacement) replaced: 4 choices (3 without).
     # With replacement: (2 * 4)^2 = 64 schedules; without: (2 * 3)^2 = 36.
     assert sum(1 for _ in rm.enumerate_schedules(_enum_cfg())) == 64
@@ -775,7 +775,7 @@ def test_enumerate_schedules_satisfy_the_assignment_rows_and_are_distinct():
 
 
 def test_enumerate_schedules_lists_idle_and_depot_without_intervention_apart():
-    # T = 2 schedule where train 1 is idle both days vs one where it is in the depot without
+    # T = 2 schedule where vehicle 1 is idle both days vs one where it is in the depot without
     # intervention both days: both exist and differ only in x[1, 0, :].
     cfg = _enum_cfg()
     found = {"idle": False, "depot": False}
@@ -789,8 +789,8 @@ def test_enumerate_schedules_lists_idle_and_depot_without_intervention_apart():
 
 
 def test_enumerate_schedules_two_missions():
-    # F = 3, M = 2, L = 1, T = 2 (H = [1, 1]): per day, the ordered pairs of distinct flying trains
-    # 3 * 2 = 6, the remaining train has 4 states: 24 per day with replacement, 18 without.
+    # F = 3, M = 2, L = 1, T = 2 (H = [1, 1]): per day, the ordered pairs of distinct serving vehicles
+    # 3 * 2 = 6, the remaining vehicle has 4 states: 24 per day with replacement, 18 without.
     cfg = make(dict(G_BASE, F=3, M=2, H=[1, 1]))
     assert sum(1 for _ in rm.enumerate_schedules(cfg)) == 24 ** 2
 
@@ -828,7 +828,7 @@ RF_TR_ANCHORS = {
     "chernoff": dict(anchor_mu_0=0.05, anchor_K_0=0.25),
 }
 _ALL_QUANTITIES = ("mu", "v", "R", "K")
-# the schedule of hand_schedule() for train 0 (mission, repair, idle, replacement) and train 1 (idle, mission x3)
+# the schedule of hand_schedule() for vehicle 0 (mission, repair, idle, replacement) and vehicle 1 (idle, mission x3)
 MU_0_ARDINF = [0.1, 0.3, 0.15, 0.15, 0.05]
 MU_1 = [0.1, 0.1, 0.3, 0.5, 0.7]
 MU_0_ARD1 = [0.1, 0.3, 0.175, 0.175, 0.05]
@@ -843,15 +843,15 @@ def _trajectory(base, law, anchors):
     return rm.reference_trajectory(make(base, **changes), x, m, r)
 
 
-def _check_quantity(t, q, train0, train1, anchor0=None):
-    """The reference values of ``q`` for the two trains; ``anchor0`` is the anchor of train 0 (ard1) or None."""
-    close(t[q][0, 0], train0)
-    close(t[q][1, 0], train1)
+def _check_quantity(t, q, vehicle0, vehicle1, anchor0=None):
+    """The reference values of ``q`` for the two vehicles; ``anchor0`` is the anchor of vehicle 0 (ard1) or None."""
+    close(t[q][0, 0], vehicle0)
+    close(t[q][1, 0], vehicle1)
     if anchor0 is None:
         assert np.isnan(t["g_" + q]).all(), q
     else:
         close(t["g_" + q][0, 0], anchor0)
-        close(t["g_" + q][1, 0], [anchor0[0]] * 5)       # train 1 has no intervention: the starting anchor stays
+        close(t["g_" + q][1, 0], [anchor0[0]] * 5)       # vehicle 1 has no intervention: the starting anchor stays
 
 
 def _check_untracked(t, tracked):
@@ -862,9 +862,9 @@ def _check_untracked(t, tracked):
 
 # ---------------------------------------------------------------------------
 # 2. reference_trajectory: Gamma and rainflow (spec Eqs. gm_map, rf_*; 1381-1396)
-# Schedule (hand_schedule): train 0 mission (day 1), repair (2), idle (3), replacement (4); train 1 idle
-# on day 1 and flies days 2-4. rho = 0.5, so the factors are 1 - rho = 0.5 and (1-rho)^2 = 0.25.
-# Mean of train 0, ardinf: 0.1 + 0.2 = 0.3; 0.5 * 0.3 = 0.15; 0.15; mu_new = 0.05. Train 1: 0.1 + 0.2 n.
+# Schedule (hand_schedule): vehicle 0 mission (day 1), repair (2), idle (3), replacement (4); vehicle 1 idle
+# on day 1 and serves days 2-4. rho = 0.5, so the factors are 1 - rho = 0.5 and (1-rho)^2 = 0.25.
+# Mean of vehicle 0, ardinf: 0.1 + 0.2 = 0.3; 0.5 * 0.3 = 0.15; 0.15; mu_new = 0.05. Vehicle 1: 0.1 + 0.2 n.
 # Mean, ard1 with anchor_mu_0 = 0.05: day 2 = 0.5 * 0.3 + 0.5 * 0.05 = 0.175, anchor 0.175 from day 2,
 # the replacement sets both to 0.05.
 # ---------------------------------------------------------------------------
@@ -881,8 +881,8 @@ def test_trajectory_mean_only_cells_gamma_and_markov(name):
 
 @pytest.mark.parametrize("bound", ["cantelli", "bernstein"])
 def test_trajectory_rainflow_variance_bounds(bound):
-    # v of train 0, ardinf: 0.004 + 0.01 = 0.014; 0.25 * 0.014 = 0.0035; 0.0035; v_new = 0.001.
-    # Train 1: 0.004, 0.004, 0.014, 0.024, 0.034 (0.01 per mission).
+    # v of vehicle 0, ardinf: 0.004 + 0.01 = 0.014; 0.25 * 0.014 = 0.0035; 0.0035; v_new = 0.001.
+    # Vehicle 1: 0.004, 0.004, 0.014, 0.024, 0.034 (0.01 per mission).
     # ard1, anchor_v_0 = 0.002: day 2 = 0.25 * 0.014 + (1 - 0.25) * 0.002 = 0.0035 + 0.0015 = 0.005;
     # anchors 0.002, 0.002, 0.005, 0.005, 0.001.
     v1 = [0.004, 0.004, 0.014, 0.024, 0.034]
@@ -897,8 +897,8 @@ def test_trajectory_rainflow_variance_bounds(bound):
 
 
 def test_trajectory_rainflow_hoeffding_budget():
-    # delta R = 0.3^2 = 0.09 per mission. R of train 0, ardinf: 0.01 + 0.09 = 0.1; 0.25 * 0.1 = 0.025; 0.025;
-    # R_new = 0.002. Train 1: 0.01, 0.01, 0.1, 0.19, 0.28.
+    # delta R = 0.3^2 = 0.09 per mission. R of vehicle 0, ardinf: 0.01 + 0.09 = 0.1; 0.25 * 0.1 = 0.025; 0.025;
+    # R_new = 0.002. Vehicle 1: 0.01, 0.01, 0.1, 0.19, 0.28.
     # ard1, anchor_R_0 = 0.005: day 2 = 0.25 * 0.1 + 0.75 * 0.005 = 0.025 + 0.00375 = 0.02875;
     # anchors 0.005, 0.005, 0.02875, 0.02875, 0.002.
     r1 = [0.01, 0.01, 0.1, 0.19, 0.28]
@@ -914,7 +914,7 @@ def test_trajectory_rainflow_hoeffding_budget():
 
 def test_trajectory_rainflow_chernoff_quantity_has_factor_one_minus_rho():
     # K: K_0 = 0.5, delta K = 1.0 per mission, factor 1 - rho = 0.5 (not (1-rho)^2), K_new = 0.25.
-    # Train 0, ardinf: 0.5 + 1 = 1.5; 0.5 * 1.5 = 0.75; 0.75; 0.25. Train 1: 0.5, 0.5, 1.5, 2.5, 3.5.
+    # Vehicle 0, ardinf: 0.5 + 1 = 1.5; 0.5 * 1.5 = 0.75; 0.75; 0.25. Vehicle 1: 0.5, 0.5, 1.5, 2.5, 3.5.
     # ard1, anchor_K_0 = 0.25: day 2 = 0.5 * 1.5 + 0.5 * 0.25 = 0.875; anchors 0.25, 0.25, 0.875, 0.875, 0.25.
     k1 = [0.5, 0.5, 1.5, 2.5, 3.5]
     t = _trajectory(RF_TR["chernoff"], "ardinf", {})
@@ -1110,8 +1110,8 @@ def test_gamma_cap_for_eps_at_least_one_half_is_the_supremum_t():
 
 # ---------------------------------------------------------------------------
 # row_violations (spec 698-1625). Hand solution: Gaussian cell, ard1, H = [1, 2] (T = 3), F = 2, M = 1.
-# Day 1: train 0 flies, train 1 is repaired. Day 2: train 1 flies, train 0 is replaced.
-# Day 3: train 0 flies, train 1 is replaced. Inputs as G_BASE with anchor_mu_0 0.05, anchor_v_0 0.0002.
+# Day 1: vehicle 0 serves, vehicle 1 is repaired. Day 2: vehicle 1 serves, vehicle 0 is replaced.
+# Day 3: vehicle 0 serves, vehicle 1 is replaced. Inputs as G_BASE with anchor_mu_0 0.05, anchor_v_0 0.0002.
 # ---------------------------------------------------------------------------
 G_RV = dict(G_BASE, H=[1, 2], repair_model="ard1", **ANCHORS)
 
@@ -1121,9 +1121,9 @@ def rv_schedule():
     x = np.zeros((F, M + 1, T), dtype=int)
     m = np.zeros((F, L, T), dtype=int)
     r = np.zeros((F, L, T), dtype=int)
-    x[0, 1, 0] = 1; x[1, 0, 0] = 1; m[1, 0, 0] = 1       # day 1: train 0 flies, train 1 depot + repair
-    x[1, 1, 1] = 1; x[0, 0, 1] = 1; r[0, 0, 1] = 1       # day 2: train 1 flies, train 0 depot + replacement
-    x[0, 1, 2] = 1; x[1, 0, 2] = 1; r[1, 0, 2] = 1       # day 3: train 0 flies, train 1 depot + replacement
+    x[0, 1, 0] = 1; x[1, 0, 0] = 1; m[1, 0, 0] = 1       # day 1: vehicle 0 serves, vehicle 1 depot + repair
+    x[1, 1, 1] = 1; x[0, 0, 1] = 1; r[0, 0, 1] = 1       # day 2: vehicle 1 serves, vehicle 0 depot + replacement
+    x[0, 1, 2] = 1; x[1, 0, 2] = 1; r[1, 0, 2] = 1       # day 3: vehicle 0 serves, vehicle 1 depot + replacement
     return x, m, r
 
 
@@ -1138,13 +1138,13 @@ def rv_solution(cfg, schedule=None):
 
 
 def test_row_violations_hand_solution_values_and_no_violation():
-    # mu, train 0: 0.1 + 0.2 = 0.3; replaced 0.05; 0.05 + 0.2 = 0.25.
-    # mu, train 1: repair on day 1: 0.5 * 0.1 + 0.5 * 0.05 = 0.075; flies 0.275; replaced 0.05.
-    # v, train 0: 0.0004 + 0.001 = 0.0014; 0.0001; 0.0001 + 0.001 = 0.0011.
-    # v, train 1: repair: 0.25 * 0.0004 + 0.75 * 0.0002 = 0.00025; flies 0.00125; replaced 0.0001.
-    # Anchors mu: train 0: 0.05 (flying keeps it), replaced 0.05, 0.05; train 1: 0.075 after the repair, 0.075, 0.05.
-    # Anchors v: train 0: 0.0002, 0.0001, 0.0001; train 1: 0.00025, 0.00025, 0.0001.
-    # z, train 1 day 1: rho (mu_0 - g_0) = 0.5 (0.1 - 0.05) = 0.025. u = max mu = 0.3 (inf_norm).
+    # mu, vehicle 0: 0.1 + 0.2 = 0.3; replaced 0.05; 0.05 + 0.2 = 0.25.
+    # mu, vehicle 1: repair on day 1: 0.5 * 0.1 + 0.5 * 0.05 = 0.075; serves 0.275; replaced 0.05.
+    # v, vehicle 0: 0.0004 + 0.001 = 0.0014; 0.0001; 0.0001 + 0.001 = 0.0011.
+    # v, vehicle 1: repair: 0.25 * 0.0004 + 0.75 * 0.0002 = 0.00025; serves 0.00125; replaced 0.0001.
+    # Anchors mu: vehicle 0: 0.05 (serving keeps it), replaced 0.05, 0.05; vehicle 1: 0.075 after the repair, 0.075, 0.05.
+    # Anchors v: vehicle 0: 0.0002, 0.0001, 0.0001; vehicle 1: 0.00025, 0.00025, 0.0001.
+    # z, vehicle 1 day 1: rho (mu_0 - g_0) = 0.5 (0.1 - 0.05) = 0.025. u = max mu = 0.3 (inf_norm).
     cfg = make(G_RV)
     sol = rv_solution(cfg)
     close(sol["mu"][0, 0], [0.3, 0.05, 0.25])
@@ -1164,10 +1164,10 @@ def test_row_violations_hand_solution_values_and_no_violation():
     assert rm.row_violations(cfg0, rv_solution(cfg0)) == []
 
 
-def _edit_one_activity(s): s["x"][0, 0, 0] = 1                     # train 0: mission and depot on day 1
+def _edit_one_activity(s): s["x"][0, 0, 0] = 1                     # vehicle 0: mission and depot on day 1
 def _edit_coverage(s): s["x"][1, 1, 1] = 0                         # mission uncovered on day 2
-def _edit_depot(s): s["x"][1, 0, 0] = 0                            # repair of train 1 without a depot day
-def _edit_carry(s): s["mu"][0, 0, 0] = 0.29                        # day 1 flight needs mu >= 0.3
+def _edit_depot(s): s["x"][1, 0, 0] = 0                            # repair of vehicle 1 without a depot day
+def _edit_carry(s): s["mu"][0, 0, 0] = 0.29                        # day 1 service needs mu >= 0.3
 def _edit_repair(s):
     s["mu"][1, 0, 0] = 0.07                                        # repair row needs mu >= 0.075
     s["g_mu"][1, 0, 0:2] = 0.07                                    # anchors follow, so that no anchor row fails
@@ -1216,7 +1216,7 @@ def test_row_violations_amounts_and_one_sided_rows():
     sol = rv_solution(cfg)
     sol["mu"][0, 0, 0] = 0.29
     close(rm.row_violations(cfg, sol)[0].violation, 0.01, abs_=1e-12)       # 0.3 - 0.29
-    # a larger value satisfies every one-sided row of the day (spec 783): mu = 0.31 on day 1 of train 0,
+    # a larger value satisfies every one-sided row of the day (spec 783): mu = 0.31 on day 1 of vehicle 0,
     # with u = 0.31 (the u row) and the loop row 0.25 <= 0.31 holding.
     sol = rv_solution(cfg)
     sol["mu"][0, 0, 0] = 0.31
@@ -1254,9 +1254,9 @@ def test_row_violations_nan_counts_as_a_failure():
 
 
 def test_row_violations_without_replacement_array_and_loop_rows():
-    # allow_replacement false, no 'r' key. Train 0 flies on all 3 days with no intervention: mu = 0.1 + 0.2 n,
-    # v = 0.0004 + 0.001 n, so mu_T = 0.7 > mu_{H1} = 0.3 and v_T = 0.0034 > 0.0014: two loop rows of train 0 fail;
-    # train 1 idles (state constant, rows hold). Reliability holds on all 3 days (slack > 0).
+    # allow_replacement false, no 'r' key. Vehicle 0 serves on all 3 days with no intervention: mu = 0.1 + 0.2 n,
+    # v = 0.0004 + 0.001 n, so mu_T = 0.7 > mu_{H1} = 0.3 and v_T = 0.0034 > 0.0014: two loop rows of vehicle 0 fail;
+    # vehicle 1 idles (state constant, rows hold). Reliability holds on all 3 days (slack > 0).
     cfg = make(dict(G_BASE, H=[1, 2], allow_replacement=False))
     x = np.zeros((2, 2, 3), dtype=int)
     x[0, 1, :] = 1
@@ -1272,14 +1272,14 @@ def test_row_violations_without_replacement_array_and_loop_rows():
 
 def test_row_violations_z_rows_in_mode_operating_average():
     # Eq. a_z is built only on operating days in the mode operating_average (spec 1564-1565). Day 1 (the only
-    # transitory day) has the repair of train 1: z = 0 there breaks the row in mode total and not in the mode.
+    # transitory day) has the repair of vehicle 1: z = 0 there breaks the row in mode total and not in the mode.
     cfg_total = make(G_RV)
     cfg_avg = make(G_RV, objective_mode="operating_average")
     sol = rv_solution(cfg_total)
     sol["z"][1, 0, 0] = 0.0
     assert [(v.row, v.k) for v in rm.row_violations(cfg_total, sol)] == [("z_row", 1)]
     assert rm.row_violations(cfg_avg, sol) == []
-    # z >= 0 is built on the operating days in both modes. Day 3 of train 1 (a replacement): the a_z row there
+    # z >= 0 is built on the operating days in both modes. Day 3 of vehicle 1 (a replacement): the a_z row there
     # is z >= 0.5 (0.275 - 0.075) - 0.5 = -0.4, so z = -0.3 satisfies it and fails only z >= 0.
     sol = rv_solution(cfg_avg)
     sol["z"][1, 0, 2] = -0.3
@@ -1289,7 +1289,7 @@ def test_row_violations_z_rows_in_mode_operating_average():
 # every model, bound and law: the reference trajectory of the hand schedule satisfies every row, and the
 # reliability row is reported when the state is pushed beyond it.
 # Schedule of rv_schedule(): replacement values 0 (not given), so a replaced component restarts at 0 and
-# each loop row holds (train 0: s_T = new + increment <= s_{H1} = s_0 + increment; train 1: s_T = new = 0).
+# each loop row holds (vehicle 0: s_T = new + increment <= s_{H1} = s_0 + increment; vehicle 1: s_T = new = 0).
 _SC = dict(F=2, M=1, H=[1, 2], tau=1.0, rho=0.5, mu_0=0.1, mu=0.2, C_M=1.0, C_R=1.0, C_rep=1.0, C_D=0.0)
 SAFE_CELLS = {
     "G": dict(_SC, model="gaussian", epsilon=0.05, v_0=0.0004, v=0.001),
@@ -1328,7 +1328,7 @@ def test_row_violations_reference_solution_of_every_kind_has_no_violation(kind, 
 def test_repeated_safety_holds_for_a_schedule_whose_loop_rows_hold():
     # The hand schedule of rv_schedule() satisfies the loop rows (the previous tests). Then every repetition of
     # the operating phase is safe (spec 1614-1617): the slack never turns negative over 20 cycles.
-    # The smallest slack is on day 1 of train 0: mu = 0.3, v = 0.0014: f(0.3) - v = 0.49 / kappa_G^2 - 0.0014
+    # The smallest slack is on day 1 of vehicle 0: mu = 0.3, v = 0.0014: f(0.3) - v = 0.49 / kappa_G^2 - 0.0014
     #   = 0.49 * 0.3696115 - 0.0014 = 0.1811096 - 0.0014 = 0.1797096 (every later day has a larger slack).
     x, m, r = rv_schedule()
     for law in ("ardinf", "ard1"):
@@ -1348,10 +1348,10 @@ def test_repeated_safety_holds_for_every_kind_on_the_loop_safe_schedule(kind):
 
 
 def test_repeated_safety_detects_a_schedule_that_breaks_the_loop_rows():
-    # Train 0 flies every day (the loop rows fail, see test_row_violations_without_replacement_array...).
+    # Vehicle 0 serves every day (the loop rows fail, see test_row_violations_without_replacement_array...).
     # After 3 days mu = 0.1 + 0.2 * 3 = 0.7, v = 0.0004 + 0.001 * 3 = 0.0034:
     #   slack = f(0.7) - v = 0.3696115 * 0.09 - 0.0034 = 0.0332650 - 0.0034 = 0.0298650 > 0 (cycles = 0).
-    # With c extra cycles of 2 flying days each, mu = 0.1 + 0.2 (3 + 2c); c = 20: mu = 8.7 and the side row
+    # With c extra cycles of 2 serving days each, mu = 0.1 + 0.2 (3 + 2c); c = 20: mu = 8.7 and the side row
     # mu <= tau has slack 1 - 8.7 = -7.7, the smallest of the rows.
     cfg = make(dict(G_BASE, H=[1, 2], allow_replacement=False))
     x = np.zeros((2, 2, 3), dtype=int)
@@ -1372,10 +1372,10 @@ BEST_BASE = dict(F=2, M=1, H=[1, 2], model="rainflow", bound_method="markov", ta
 
 def test_best_reference_tiny_input_by_hand():
     # Markov cells, tau 1, eps 0.1: the cap is mu <= 0.1. rho = 0.5, mu_0 = 0.04, increment 0.05 on every
-    # mission day, replacement value 0, ardinf. F = 2 trains, M = 1, H = [1, 2] (T = 3), loop row mu_3 <= mu_1.
-    # Let X be the train that flies on day 3 and Y the other one.
-    #  * mu_3(X) >= 0.05 (X flies on day 3), so the loop row needs mu_1(X) >= 0.05 > 0.04: X must fly on day 1
-    #    (mu_1 = 0.09) and cannot fly on day 2 (0.14 > 0.1): Y flies on day 2.
+    # mission day, replacement value 0, ardinf. F = 2 vehicles, M = 1, H = [1, 2] (T = 3), loop row mu_3 <= mu_1.
+    # Let X be the vehicle that serves on day 3 and Y the other one.
+    #  * mu_3(X) >= 0.05 (X serves on day 3), so the loop row needs mu_1(X) >= 0.05 > 0.04: X must serve on day 1
+    #    (mu_1 = 0.09) and cannot serve on day 2 (0.14 > 0.1): Y serves on day 2.
     #  * X on day 2: a repair gives 0.045, then day 3 gives 0.095 > mu_1 = 0.09: the loop row fails; a replacement
     #    gives 0 and 0.05 <= 0.09: X is replaced on day 2.
     #  * Y flew on day 2 and is in the depot on day 3. Without intervention mu_3(Y) = mu_2(Y) > mu_1(Y).
@@ -1388,7 +1388,7 @@ def test_best_reference_tiny_input_by_hand():
     #    + Y depot day 1 without intervention: 8 + 1 = 9;
     #    + Y repaired day 1: z = rho mu_0 = 0.02, 1 + 10 * 0.02 = 1.2: 9.2;
     #    + Y replaced day 1: 1 + 3 = 4: 12.
-    # Two schedules for each of 8, 9, 9.2, 12 (X = train 0 or 1).
+    # Two schedules for each of 8, 9, 9.2, 12 (X = vehicle 0 or 1).
     cfg = make(BEST_BASE)
     best = rm.best_reference(cfg)
     assert best["n_total"] == (2 * 4) ** 3 == 512
@@ -1396,8 +1396,8 @@ def test_best_reference_tiny_input_by_hand():
     close(sorted(best["costs"]), [8.0, 8.0, 9.0, 9.0, 9.2, 9.2, 12.0, 12.0])
     close(best["cost"], 8.0)
     x, m, r = best["schedule"]
-    # the first schedule found with cost 8 has X = train 0: flies days 1 and 3, replaced on day 2; Y = train 1
-    # flies day 2 and is replaced on day 3.
+    # the first schedule found with cost 8 has X = vehicle 0: serves days 1 and 3, replaced on day 2; Y = vehicle 1
+    # serves day 2 and is replaced on day 3.
     assert x[0, 1].tolist() == [1, 0, 1] and x[1, 1].tolist() == [0, 1, 0]
     assert r[0, 0].tolist() == [0, 1, 0] and r[1, 0].tolist() == [0, 0, 1]
     assert x[1, 0].tolist() == [0, 0, 1] and x[0, 0].tolist() == [0, 1, 0]
@@ -1405,9 +1405,9 @@ def test_best_reference_tiny_input_by_hand():
 
 
 def test_best_reference_without_a_feasible_schedule():
-    # H = [1, 1]: the operating phase is the single day 2; the train that flies on it has mu_2 = mu_1 + 0.05
-    # > mu_1 (no intervention on a flying day), so the loop row fails for every schedule: no feasible schedule.
-    # Total schedules: (2 flyers * 4 states of the other train)^2 = 64.
+    # H = [1, 1]: the operating phase is the single day 2; the vehicle that serves on it has mu_2 = mu_1 + 0.05
+    # > mu_1 (no intervention on a serving day), so the loop row fails for every schedule: no feasible schedule.
+    # Total schedules: (2 servers * 4 states of the other vehicle)^2 = 64.
     best = rm.best_reference(make(dict(BEST_BASE, H=[1, 1])))
     assert best["cost"] is None and best["schedule"] is None
     assert best["n_feasible"] == 0 and best["n_total"] == 64
@@ -1416,10 +1416,10 @@ def test_best_reference_without_a_feasible_schedule():
 # ---------------------------------------------------------------------------
 # Task O5: least one-sided solution and best_onesided (spec 780-836, 1602-1617, 1562-1594)
 # ---------------------------------------------------------------------------
-def os_schedule(x_fly, y_fly, x_dep, y_dep, x_rep, y_rep, x_repl, y_repl):
-    """F = 2, M = 1, L = 1, T = 3 schedule. Per train: flies (day vector), depot day, repair, replacement."""
+def os_schedule(x_serve, y_serve, x_dep, y_dep, x_rep, y_rep, x_repl, y_repl):
+    """F = 2, M = 1, L = 1, T = 3 schedule. Per vehicle: serves (day vector), depot day, repair, replacement."""
     x = np.zeros((2, 2, 3), dtype=np.int8)
-    x[0, 1], x[1, 1], x[0, 0], x[1, 0] = x_fly, y_fly, x_dep, y_dep
+    x[0, 1], x[1, 1], x[0, 0], x[1, 0] = x_serve, y_serve, x_dep, y_dep
     m = np.zeros((2, 1, 3), dtype=np.int8)
     r = np.zeros((2, 1, 3), dtype=np.int8)
     m[0, 0], m[1, 0], r[0, 0], r[1, 0] = x_rep, y_rep, x_repl, y_repl
@@ -1428,7 +1428,7 @@ def os_schedule(x_fly, y_fly, x_dep, y_dep, x_rep, y_rep, x_repl, y_repl):
 
 def test_least_solution_rescues_a_schedule_that_breaks_the_loop_row():
     # Markov cells, ardinf, tau 1, eps 0.2 (cap mu <= 0.2), rho 0.5, mu_0 0.04, increment d = 0.05 per mission,
-    # H = [1, 2] (T = 3, H1 = 1). Train X flies days 1 and 3 and is repaired on day 2; train Y flies day 2 and
+    # H = [1, 2] (T = 3, H1 = 1). Vehicle X serves days 1 and 3 and is repaired on day 2; vehicle Y serves day 2 and
     # is repaired on day 3 (Y idle on day 1).
     # Exact trajectory of X: 0.04, 0.09, 0.5 * 0.09 = 0.045, 0.045 + 0.05 = 0.095 > mu_1 = 0.09: the loop row,
     # read with y = mu_1 (the old rule), is broken.
@@ -1478,7 +1478,7 @@ def test_least_solution_rescues_a_schedule_that_breaks_the_loop_row():
 
 
 def test_least_solution_reports_no_solution_when_the_iteration_diverges():
-    # Same cells. X flies days 1 and 3 and makes no intervention on day 2 (Y flies day 2): the operating phase has
+    # Same cells. X serves days 1 and 3 and makes no intervention on day 2 (Y serves day 2): the operating phase has
     # a mission and no intervention, so mu_3 >= mu_1 + 0.05 > mu_1 and the loop row mu_1 >= mu_3 makes the
     # lower bounds climb by 0.05 per pass until they exceed the range: no solution (the schedule is infeasible).
     cfg = make(BEST_BASE, epsilon=0.2)
@@ -1498,7 +1498,7 @@ ARD1_OS = dict(BEST_BASE, epsilon=0.5, repair_model="ard1", mu_0=[[0.08], [0.12]
 def test_least_solution_with_anchors():
     # Markov cells, ard1, eps 0.5 (cap mu <= 0.5), rho 0.5 (a = 0.5), d = 0.05, replacement value 0.10,
     # mu_0 = 0.08 for X and 0.12 for Y, starting anchors g_0 = mu_0, H = [1, 2] (T = 3, H1 = 1).
-    # X: day 1 repair (flying train Y), day 2 flies, day 3 replacement. Y: day 1 flies, day 2 replacement, day 3 flies.
+    # X: day 1 repair (serving vehicle Y), day 2 serves, day 3 replacement. Y: day 1 serves, day 2 replacement, day 3 serves.
     # Exact X: s_1 = 0.5 * 0.08 + 0.5 * 0.08 = 0.08, g_1 = 0.08; s_2 = 0.13, g_2 = 0.08; s_3 = 0.10, g_3 = 0.10.
     # Start rows: y >= s_1 = 0.08, y^g >= g_1 = 0.08. Loop rows: y >= s_3 = 0.10 and y^g >= g_3 = 0.10 (replacement
     # on day 3 sets s_3 = g_3 = 0.10). So y = y^g = 0.10. Day 2 (= H1 + 1) reads y and y^g: s_2 >= y + 0.05 = 0.15
@@ -1521,7 +1521,7 @@ def test_least_solution_with_anchors():
     close(ls["y_mu"], [[0.10], [0.17]], abs_=1e-10)
     close(ls["y_g_mu"], [[0.10], [0.12]], abs_=1e-10)
     close(ls["z"], 0.0, abs_=1e-10)
-    # X repaired on days 1 and 3 and flying on day 2 (a replacement instead of the day-3 repair is not used):
+    # X repaired on days 1 and 3 and serving on day 2 (a replacement instead of the day-3 repair is not used):
     # s_3 >= 0.5 s_2 + 0.5 g_2 = 0.5 (y + 0.05) + 0.5 y^g, y >= s_3 and y^g >= g_3 = s_3, so
     # s_3 >= 0.5 y + 0.5 y^g + 0.025 >= s_3 + 0.025: impossible (the repair cannot lower the state below its
     # anchor, known defect of the ard1 repair, archive/merge-2026/decisions.md): the lower bounds climb by 0.025 per pass
@@ -1551,9 +1551,9 @@ def test_best_onesided_is_at_most_best_reference(name):
 
 def test_best_onesided_tiny_input_by_hand():
     # The input of test_best_reference_tiny_input_by_hand with eps 0.2. Cap mu <= 0.2, ardinf: exact optimum.
-    # X flies on day 3. The loop row, one-sidedly, is satisfiable for X in two ways: flying on day 1 with a repair
+    # X serves on day 3. The loop row, one-sidedly, is satisfiable for X in two ways: serving on day 1 with a repair
     # on day 2 (the fixed point of the previous test, mu_1 = 0.1 <= 0.2) at repair cost 10 * 0.5 * 0.1 = 0.5 plus
-    # one depot day (C_M = 1): 1.5; or a replacement on day 2: 1 + 3 = 4. The other train Y flies day 2 and
+    # one depot day (C_M = 1): 1.5; or a replacement on day 2: 1 + 3 = 4. The other vehicle Y serves day 2 and
     # needs an intervention on day 3: a repair (mu_3 = 0.5 (y + 0.05) <= y, y = 0.05, cost 1 + 10 * 0.5 * 0.1 = 1.5,
     # where mu_2(Y) = y + 0.05 = 0.1) or a replacement (cost 4). Y on day 1: idle (cost 0). Best: 1.5 + 1.5 = 3.0.
     # With the start of the repetition y, day 2 (= H1 + 1) reads y: X idle on day 1 and repaired on day 2 has the
@@ -1568,8 +1568,8 @@ def test_best_onesided_tiny_input_by_hand():
 # Start of the repetition (8 Nov 2026): the variable y, the rows of day H1 + 1 and the loop rows to y
 # ---------------------------------------------------------------------------
 # One mean (Markov cells), ardinf, tau 1, eps 0.5 (cap mu <= 0.5), rho 0.5, mu_0 = 0.1, mission increment 0.2,
-# replacement value 0, H = [1, 2] (T = 3, H1 = 1). Train X (0): replaced on day 1 (depot), flies day 2, repaired on
-# day 3 (depot). Train Y (1): flies day 1, repaired on day 2 (depot), flies day 3.
+# replacement value 0, H = [1, 2] (T = 3, H1 = 1). Vehicle X (0): replaced on day 1 (depot), serves day 2, repaired on
+# day 3 (depot). Vehicle Y (1): serves day 1, repaired on day 2 (depot), serves day 3.
 START_BASE = dict(BEST_BASE, epsilon=0.5, mu_0=0.1, mu=0.2, replacement_mu=0.0, C_R=10.0)
 
 
@@ -1580,7 +1580,7 @@ def start_least():
 
 
 def test_start_of_repetition_hand_case_is_accepted_and_the_old_rule_refuses_it():
-    # Train X: day 1 replacement, so mu_1 = 0 (Eq. a_bigm_repl, an equality). Day 2 (= H1 + 1) a mission and day 3 a
+    # Vehicle X: day 1 replacement, so mu_1 = 0 (Eq. a_bigm_repl, an equality). Day 2 (= H1 + 1) a mission and day 3 a
     # repair: mu_2 >= y + 0.2 and mu_3 >= 0.5 mu_2 (a = 1 - rho = 0.5).
     # Old rule: the loop row is mu_3 <= mu_1 = 0, but mu_3 >= 0.5 (mu_1 + 0.2) = 0.1 > 0: no solution. Checked with
     # a linear program in (mu_1, mu_2, mu_3): infeasible (status 2).
@@ -1589,7 +1589,7 @@ def test_start_of_repetition_hand_case_is_accepted_and_the_old_rule_refuses_it()
     # y_mu = 0.2 and mu = 0 (day 1), 0.4 (day 2, below the cap 0.5), 0.2 (day 3). Checked with a linear program
     # that minimises y: (mu_1, mu_2, mu_3, y) = (0, 0.4, 0.2, 0.2).
     # z on the repair day 3 reads mu_2: 0.5 * 0.4 = 0.2.
-    # Train Y: y >= mu_1 = 0.1 + 0.2 = 0.3; day 2 (repair) reads y: mu_2 >= 0.5 y; day 3 (mission) mu_3 >= mu_2 + 0.2;
+    # Vehicle Y: y >= mu_1 = 0.1 + 0.2 = 0.3; day 2 (repair) reads y: mu_2 >= 0.5 y; day 3 (mission) mu_3 >= mu_2 + 0.2;
     # y >= mu_3: y = 0.5 y + 0.2, y = 0.4 >= 0.3. mu = 0.3, 0.2, 0.4 and y_mu = 0.4. z on the repair day 2 reads y:
     # 0.5 * 0.4 = 0.2 (the old rule reads mu_1 = 0.3: 0.15). u = max mu = 0.4 (inf_norm).
     cfg, x, m, r, ls = start_least()

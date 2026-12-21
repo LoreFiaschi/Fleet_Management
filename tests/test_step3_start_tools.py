@@ -5,9 +5,9 @@ The structural validator (checks ``loop_q``), the Gamma replay validator (field
 has it, and the value on day H1 otherwise. Inputs and results are the hand-written files of
 ``tests/data/tools/validation``, changed in ``tmp_path``. No Gurobi is needed.
 
-Gaussian pair (F = 2, L = 1, H1 = 1, T = 3): ``mu`` of train 0 is 0.3 on day H1 and 0.25 on
-day T; train 1 has 0.05 on day H1 and a replacement on day T. Gamma pair: ``mu`` of train 0
-is 0.15 on day H1 and 0.06 on day T (anchor 0.04 and 0); train 1 has 0.07 and 0 (anchor 0.07
+Gaussian pair (F = 2, L = 1, H1 = 1, T = 3): ``mu`` of vehicle 0 is 0.3 on day H1 and 0.25 on
+day T; vehicle 1 has 0.05 on day H1 and a replacement on day T. Gamma pair: ``mu`` of vehicle 0
+is 0.15 on day H1 and 0.06 on day T (anchor 0.04 and 0); vehicle 1 has 0.07 and 0 (anchor 0.07
 and 0).
 """
 from pathlib import Path
@@ -23,6 +23,14 @@ from fleet_management.degradation_model.gamma_utils.gamma_replay_validator impor
 from fleet_management.solver import read_result
 from fleet_management.validation.dashboard_inspector import loop_table
 from fleet_management.validation.validator import check_result, validate
+
+# These tests check the saved values as saved. The polish default (``validation/polish.py``)
+# recomputes them, so these functions run with ``polish=False``; ``tests/test_polish.py``
+# tests the polish.
+import functools as _functools
+check_result = _functools.partial(check_result, polish=False)
+validate = _functools.partial(validate, polish=False)
+validate_gamma_replay_schedule = _functools.partial(validate_gamma_replay_schedule, polish=False)
 
 VALIDATION = Path(__file__).parent / "data" / "tools" / "validation"
 TOL = 1e-6
@@ -54,7 +62,7 @@ def checks_of(report):
 # ---------------------------------------------------------------------------
 # Structural validator
 # ---------------------------------------------------------------------------
-# Train 1 of the Gaussian pair: mu is 0.05 on day H1 and 0.1 on day T (above day H1).
+# Vehicle 1 of the Gaussian pair: mu is 0.05 on day H1 and 0.1 on day T (above day H1).
 GAUSS_MU = [[[0.3, 0.15, 0.25]], [[0.05, 0.25, 0.1]]]
 
 
@@ -117,7 +125,7 @@ def test_validate_files_use_the_start(tmp_path):
 # ---------------------------------------------------------------------------
 # Gamma replay validator
 # ---------------------------------------------------------------------------
-# Train 1 of the Gamma pair: mu is 0.07 on day H1 and 0.1 on day T (a saved value is an upper
+# Vehicle 1 of the Gamma pair: mu is 0.07 on day H1 and 0.1 on day T (a saved value is an upper
 # bound of the replayed 0, so it is accepted).
 GAMMA_MU = [[[0.15, 0.0, 0.06]], [[0.07, 0.12, 0.1]]]
 GAMMA_Y_G = [[0.04], [0.07]]
@@ -174,14 +182,14 @@ def test_replay_without_start_follows_the_old_rule(tmp_path):
 # ---------------------------------------------------------------------------
 # Dashboard loop table
 # ---------------------------------------------------------------------------
-def row_of(table, train, quantity):
-    return table[(table["train"] == train) & (table["quantity"] == quantity)].iloc[0]
+def row_of(table, vehicle, quantity):
+    return table[(table["vehicle"] == vehicle) & (table["quantity"] == quantity)].iloc[0]
 
 
 def test_loop_table_start_passes_above_day_h1(tmp_path):
     cfg, result, _ = pair(tmp_path, "gaussian", mu=GAUSS_MU, y_mu=[[0.3], [0.12]])
     table = loop_table(cfg, result, TOL)
-    assert list(table.columns) == ["train", "component", "quantity", "value_at_H1", "y",
+    assert list(table.columns) == ["vehicle", "component", "quantity", "value_at_H1", "y",
                                    "value_at_T", "margin_T", "margin_H1", "margin", "holds"]
     row = row_of(table, 2, "mu")
     assert row["value_at_H1"] == pytest.approx(0.05) and row["y"] == pytest.approx(0.12)

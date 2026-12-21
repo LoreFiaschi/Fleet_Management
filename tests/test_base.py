@@ -9,9 +9,9 @@ builders (``_MeanVarianceBuilder``, ``_WienerLikeBuilder``, ``_RowOnlyBuilder``)
 combine the helpers of ``base`` the way a real builder does. They are registered
 under the model name ``gaussian``.
 
-The reference case is worked by hand: two trains, one mission, one component,
-horizon ``H1 = H2 = 2``. Train 0 flies, is repaired, flies and is replaced.
-Train 1 flies on days 2 and 4 and adds no degradation.
+The reference case is worked by hand: two vehicles, one mission, one component,
+horizon ``H1 = H2 = 2``. Vehicle 0 serves, is repaired, serves and is replaced.
+Vehicle 1 serves on days 2 and 4 and adds no degradation.
 """
 
 import math
@@ -515,9 +515,9 @@ def test_anchor_variables_only_under_ard1(monkeypatch, repair, count):
 # ---------------------------------------------------------------------------
 # Dynamics, anchors and repair cost on the hand-worked case
 # ---------------------------------------------------------------------------
-# Day maps of train 0 (mission, repair, mission, replacement). Train 1 flies with
+# Day maps of vehicle 0 (mission, repair, mission, replacement). Vehicle 1 serves with
 # zero increments: mu = 0.2, g_mu = 0.2, v = 0, g_v = 0 and z = 0 on every day.
-_TRAIN_0 = {
+_VEHICLE_0 = {
     ("ard1", "mu"): [0.5, 0.35, 0.65, 0.1],
     ("ardinf", "mu"): [0.5, 0.25, 0.55, 0.1],
     ("ard1", "g_mu"): [0.2, 0.35, 0.35, 0.1],
@@ -531,19 +531,19 @@ _V = {
 }
 
 
-def _both_trains(train_0, train_1: float) -> np.ndarray:
-    """The expected ``(F, T)`` array: the day map of train 0, a constant for train 1."""
-    return np.array([train_0, [train_1] * len(train_0)])
+def _both_vehicles(vehicle_0, vehicle_1: float) -> np.ndarray:
+    """The expected ``(F, T)`` array: the day map of vehicle 0, a constant for vehicle 1."""
+    return np.array([vehicle_0, [vehicle_1] * len(vehicle_0)])
 
 
 def _assert_mean_trajectory(out: dict, repair: str) -> None:
     """The mean, its anchor and the repair cost of the hand-worked case."""
-    mu = _both_trains(_TRAIN_0[repair, "mu"], 0.2)
-    z = _both_trains(_TRAIN_0[repair, "z"], 0.0)
+    mu = _both_vehicles(_VEHICLE_0[repair, "mu"], 0.2)
+    z = _both_vehicles(_VEHICLE_0[repair, "z"], 0.0)
     np.testing.assert_allclose(out["mu"][:, 0], mu, atol=1e-6)
     np.testing.assert_allclose(out["z"][:, 0], z, atol=1e-6)
     if repair == "ard1":
-        g_mu = _both_trains(_TRAIN_0["ard1", "g_mu"], 0.2)
+        g_mu = _both_vehicles(_VEHICLE_0["ard1", "g_mu"], 0.2)
         np.testing.assert_allclose(out["g_mu"][:, 0], g_mu, atol=1e-6)
     else:
         assert np.isnan(out["g_mu"]).all()
@@ -566,10 +566,10 @@ def test_dynamics_reproduce_the_hand_case(monkeypatch, encoding, repair):
     assert out["status"] == "optimal"
     _assert_mean_trajectory(out, repair)
     np.testing.assert_allclose(
-        out["v"][:, 0], _both_trains(_V["gaussian"], 0.0), atol=1e-6
+        out["v"][:, 0], _both_vehicles(_V["gaussian"], 0.0), atol=1e-6
     )
     if repair == "ard1":
-        g_v = _both_trains(_TRAIN_0["ard1", "g_v"], 0.0)
+        g_v = _both_vehicles(_VEHICLE_0["ard1", "g_v"], 0.0)
         np.testing.assert_allclose(out["g_v"][:, 0], g_v, atol=1e-6)
     else:
         assert np.isnan(out["g_v"]).all()
@@ -585,7 +585,7 @@ def test_wiener_variance_is_kept_by_a_repair(monkeypatch, encoding, repair):
 
     assert out["status"] == "optimal"
     np.testing.assert_allclose(
-        out["v"][:, 0], _both_trains(_V["wiener"], 0.0), atol=1e-6
+        out["v"][:, 0], _both_vehicles(_V["wiener"], 0.0), atol=1e-6
     )
     assert np.isnan(out["g_v"]).all()
     _assert_mean_trajectory(out, repair)

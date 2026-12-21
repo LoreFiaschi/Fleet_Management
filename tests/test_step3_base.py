@@ -257,7 +257,7 @@ def test_failing_iis_gives_status_error(monkeypatch):
             self._log.append(clone)
             return clone
 
-    # x = 0 fixes every binary x to 0, so no train flies the mission: the completion is infeasible
+    # x = 0 fixes every binary x to 0, so no vehicle serves the mission: the completion is infeasible
     data = _read(WARM)
     copies = []
     original = base.build_fleet

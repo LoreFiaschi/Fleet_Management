@@ -20,6 +20,12 @@ from fleet_management.degradation_model.gamma_utils.gamma_stochastic_validator i
     _settings,
     validate_gamma_stochastic_schedule,
 )
+
+# These tests check the saved values as saved. The polish default (``validation/polish.py``)
+# recomputes them, so these functions run with ``polish=False``; ``tests/test_polish.py``
+# tests the polish.
+import functools as _functools
+validate_gamma_replay_schedule = _functools.partial(validate_gamma_replay_schedule, polish=False)
 from fleet_management.solver import read_result
 
 DATA = Path(__file__).parent / "data" / "tools"

@@ -1,4 +1,4 @@
-# Gaussian, H = [1, 1]: the train that flies on day 2 cannot satisfy the loop row; no feasible schedule.
+# Gaussian, H = [1, 1]: the vehicle that serves on day 2 cannot satisfy the loop row; no feasible schedule.
 F: 2
 M: 1
 H: [1, 1]

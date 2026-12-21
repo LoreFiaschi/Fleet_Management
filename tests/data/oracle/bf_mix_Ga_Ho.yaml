@@ -1,4 +1,4 @@
-# Two components per train: Gamma ard1 and rainflow Hoeffding ardinf; H = [1, 2].
+# Two components per vehicle: Gamma ard1 and rainflow Hoeffding ardinf; H = [1, 2].
 F: 2
 M: 1
 H: [1, 2]

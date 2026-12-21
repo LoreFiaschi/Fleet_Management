@@ -54,16 +54,16 @@ def _sigma(k, H1, H2, H1s, H2s):
     return H1s + 1 + (max(0, k - H1 - 1) % H2s)
 
 
-def _schedule(F, M, L, T, flights, depots=(), repairs=(), replacements=()):
+def _schedule(F, M, L, T, served, depots=(), repairs=(), replacements=()):
     """Arrays x (F, M+1, T), m, r (F, L, T) from a hand description, all indices 1-based.
 
-    flights: {day: {mission: train}}; depots: [(train, day)]; repairs, replacements:
-    [(train, component, day)].
+    served: {day: {mission: vehicle}}; depots: [(vehicle, day)]; repairs, replacements:
+    [(vehicle, component, day)].
     """
     x = np.zeros((F, M + 1, T), dtype=int)
     m = np.zeros((F, L, T), dtype=int)
     r = np.zeros((F, L, T), dtype=int)
-    for k, missions in flights.items():
+    for k, missions in served.items():
         for j, i in missions.items():
             x[i - 1, j, k - 1] = 1
     for i, k in depots:
@@ -76,18 +76,18 @@ def _schedule(F, M, L, T, flights, depots=(), repairs=(), replacements=()):
 
 
 # Source of the day-mapping tests, case 1: F' = 3, M' = 1, L' = 1, H1' = 1, H2' = 2 (T' = 3).
-# Train 3 does not exist in the target (F = 2): its entries must be ignored.
+# Vehicle 3 does not exist in the target (F = 2): its entries must be ignored.
 def _source_case1():
     x = np.zeros((3, 2, 3), dtype=int)
-    x[0, 1, 0] = 1                        # source day 1: train 1 flies
-    x[1, 1, 1] = 1; x[0, 0, 1] = 1        # source day 2: train 2 flies, train 1 in the depot
-    x[0, 1, 2] = 1; x[1, 0, 2] = 1        # source day 3: train 1 flies, train 2 in the depot
-    x[2, 0, 0] = 1                        # train 3: ignored
+    x[0, 1, 0] = 1                        # source day 1: vehicle 1 serves
+    x[1, 1, 1] = 1; x[0, 0, 1] = 1        # source day 2: vehicle 2 serves, vehicle 1 in the depot
+    x[0, 1, 2] = 1; x[1, 0, 2] = 1        # source day 3: vehicle 1 serves, vehicle 2 in the depot
+    x[2, 0, 0] = 1                        # vehicle 3: ignored
     m = np.zeros((3, 1, 3), dtype=int)
-    m[0, 0, 1] = 1                        # train 1 repaired on source day 2
-    m[2, 0, 0] = 1                        # train 3: ignored
+    m[0, 0, 1] = 1                        # vehicle 1 repaired on source day 2
+    m[2, 0, 0] = 1                        # vehicle 3: ignored
     r = np.zeros((3, 1, 3), dtype=int)
-    r[1, 0, 2] = 1                        # train 2 replaced on source day 3
+    r[1, 0, 2] = 1                        # vehicle 2 replaced on source day 3
     return {"H1": 1, "H2": 2, "x": x, "m": m, "r": r}
 
 
@@ -95,14 +95,14 @@ def _source_case1():
 # in the target (L = 1): its entries must be ignored.
 def _source_case2():
     x = np.zeros((2, 2, 5), dtype=int)
-    x[0, 1, 0] = 1                        # source day 1: train 1 flies
-    x[1, 1, 1] = 1                        # day 2: train 2 flies
-    x[0, 1, 2] = 1; x[1, 0, 2] = 1        # day 3: train 1 flies, train 2 in the depot (never mapped)
-    x[1, 1, 3] = 1; x[0, 0, 3] = 1        # day 4: train 2 flies, train 1 in the depot
-    x[0, 1, 4] = 1; x[1, 0, 4] = 1        # day 5: train 1 flies, train 2 in the depot
+    x[0, 1, 0] = 1                        # source day 1: vehicle 1 serves
+    x[1, 1, 1] = 1                        # day 2: vehicle 2 serves
+    x[0, 1, 2] = 1; x[1, 0, 2] = 1        # day 3: vehicle 1 serves, vehicle 2 in the depot (never mapped)
+    x[1, 1, 3] = 1; x[0, 0, 3] = 1        # day 4: vehicle 2 serves, vehicle 1 in the depot
+    x[0, 1, 4] = 1; x[1, 0, 4] = 1        # day 5: vehicle 1 serves, vehicle 2 in the depot
     m = np.zeros((2, 2, 5), dtype=int)
-    m[0, 0, 3] = 1                        # train 1, component 1 repaired on source day 4
-    m[1, 0, 4] = 1                        # train 2, component 1 repaired on source day 5
+    m[0, 0, 3] = 1                        # vehicle 1, component 1 repaired on source day 4
+    m[1, 0, 4] = 1                        # vehicle 2, component 1 repaired on source day 5
     m[0, 1, 0] = 1                        # component 2: ignored
     r = np.zeros((2, 2, 5), dtype=int)
     r[1, 0, 2] = 1                        # replacement on source day 3, which no target day uses
@@ -242,10 +242,10 @@ def test_day_map_short_source_and_larger_fleet(tmp_path):
     """Source (H1', H2') = (1, 2) with F' = 3 > F: x, m, r mapped by sigma = [1, 2, 2, 3, 2] (spec 2140-2154).
 
     Target days 1..5 take source days 1, 2, 2, 3, 2:
-      day 1 = source 1: train 1 flies;
-      days 2, 3, 5 = source 2: train 2 flies, train 1 in the depot with a repair;
-      day 4 = source 3: train 1 flies, train 2 in the depot with a replacement.
-    Train 3 of the source has no counterpart.  Values: x 2*2*5 = 20, m 10, r 10 = 40.
+      day 1 = source 1: vehicle 1 serves;
+      days 2, 3, 5 = source 2: vehicle 2 serves, vehicle 1 in the depot with a repair;
+      day 4 = source 3: vehicle 1 serves, vehicle 2 in the depot with a replacement.
+    Vehicle 3 of the source has no counterpart.  Values: x 2*2*5 = 20, m 10, r 10 = 40.
     """
     expected = _schedule(2, 1, 1, 5, {1: {1: 1}, 2: {1: 2}, 3: {1: 2}, 4: {1: 1}, 5: {1: 2}},
                          depots=[(1, 2), (1, 3), (2, 4), (1, 5)],
@@ -257,9 +257,9 @@ def test_day_map_short_source_and_larger_fleet(tmp_path):
 def test_day_map_long_source_and_more_components(tmp_path):
     """Source (3, 2) with L' = 2 > L: sigma = [1, 2, 4, 5, 4]; component 2 of the source is ignored (spec 2133, 2140-2154).
 
-    Day 1 = source 1: train 1 flies.  Day 2 = source 2: train 2 flies.
-    Days 3, 5 = source 4: train 2 flies, train 1 in the depot, repair of train 1.
-    Day 4 = source 5: train 1 flies, train 2 in the depot, repair of train 2.
+    Day 1 = source 1: vehicle 1 serves.  Day 2 = source 2: vehicle 2 serves.
+    Days 3, 5 = source 4: vehicle 2 serves, vehicle 1 in the depot, repair of vehicle 1.
+    Day 4 = source 5: vehicle 1 serves, vehicle 2 in the depot, repair of vehicle 2.
     The replacement of source day 3 is used by no target day: r is zero.  Values 40.
     """
     expected = _schedule(2, 1, 1, 5, {1: {1: 1}, 2: {1: 2}, 3: {1: 2}, 4: {1: 1}, 5: {1: 2}},
@@ -503,11 +503,11 @@ def _greedy(name, **kwargs):
     return build_greedy_warm_start(cfg, **kwargs)
 
 
-def _check_greedy(name, F, M, L, H1, H2, flights, depots=(), repairs=(), replacements=(),
+def _check_greedy(name, F, M, L, H1, H2, served, depots=(), repairs=(), replacements=(),
                   order=None, failures=0, excess=0.0, proxy=None, **kwargs):
     """Run the heuristic on a hand input and compare the schedule and the report with the hand values."""
     T = H1 + H2
-    x, m, r = _schedule(F, M, L, T, flights, depots, repairs, replacements)
+    x, m, r = _schedule(F, M, L, T, served, depots, repairs, replacements)
     source, report = _greedy(name, **kwargs)
     # keys and plain values of the source (spec 2227-2232)
     assert set(source) == SOURCE_KEYS
@@ -543,23 +543,23 @@ def _check_greedy(name, F, M, L, H1, H2, flights, depots=(), repairs=(), replace
 
 # ---- construction pass --------------------------------------------------------------------
 def test_greedy_construction_repairs_above_trigger():
-    """greedy_A, repair_trigger 0.45: mission order, train choice and repairs by hand (spec 2237-2243).
+    """greedy_A, repair_trigger 0.45: mission order, vehicle choice and repairs by hand (spec 2237-2243).
 
     F = 3, M = 2, L = 1, H = [2, 1], tau = 1, rho = 0.5, state mu_0 = (0.1, 0.2, 0.0).
-    Increments (all trains): day 1 j1 0.30, j2 0.50; day 2 j1 0.10, j2 0.20; day 3 zero.
+    Increments (all vehicles): day 1 j1 0.30, j2 0.50; day 2 j1 0.10, j2 0.20; day 3 zero.
     Day 1: order by the largest increment: j2 (0.50), j1 (0.30) -> [2, 1].
-      j2: keys 0.6, 0.7, 0.5 -> train 3 (state 0.5); j1: trains 1, 2: 0.4, 0.5 -> train 1 (0.4).
-      Train 2 idle with 0.2 <= 0.45: no repair.  State (0.4, 0.2, 0.5).
-    Day 2: [2, 1]; j2: 0.6, 0.4, 0.7 -> train 2 (0.4); j1: trains 1, 3: 0.5, 0.6 -> train 1 (0.5).
-      Train 3 idle with 0.5 > 0.45: depot and repair, state 0.25.  State (0.5, 0.4, 0.25).
+      j2: keys 0.6, 0.7, 0.5 -> vehicle 3 (state 0.5); j1: vehicles 1, 2: 0.4, 0.5 -> vehicle 1 (0.4).
+      Vehicle 2 idle with 0.2 <= 0.45: no repair.  State (0.4, 0.2, 0.5).
+    Day 2: [2, 1]; j2: 0.6, 0.4, 0.7 -> vehicle 2 (0.4); j1: vehicles 1, 3: 0.5, 0.6 -> vehicle 1 (0.5).
+      Vehicle 3 idle with 0.5 > 0.45: depot and repair, state 0.25.  State (0.5, 0.4, 0.25).
     Day 3 (increments 0, tie of missions -> larger j first, [2, 1]):
-      j2 -> smallest state: train 3 (0.25); j1 -> trains 1, 2 (0.5, 0.4): train 2.
-      Train 1 idle with 0.5 > 0.45: depot and repair.
+      j2 -> smallest state: vehicle 3 (0.25); j1 -> vehicles 1, 2 (0.5, 0.4): vehicle 2.
+      Vehicle 1 idle with 0.5 > 0.45: depot and repair.
     Loop pass: no cell has an excess (the means end at or below their day-H1 values).
     Proxy ratio: the largest state is 0.5.
     """
     _check_greedy("greedy_A.yaml", 3, 2, 1, 2, 1,
-                  flights={1: {2: 3, 1: 1}, 2: {2: 2, 1: 1}, 3: {2: 3, 1: 2}},
+                  served={1: {2: 3, 1: 1}, 2: {2: 2, 1: 1}, 3: {2: 3, 1: 2}},
                   depots=[(3, 2), (1, 3)], repairs=[(3, 1, 2), (1, 1, 3)],
                   order=[[2, 1], [2, 1], [2, 1]], proxy=0.5, repair_trigger=0.45)
 
@@ -568,38 +568,38 @@ def test_greedy_default_trigger_is_070():
     """greedy_A with the default trigger 0.70: no state exceeds 0.7, so no repair; the same assignments otherwise.
 
     Days 1 and 2 as in the test above.  State after day 2: (0.5, 0.4, 0.5).  Day 3 (zero
-    increments, [2, 1]): j2 -> smallest state: train 2 (0.4); j1 -> trains 1, 3 tie (0.5, 0.5):
-    smaller i, train 1.  Train 3 idle with 0.5 <= 0.7.
+    increments, [2, 1]): j2 -> smallest state: vehicle 2 (0.4); j1 -> vehicles 1, 3 tie (0.5, 0.5):
+    smaller i, vehicle 1.  Vehicle 3 idle with 0.5 <= 0.7.
     """
     _check_greedy("greedy_A.yaml", 3, 2, 1, 2, 1,
-                  flights={1: {2: 3, 1: 1}, 2: {2: 2, 1: 1}, 3: {2: 2, 1: 1}},
+                  served={1: {2: 3, 1: 1}, 2: {2: 2, 1: 1}, 3: {2: 2, 1: 1}},
                   order=[[2, 1], [2, 1], [2, 1]], proxy=0.5)
 
 
-def test_greedy_ties_mission_larger_j_train_smaller_i():
+def test_greedy_ties_mission_larger_j_vehicle_smaller_i():
     """greedy_B: all states 0, both missions with increment 0.2 on day 1 and 0 on day 2 (spec 2237-2239).
 
     F = 3, M = 2, H = [1, 1].  Day 1: mission tie -> [2, 1].  j2: all keys 0.2 -> smallest i,
-    train 1.  j1: trains 2, 3 tie -> train 2.  Train 3 idle.  State (0.2, 0.2, 0).
-    Day 2 (zero increments, tie -> [2, 1]): j2 -> train 3 (key 0); j1 -> trains 1, 2 tie (0.2, 0.2)
-    -> train 1.  Train 2 idle.  No state exceeds 0.7.  Proxy ratio 0.2.
+    vehicle 1.  j1: vehicles 2, 3 tie -> vehicle 2.  Vehicle 3 idle.  State (0.2, 0.2, 0).
+    Day 2 (zero increments, tie -> [2, 1]): j2 -> vehicle 3 (key 0); j1 -> vehicles 1, 2 tie (0.2, 0.2)
+    -> vehicle 1.  Vehicle 2 idle.  No state exceeds 0.7.  Proxy ratio 0.2.
     """
     _check_greedy("greedy_B.yaml", 3, 2, 1, 1, 1,
-                  flights={1: {2: 1, 1: 2}, 2: {2: 3, 1: 1}},
+                  served={1: {2: 1, 1: 2}, 2: {2: 3, 1: 1}},
                   order=[[2, 1], [2, 1]], proxy=0.2)
 
 
-def test_greedy_train_key_is_max_ratio_then_sum():
+def test_greedy_vehicle_key_is_max_ratio_then_sum():
     """greedy_C: two components; the key is (largest ratio, sum of ratios) (spec 2238-2239).
 
-    F = 2, M = 1, L = 2, H = [1, 1].  State train 1 (0.3, 0.3), train 2 (0.3, 0.0); increment
-    (0.1, 0.1) on day 1.  Keys: train 1 (0.4, 0.8); train 2 (0.4, 0.5).  The largest ratios tie;
-    the sum decides: train 2 flies (state (0.4, 0.1)); train 1 idle.
-    Day 2 (zero increments): train 1 key (0.3, 0.6), train 2 key (0.4, 0.5): train 1 flies.
+    F = 2, M = 1, L = 2, H = [1, 1].  State vehicle 1 (0.3, 0.3), vehicle 2 (0.3, 0.0); increment
+    (0.1, 0.1) on day 1.  Keys: vehicle 1 (0.4, 0.8); vehicle 2 (0.4, 0.5).  The largest ratios tie;
+    the sum decides: vehicle 2 serves (state (0.4, 0.1)); vehicle 1 idle.
+    Day 2 (zero increments): vehicle 1 key (0.3, 0.6), vehicle 2 key (0.4, 0.5): vehicle 1 serves.
     Proxy ratio 0.4.
     """
     _check_greedy("greedy_C.yaml", 2, 1, 2, 1, 1,
-                  flights={1: {1: 2}, 2: {1: 1}}, order=[[1], [1]], proxy=0.4)
+                  served={1: {1: 2}, 2: {1: 1}}, order=[[1], [1]], proxy=0.4)
 
 
 def test_greedy_repair_factor_is_one_minus_rho_for_every_law():
@@ -607,41 +607,41 @@ def test_greedy_repair_factor_is_one_minus_rho_for_every_law():
 
     F = 2, M = 1, H = [2, 1], rho = 0.5, state (0.25, 0.25); increments day 1: 0.5, day 2: 0.125,
     day 3: 0.
-    Day 1: keys 0.75, 0.75 tie -> train 1 flies, state 0.75; train 2 idle (0.25).
-    Day 2: keys 0.875, 0.375 -> train 2 flies (0.375); train 1 idle with 0.75 > 0.7: repair,
+    Day 1: keys 0.75, 0.75 tie -> vehicle 1 serves, state 0.75; vehicle 2 idle (0.25).
+    Day 2: keys 0.875, 0.375 -> vehicle 2 serves (0.375); vehicle 1 idle with 0.75 > 0.7: repair,
       state 0.375 (the ard1 law with the anchor 0.25 would give 0.5).
-    Day 3 (zero): keys 0.375, 0.375 tie -> train 1 flies (with 0.5 train 2 would).
-    The true ard1 trajectory has no loop excess: train 1 ends at 0.5 = its value on day 2, the
-    anchor at 0.5 = 0.5; train 2 ends at 0.375 = 0.375.  Proxy ratio 0.75.
+    Day 3 (zero): keys 0.375, 0.375 tie -> vehicle 1 serves (with 0.5 vehicle 2 would).
+    The true ard1 trajectory has no loop excess: vehicle 1 ends at 0.5 = its value on day 2, the
+    anchor at 0.5 = 0.5; vehicle 2 ends at 0.375 = 0.375.  Proxy ratio 0.75.
     """
     _check_greedy("greedy_D.yaml", 2, 1, 1, 2, 1,
-                  flights={1: {1: 1}, 2: {1: 2}, 3: {1: 1}}, depots=[(1, 2)],
+                  served={1: {1: 1}, 2: {1: 2}, 3: {1: 1}}, depots=[(1, 2)],
                   repairs=[(1, 1, 2)], order=[[1], [1], [1]], proxy=0.75)
 
 
 def test_greedy_trigger_is_strict():
     """greedy_D with repair_trigger 0.75: a state equal to r tau is not repaired (spec 2241: "> r tau").
 
-    Day 1: train 1 flies, state 0.75.  Day 2: train 2 flies; train 1 idle with 0.75, not above
-    0.75: idle.  Day 3: keys 0.75 (train 1) and 0.375 (train 2): train 2 flies.  Loop pass:
-    train 1 ends at 0.75 = 0.75 on day 2, no excess.
+    Day 1: vehicle 1 serves, state 0.75.  Day 2: vehicle 2 serves; vehicle 1 idle with 0.75, not above
+    0.75: idle.  Day 3: keys 0.75 (vehicle 1) and 0.375 (vehicle 2): vehicle 2 serves.  Loop pass:
+    vehicle 1 ends at 0.75 = 0.75 on day 2, no excess.
     """
     _check_greedy("greedy_D.yaml", 2, 1, 1, 2, 1,
-                  flights={1: {1: 1}, 2: {1: 2}, 3: {1: 2}}, order=[[1], [1], [1]],
+                  served={1: {1: 1}, 2: {1: 2}, 3: {1: 2}}, order=[[1], [1], [1]],
                   proxy=0.75, repair_trigger=0.75)
 
 
 def test_greedy_repairs_only_the_components_above_the_trigger():
     """greedy_E, repair_trigger 0.5: only the component above r tau is repaired (spec 2241).
 
-    F = 2, M = 1, L = 2, H = [1, 1], rho = 0.5, state train 1 (0.75, 0.25), train 2 (0.25, 0.25),
-    increment (0.125, 0.125) on day 1.  Keys: train 1 (0.875, 1.0), train 2 (0.375, 0.75):
-    train 2 flies.  Train 1 idle: component 1 has 0.75 > 0.5, component 2 has 0.25: depot day,
-    repair of component 1 only.  Day 2 (zero): train 1 (0.375, 0.25) key (0.375, 0.625); train 2
-    (0.375, 0.375) key (0.375, 0.75): train 1 flies.  No loop excess.
+    F = 2, M = 1, L = 2, H = [1, 1], rho = 0.5, state vehicle 1 (0.75, 0.25), vehicle 2 (0.25, 0.25),
+    increment (0.125, 0.125) on day 1.  Keys: vehicle 1 (0.875, 1.0), vehicle 2 (0.375, 0.75):
+    vehicle 2 serves.  Vehicle 1 idle: component 1 has 0.75 > 0.5, component 2 has 0.25: depot day,
+    repair of component 1 only.  Day 2 (zero): vehicle 1 (0.375, 0.25) key (0.375, 0.625); vehicle 2
+    (0.375, 0.375) key (0.375, 0.75): vehicle 1 serves.  No loop excess.
     """
     _check_greedy("greedy_E.yaml", 2, 1, 2, 1, 1,
-                  flights={1: {1: 2}, 2: {1: 1}}, depots=[(1, 1)], repairs=[(1, 1, 1)],
+                  served={1: {1: 2}, 2: {1: 1}}, depots=[(1, 1)], repairs=[(1, 1, 1)],
                   order=[[1], [1]], repair_trigger=0.5)
 
 
@@ -661,16 +661,16 @@ def test_greedy_loop_repair_tie_goes_to_the_later_day():
     """greedy_L1: one repair in the operating phase; two free days give the same excess (spec 2256).
 
     F = 2, M = 1, H = [1, 3], rho = 1, state 0.  Increments: day 1 zero; operating 0.25, 0, 0.
-    Construction: day 1 tie -> train 1; day 2 keys 0.25, 0.25 -> train 1 (state 0.25); days 3, 4
-    (increment 0): train 2 (key 0 < 0.25).  No state above 0.7: no repair.
-    Loop pass, train 1 (flies days 1, 2): means 0, 0.25, 0.25, 0.25; the mean on day 4 exceeds
+    Construction: day 1 tie -> vehicle 1; day 2 keys 0.25, 0.25 -> vehicle 1 (state 0.25); days 3, 4
+    (increment 0): vehicle 2 (key 0 < 0.25).  No state above 0.7: no repair.
+    Loop pass, vehicle 1 (serves days 1, 2): means 0, 0.25, 0.25, 0.25; the mean on day 4 exceeds
     that of day H1 = 1 (0) by 0.25 = the excess.  Free days: 3, 4.  A repair on day 3 or on day 4
     resets the mean to 0 (rho = 1) and gives excess 0.  The tie goes to the later day: day 4.
-    Train 2 flies days 3, 4 with zero increments: no excess.  Excess after the pass 0; the largest
+    Vehicle 2 serves days 3, 4 with zero increments: no excess.  Excess after the pass 0; the largest
     state is 0.25.
     """
     _check_greedy("greedy_L1.yaml", 2, 1, 1, 1, 3,
-                  flights={1: {1: 1}, 2: {1: 1}, 3: {1: 2}, 4: {1: 2}}, depots=[(1, 4)],
+                  served={1: {1: 1}, 2: {1: 1}, 3: {1: 2}, 4: {1: 2}}, depots=[(1, 4)],
                   repairs=[(1, 1, 4)], order=[[1]] * 4, proxy=0.25)
 
 
@@ -679,20 +679,20 @@ def test_greedy_loop_replacement_when_no_repair_helps():
 
     F = 2, M = 1, H = [1, 2], rho = 0.5, state (0.5, 0.25), anchors equal to the state,
     increments 0.125 on day 1 and on both operating days, tau = 1.
-    Construction: day 1 keys 0.625, 0.375 -> train 2; day 2 keys 0.625, 0.5 -> train 2 (0.5);
-    day 3 keys 0.625, 0.625 tie -> train 1.  Idle states 0.5 <= 0.7: no repair.
-    Train 1 (flies day 3): mean 0.5, 0.5, 0.625; excess 0.125 (day 3 against day 1: 0.625 - 0.5).
+    Construction: day 1 keys 0.625, 0.375 -> vehicle 2; day 2 keys 0.625, 0.5 -> vehicle 2 (0.5);
+    day 3 keys 0.625, 0.625 tie -> vehicle 1.  Idle states 0.5 <= 0.7: no repair.
+    Vehicle 1 (serves day 3): mean 0.5, 0.5, 0.625; excess 0.125 (day 3 against day 1: 0.625 - 0.5).
       Free day: 2.  A repair on day 2 gives (1 - rho) 0.5 + rho 0.5 = 0.5 (state equals anchor):
       nothing changes, the excess is not lowered.  A replacement on day 2 gives mean 0, then 0.125
       on day 3: no loop excess (0.125 <= 0.5; the anchor 0 <= 0.5).
-    Train 2 (flies days 1, 2): means 0.375, 0.5, 0.5; excess 0.125 (0.5 - 0.375).  Free day: 3.
+    Vehicle 2 (serves days 1, 2): means 0.375, 0.5, 0.5; excess 0.125 (0.5 - 0.375).  Free day: 3.
       A repair on day 3 gives 0.5 * 0.5 + 0.5 * 0.25 = 0.375 and moves the anchor to 0.375, which
       exceeds the anchor 0.25 of day 1 by 0.125: the excess is 0.125 again, not lowered.  A
       replacement on day 3 gives mean 0 and anchor 0: excess 0.
     Largest state: 0.625.  Excess after the pass 0.
     """
     _check_greedy("greedy_L2.yaml", 2, 1, 1, 1, 2,
-                  flights={1: {1: 2}, 2: {1: 2}, 3: {1: 1}}, depots=[(1, 2), (2, 3)],
+                  served={1: {1: 2}, 2: {1: 2}, 3: {1: 1}}, depots=[(1, 2), (2, 3)],
                   replacements=[(1, 1, 2), (2, 1, 3)], order=[[1]] * 3, proxy=0.625)
 
 
@@ -700,18 +700,18 @@ def test_greedy_failure_is_counted_and_start_is_returned():
     """greedy_F: a cell stays above its day-H1 value after its best repair; one failure counted (spec 2258, 2261, 2269-2270).
 
     F = 2, M = 1, H = [1, 3], rho = 1, increments 0 on day 1 and 0.25 on every operating day.
-    Construction: day 1 tie -> train 1; day 2 tie (0.25, 0.25) -> train 1 (0.25); day 3 keys 0.5,
-    0.25 -> train 2 (0.25); day 4 tie (0.5, 0.5) -> train 1 (0.5).  No repair (all <= 0.7).
-    Train 1 flies days 1, 2, 4: means 0, 0.25, 0.25, 0.5; excess 0.5.  Free day: 3.  A repair on
+    Construction: day 1 tie -> vehicle 1; day 2 tie (0.25, 0.25) -> vehicle 1 (0.25); day 3 keys 0.5,
+    0.25 -> vehicle 2 (0.25); day 4 tie (0.5, 0.5) -> vehicle 1 (0.5).  No repair (all <= 0.7).
+    Vehicle 1 serves days 1, 2, 4: means 0, 0.25, 0.25, 0.5; excess 0.5.  Free day: 3.  A repair on
     day 3 gives 0, 0.25 on day 4: excess 0.25 < 0.5, kept.  No free day is left (day 3 has the
-    repair, days 2 and 4 are flown) and replacement has no free day: one failure; the excess left is 0.25.
-    Train 2 flies day 3 only: means 0, 0, 0.25, 0.25; excess 0.25.  Free days 2 and 4.  A repair on
+    repair, days 2 and 4 are served) and replacement has no free day: one failure; the excess left is 0.25.
+    Vehicle 2 serves day 3 only: means 0, 0, 0.25, 0.25; excess 0.25.  Free days 2 and 4.  A repair on
     day 2 changes nothing (mean 0); on day 4 it gives mean 0: excess 0.  Day 4 is chosen.
     Report: 2 repairs, 0 replacements, 1 failure, not feasible; the largest excess term, before
     the division by tau = 1, is 0.25; the largest state is 0.5.
     """
     _check_greedy("greedy_F.yaml", 2, 1, 1, 1, 3,
-                  flights={1: {1: 1}, 2: {1: 1}, 3: {1: 2}, 4: {1: 1}},
+                  served={1: {1: 1}, 2: {1: 1}, 3: {1: 2}, 4: {1: 1}},
                   depots=[(1, 3), (2, 4)], repairs=[(1, 1, 3), (2, 1, 4)],
                   order=[[1]] * 4, failures=1, excess=0.25, proxy=0.5)
 
@@ -719,16 +719,16 @@ def test_greedy_failure_is_counted_and_start_is_returned():
 def test_greedy_wiener_rule_tie_to_repair_and_to_later_day():
     """greedy_W: at a Wiener cell a repair and a replacement are tried on every free day (spec 2260).
 
-    F = 2, M = 1, L = 1, H = [1, 3], tau = 1, epsilon = 0.1, rho = 1, sigma^2 = 2^-8 per flight,
+    F = 2, M = 1, L = 1, H = [1, 3], tau = 1, epsilon = 0.1, rho = 1, sigma^2 = 2^-8 per service,
     state (0.5, 0.25), variance 0, V_max = 1 / Phi^-1(0.9)^2 = 0.6089.  Mean increments: day 1
     0.25; operating 0.25, 0.125, 0.125.  Repair trigger 0.95.
-    Construction: day 1 keys 0.75, 0.5 -> train 2 (0.5); day 2 keys 0.75, 0.75 tie -> train 1
-    (0.75); day 3 keys 0.875, 0.625 -> train 2 (0.625); day 4 keys 0.875, 0.75 -> train 2.
-    Train 1 flies day 2 only.  Means 0.5, 0.75, 0.75, 0.75; excess 0.25 in the mean (and
+    Construction: day 1 keys 0.75, 0.5 -> vehicle 2 (0.5); day 2 keys 0.75, 0.75 tie -> vehicle 1
+    (0.75); day 3 keys 0.875, 0.625 -> vehicle 2 (0.625); day 4 keys 0.875, 0.75 -> vehicle 2.
+    Vehicle 1 serves day 2 only.  Means 0.5, 0.75, 0.75, 0.75; excess 0.25 in the mean (and
     sigma^2 / V_max in the variance).  Free days 3, 4.  A repair (rho = 1) gives mean 0 but
     leaves the variance excess sigma^2 / V_max.  A replacement (mean 0, variance 0) gives excess 0 on
     day 3 and on day 4 alike: the later day, 4, is kept.
-    Train 2 flies days 1, 3, 4.  Means 0.5, 0.5, 0.625, 0.75; the variance on day 4 is
+    Vehicle 2 serves days 1, 3, 4.  Means 0.5, 0.5, 0.625, 0.75; the variance on day 4 is
     3 sigma^2 and on day 1 sigma^2.  Free day: 2.  A repair on day 2 gives mean 0 (day 4: 0.25,
     below 0.5) and the variance excess 2 sigma^2 / V_max.  A replacement on day 2 has replacement_v =
     sigma^2, the variance of day 1, so it gives the same variances and the same means: the two tie
@@ -737,7 +737,7 @@ def test_greedy_wiener_rule_tie_to_repair_and_to_later_day():
     increase 2 sigma^2 = 2^-7 = 0.0078125.  The largest mean is 0.75.
     """
     _check_greedy("greedy_W.yaml", 2, 1, 1, 1, 3,
-                  flights={1: {1: 2}, 2: {1: 1}, 3: {1: 2}, 4: {1: 2}},
+                  served={1: {1: 2}, 2: {1: 1}, 3: {1: 2}, 4: {1: 2}},
                   depots=[(1, 4), (2, 2)], repairs=[(2, 1, 2)], replacements=[(1, 1, 4)],
                   order=[[1]] * 4, failures=1, excess=0.0078125, proxy=0.75,
                   repair_trigger=0.95)

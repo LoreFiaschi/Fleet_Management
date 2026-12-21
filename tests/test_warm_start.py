@@ -23,11 +23,11 @@ from fleet_management.config import load_config
 _COSTS = {"C_M": 1.0, "C_R": 1.0, "C_rep": 5.0, "C_D": 0.0}
 
 _CASES = {
-    # A: Gaussian, ardinf, tangent form; two trains, one mission, H = [2, 2]
+    # A: Gaussian, ardinf, tangent form; two vehicles, one mission, H = [2, 2]
     "A_gaussian": dict(F=2, M=1, H=[2, 2], model="gaussian", tau=1.0, epsilon=0.1, rho=0.5,
                        mu_0=0.125, v_0=0.0, mu=0.25, v=0.00390625, reliability_impl="tangent",
                        **_COSTS),
-    # F: as A with three trains, mu_0 = 0.25 and rho = 1 (a repair empties the state)
+    # F: as A with three vehicles, mu_0 = 0.25 and rho = 1 (a repair empties the state)
     "F_gaussian": dict(F=3, M=1, H=[2, 2], model="gaussian", tau=1.0, epsilon=0.1, rho=1.0,
                        mu_0=0.25, v_0=0.0, mu=0.25, v=0.00390625, reliability_impl="tangent",
                        **_COSTS),
@@ -42,7 +42,7 @@ _CASES = {
     "B_wiener": dict(F=2, M=1, H=[2, 2], model="wiener", tau=1.0, epsilon=0.1, rho=0.5,
                      mu_0=0.125, v_0=0.0, sigma=0.0625, mu=0.25, reliability_impl="tangent",
                      **_COSTS),
-    # H: one Wiener and one Gaussian component per train
+    # H: one Wiener and one Gaussian component per vehicle
     "H_wiener_gaussian": dict(F=2, M=1, H=[2, 2], model=["wiener", "gaussian"], tau=1.0,
                               epsilon=0.1, rho=0.5, mu_0=0.125, v_0=0.0, sigma=[0.0625, 0.0],
                               mu=0.25, v=[[0.0], [0.00390625]], reliability_impl="tangent",
@@ -51,7 +51,7 @@ _CASES = {
     "C_wiener_norepl": dict(F=2, M=1, H=[2, 2], model="wiener", tau=1.0, epsilon=0.1, rho=0.5,
                             mu_0=0.125, v_0=0.0, sigma=0.0625, mu=0.25,
                             reliability_impl="tangent", allow_replacement=False, **_COSTS),
-    # D: mixed fleet, ard1, three trains, two missions, three components
+    # D: mixed fleet, ard1, three vehicles, two missions, three components
     "D_mixed_ard1": dict(F=3, M=2, H=[2, 3], model=["inverse_gaussian", "gamma", "rainflow"],
                          bound_method="chernoff", repair_model="ard1", tau=1.0, epsilon=0.1,
                          rho=0.5, mu_0=0.0625, eta=0.25, gamma_beta=8.0, s_chernoff=4.0,
@@ -59,7 +59,7 @@ _CASES = {
                          cgf=[[0.625, 1.25], [0.3125, 0.625], [0.625, 0.3125]], **_COSTS),
 }
 
-# case -> (activities per train and day, repairs, replacements as (i, l, day) with the day
+# case -> (activities per vehicle and day, repairs, replacements as (i, l, day) with the day
 # counted from 1, report: repairs, replacements, failures, maximum excess, maximum ratio).
 # The activity is the mission j, 0 for the depot and -1 for idle. At a Wiener cell the
 # repairs and the replacements are tried together, so B and H differ from the spec order.
@@ -171,7 +171,7 @@ def _base():
 
 
 def _model_input(**changes):
-    """Three trains, one mission, one inverse Gaussian component, H = [2, 3], indicator encoding."""
+    """Three vehicles, one mission, one inverse Gaussian component, H = [2, 3], indicator encoding."""
     data = {"F": 3, "M": 1, "H": [2, 3], "model": "inverse_gaussian", "encoding": "indicator",
             "tau": 1.0, "epsilon": 0.5, "rho": 1.0, "mu_0": 0.0625, "eta": 0.25, "mu": 0.125,
             "C_M": 1.0, "C_R": 1.0, "C_rep": 5.0, "C_D": 0.0, "verbose": 0}
@@ -180,7 +180,7 @@ def _model_input(**changes):
 
 
 def _source(**changes):
-    """A source of two trains with H1 = 1 and H2 = 3 (four days)."""
+    """A source of two vehicles with H1 = 1 and H2 = 3 (four days)."""
     x = np.zeros((2, 2, 4))
     x[0, 1], x[0, 0] = [1, 0, 1, 0], [0, 1, 0, 0]
     x[1, 1], x[1, 0] = [0, 1, 0, 1], [0, 0, 1, 0]
@@ -206,7 +206,7 @@ def test_warm_start_day():
     assert [base.warm_start_day(k, 1, 3, 2) for k in range(4)] == [0, 3, 4, 3]
 
 
-# source (i, a) -> values on the five days; train 2 has no value
+# source (i, a) -> values on the five days; vehicle 2 has no value
 _EXPECTED = {
     "x": {(0, 0): [0, 1, 1, 0, 0], (0, 1): [1, 0, 0, 1, 0],
           (1, 0): [0, 0, 0, 1, 0], (1, 1): [0, 1, 1, 0, 1]},
@@ -243,7 +243,7 @@ def test_apply_partial_sources():
     assert report["values"] == 30
     for i in range(3):
         for k in range(5):
-            assert (ctx.m_rep[i, 0, k].Start == 0.0) == (i < 2)     # no m: zero, for the trains of x
+            assert (ctx.m_rep[i, 0, k].Start == 0.0) == (i < 2)     # no m: zero, for the vehicles of x
             assert ctx.r_rep[i, 0, k].Start >= 1e100
             assert ctx.nb[i, 0, k].Start >= 1e100
     # without replacement: no r variable, and r' is not read; the selector is 1 - m

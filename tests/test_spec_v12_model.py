@@ -8,7 +8,7 @@ The tests that build a Gurobi model skip without gurobipy; the tests marked "wit
 a subprocess with an empty stand-in for ``gurobipy`` (the arithmetic of the day axis and the
 arrays of the result need no solver). Only the last test solves a model.
 
-Layout of the fleet used below: F = 2 trains, M = 1 mission, L = 2 components, H = [1, 2], so
+Layout of the fleet used below: F = 2 vehicles, M = 1 mission, L = 2 components, H = [1, 2], so
 T = 3 and day index 1 is the first operating day. Cell (0, 0) has C = 3 and cell (1, 1) has
 C = 2; the other two cells have C = 1. The virtual days of cell (0, 0) are 0 .. 6: the day
 indices 1, 2 are cycle 1, 3, 4 are cycle 2 and 5, 6 are cycle 3.
@@ -201,7 +201,7 @@ assert np.isnan(z_cost[0, 1]).all() and abs(z_cost[0, 0, 2] - 1.0) < 1e-12
 
 
 def test_the_peak_damage_reads_the_copy_of_each_cell_per_cycle():
-    """u: per train and operating day, one value per c <= C_i, copy ((c-1) mod C_il) + 1 of each cell."""
+    """u: per vehicle and operating day, one value per c <= C_i, copy ((c-1) mod C_il) + 1 of each cell."""
     _run_without_gurobi("""
 H1 = 1
 mu = np.array([[[0.0, 0.1, 0.2], [0.0, 0.3, 0.4]]])               # (1, 2, 3): cell 0 has C = 3
@@ -406,13 +406,13 @@ def test_the_objective_has_the_coefficient_c_rep_over_c():
     assert objective["u"] == 0.5
 
 
-def test_the_damage_penalty_has_one_row_per_cycle_of_the_train():
-    """Train i has C_i = max_l C_il rows per operating day; the transitory days have one."""
+def test_the_damage_penalty_has_one_row_per_cycle_of_the_vehicle():
+    """Vehicle i has C_i = max_l C_il rows per operating day; the transitory days have one."""
     _, ctx = _build(_gauss(penalty_type="inf_norm"))
     names = {c.ConstrName for c in ctx.model.getConstrs() if c.ConstrName.startswith("u_")}
     assert names == {"u_0_0", "u_0_1", "u_0_1_c1", "u_0_1_c2", "u_0_2", "u_0_2_c1", "u_0_2_c2",
                      "u_1_0", "u_1_1", "u_1_1_c1", "u_1_2", "u_1_2_c1"}
-    # train 0: cell (0, 0) has C = 3, cell (0, 1) has C = 1 (copy 1 on every row)
+    # vehicle 0: cell (0, 0) has C = 3, cell (0, 1) has C = 1 (copy 1 on every row)
     for name, expected in (("u_0_1", {"mu[0,0,1]", "mu[0,1,1]"}),
                            ("u_0_1_c1", {"mu[0,0,3]", "mu[0,1,1]"}),
                            ("u_0_1_c2", {"mu[0,0,5]", "mu[0,1,1]"}),
@@ -505,11 +505,11 @@ def test_the_warm_start_sets_the_binaries_of_the_cycles():
 # With a licensed Gurobi: a small solve
 # ---------------------------------------------------------------------------
 def _inverter_like(cycles):
-    """One train that flies, one train that cannot (F > M), one mission on the first operating day only, no repair.
+    """One vehicle that serves, one vehicle that cannot (F > M), one mission on the first operating day only, no repair.
 
     Day index 0 is the transitory day, 1 the operating day with the mission, 2 the operating
-    day without it. A flight adds 0.3 to the mean (tau = 1, no variance), so a loop of three
-    flights needs one replacement and a loop of one flight needs one in every repetition.
+    day without it. A service adds 0.3 to the mean (tau = 1, no variance), so a loop of three
+    served needs one replacement and a loop of one service needs one in every repetition.
     """
     return {"F": 2, "M": 1, "L": 1, "H": [1, 2], "eligible": [[True], [False]], "model": "gaussian", "tau": 1.0,
             "epsilon": 0.1, "rho": 1.0, "mu_0": 0.0, "v_0": 0.0, "mu": 0.3, "v": 0.0,
@@ -529,9 +529,9 @@ def test_an_inverter_like_cell_is_replaced_once_in_three_cycles(tmp_path):
     # C = 3: one replacement in the three cycles; the depot day is paid in every repetition
     assert three["objective"] == pytest.approx(1.0 + 3.0 / 3)
     r_cycles = three["r_cycles"]
-    assert r_cycles.shape == (2, 1, 3, 2)                            # train 1 never flies: no replacement
+    assert r_cycles.shape == (2, 1, 3, 2)                            # vehicle 1 never serves: no replacement
     assert np.nansum(r_cycles) == 1.0
-    assert r_cycles[0, 0, :, 0].sum() == 0.0                         # no replacement on the flight day
+    assert r_cycles[0, 0, :, 0].sum() == 0.0                         # no replacement on the service day
     assert three["r"][0, 0, 1:].sum() == r_cycles[0, 0, 0].sum()     # `r` holds cycle 1
     assert three["J_op"] == pytest.approx(2.0) and three["J_initialization"] == pytest.approx(0.0)
     # the chaining and the loop

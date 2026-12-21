@@ -124,7 +124,7 @@ Values in g are converted with g = 9.81 m/s². "Peak" = largest value inside one
 ### S4. Powell and Palacín 2015: limits on longitudinal acceleration for standing passengers (review and metro measurement)
 
 - **Reference.** Powell, J. P., Palacín, R. (2015). Passenger stability within moving railway vehicles: limits on maximum longitudinal acceleration. *Urban Rail Transit* 1(2), 95-103. DOI 10.1007/s40864-015-0012-y. Open access (CC BY 4.0).
-- **What it is.** A peer-reviewed review of the physiology and of the experiments on how much longitudinal acceleration and jerk standing passengers tolerate, plus a measurement on the Tyne and Wear Metro (Newcastle, UK). Rail-focused; the authors state that "bus accelerations are typically higher than trains" (§1) and that passenger behaviour in trams "is likely to be more similar to buses than railway vehicles" (§4.1).
+- **What it is.** A peer-reviewed review of the physiology and of the experiments on how much longitudinal acceleration and jerk standing passengers tolerate, plus a measurement on the Tyne and Wear Metro (Newcastle, UK). Rail-focused; the authors state that "bus accelerations are typically higher than vehicles" (§1) and that passenger behaviour in trams "is likely to be more similar to buses than railway vehicles" (§4.1).
 - **Evidence basis.** Read in full (9 pages, text, tables and references; figures read from the text layer).
 - **Findings.**
   - Hoberock's survey (1976, their ref. 13) suggested "maximum permissible accelerations of **0.11-0.15 g**" (1.08-1.47 m/s²) "as an outline guide, with **jerk limited to 0.30 g/s**" (2.94 m/s³) (§3.2, p. 97).

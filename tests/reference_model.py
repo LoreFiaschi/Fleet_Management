@@ -10,7 +10,7 @@ the derived fields ``support_const``, ``range_mu``, ``range_v``, ``range_R``, ``
 Conventions (spec, "Index Sets and Notation"):
 * a cell is ``(i, l)``; days are ``k = 1..T``; an array of states has length ``T + 1`` and
   index 0 holds the initial value, so day ``k`` is index ``k``;
-* a schedule is ``x`` with shape ``(F, M+1, T)`` (``x[i, 0, k-1]`` is a depot day of train
+* a schedule is ``x`` with shape ``(F, M+1, T)`` (``x[i, 0, k-1]`` is a depot day of vehicle
   ``i``), ``m`` and ``r`` with shape ``(F, L, T)`` (repair, replacement); the day axis of
   ``x``, ``m``, ``r``, ``z`` and of the profiles has length ``T`` and starts at day 1;
 * a slack is "allowed value minus value": positive or zero means that the row holds.
@@ -163,7 +163,7 @@ def off_day_profile(cfg, key):
 
 
 def mission_demand(cfg):
-    """The number ``d_jk`` of trains of every mission and day, array ``(M, T)`` of int (spec "Sizes and Horizon").
+    """The number ``d_jk`` of vehicles of every mission and day, array ``(M, T)`` of int (spec "Sizes and Horizon").
 
     The oracle's own phase lookup (Eq. c_phase without the axes ``i`` and ``l``), from the fields
     ``vehicles_per_mission`` ``(M, H2)`` and ``vehicles_per_mission_trans`` ``(M, H1)`` or ``None``
@@ -387,7 +387,7 @@ def constants(cfg):
 # Reference trajectory (spec 829, day maps, anchors)
 # ---------------------------------------------------------------------------
 def _day_increment(x_i, prof_il, off_l=None):
-    """``sum_j x_ijk * profile_jk + o_ik * off_k`` for one train and one cell.
+    """``sum_j x_ijk * profile_jk + o_ik * off_k`` for one vehicle and one cell.
 
     ``x_i`` is ``(M+1, T)``, ``prof_il`` ``(M, T)`` and ``off_l`` (the off-mission profile of the cell)
     ``(T,)`` or ``None``; ``o_ik = 1 - sum_j x_ijk`` is 1 on a day without a mission (spec, day increment).
@@ -685,10 +685,10 @@ def u_value(cfg, mu):
     if mu.shape[-1] == cfg.T + 1:
         mu = mu[..., 1:]
     if str(cfg.penalty_type) == "quadratic":
-        per_train_day = (mu ** 2).sum(axis=1)
+        per_vehicle_day = (mu ** 2).sum(axis=1)
     else:
-        per_train_day = mu.sum(axis=1)
-    return float(per_train_day.max())
+        per_vehicle_day = mu.sum(axis=1)
+    return float(per_vehicle_day.max())
 
 
 def costs(cfg, x, r, z, u, r_cycles=None, z_cycles=None):
@@ -760,10 +760,10 @@ def costs(cfg, x, r, z, u, r_cycles=None, z_cycles=None):
 # ---------------------------------------------------------------------------
 # Enumeration of schedules (spec 704-732)
 # ---------------------------------------------------------------------------
-def _flyer_sets(F, demand, eligible=None):
-    """Every way to give mission ``j`` exactly ``demand[j-1]`` trains, the trains of different missions
-    disjoint and eligible for their mission (``eligible[i, j-1]``; all trains if ``None``): a list of tuples
-    of tuples, ``result[n][j-1]`` the (sorted) trains of mission ``j``."""
+def _server_sets(F, demand, eligible=None):
+    """Every way to give mission ``j`` exactly ``demand[j-1]`` vehicles, the vehicles of different missions
+    disjoint and eligible for their mission (``eligible[i, j-1]``; all vehicles if ``None``): a list of tuples
+    of tuples, ``result[n][j-1]`` the (sorted) vehicles of mission ``j``."""
     def rec(j, free):
         if j == len(demand):
             yield ()
@@ -779,9 +779,9 @@ def _flyer_sets(F, demand, eligible=None):
 def _day_options(cfg, demand=None):
     """Every assignment of one day: list of ``(x_day (F, M+1), m_day (F, L), r_day (F, L))``.
 
-    Mission ``j`` is flown by exactly ``demand[j-1]`` trains (``d_jk``; default one train each), a
-    train flies at most one mission (Eqs. a_coverage, a_one_activity) and only a mission for which it is
-    eligible (Eq. a_eligible). A train that does not fly is idle, or in the depot; on a depot day each
+    Mission ``j`` is served by exactly ``demand[j-1]`` vehicles (``d_jk``; default one vehicle each), a
+    vehicle serves at most one mission (Eqs. a_coverage, a_one_activity) and only a mission for which it is
+    eligible (Eq. a_eligible). A vehicle that does not serve is idle, or in the depot; on a depot day each
     component gets no intervention, a repair if ``allow_repair`` at the cell, or a replacement if
     ``allow_replacement`` at the cell (Eq. a_depot). An idle day and a depot day without intervention are
     both listed.
@@ -789,10 +789,10 @@ def _day_options(cfg, demand=None):
     F, M, L = cfg.F, cfg.M, cfg.L
     demand = [1] * M if demand is None else [int(v) for v in demand]
     options = []
-    for flyers in _flyer_sets(F, demand, eligibility(cfg)):  # flyers[j-1]: the trains of mission j
-        busy = {i for trains in flyers for i in trains}
+    for servers in _server_sets(F, demand, eligibility(cfg)):  # servers[j-1]: the vehicles of mission j
+        busy = {i for vehicles in servers for i in vehicles}
         others = [i for i in range(F) if i not in busy]
-        # one state per non-flying train: 'idle' or a tuple of per-component choices
+        # one state per non-serving vehicle: 'idle' or a tuple of per-component choices
         states = [["idle"] + list(itertools.product(*[
             ("none",) + ("repair",) * cell_flag(cfg, "allow_repair", i, l)
             + ("replace",) * cell_flag(cfg, "allow_replacement", i, l) for l in range(L)]))
@@ -801,8 +801,8 @@ def _day_options(cfg, demand=None):
             xd = np.zeros((F, M + 1), dtype=np.int8)
             md = np.zeros((F, L), dtype=np.int8)
             rd = np.zeros((F, L), dtype=np.int8)
-            for j, trains in enumerate(flyers, start=1):
-                for i in trains:
+            for j, vehicles in enumerate(servers, start=1):
+                for i in vehicles:
                     xd[i, j] = 1
             for i, state in zip(others, combo):
                 if state == "idle":
@@ -819,7 +819,7 @@ def _day_options(cfg, demand=None):
 
 def enumerate_schedules(cfg):
     """Generate every binary schedule ``(x, m, r)`` of the horizon that satisfies the assignment rows
-    (one activity, coverage of ``d_jk`` trains per mission and day, eligibility, depot-day compatibility); arrays
+    (one activity, coverage of ``d_jk`` vehicles per mission and day, eligibility, depot-day compatibility); arrays
     ``(F, M+1, T)``, ``(F, L, T)``, ``(F, L, T)``. ``m`` is zero at a cell with ``allow_repair`` false and ``r`` is
     zero at a cell with ``allow_replacement`` false."""
     d = mission_demand(cfg)
@@ -1129,9 +1129,9 @@ def minimal_z_cycles(cfg, chain, m):
 def u_value_cycles(cfg, chain):
     """The damage penalty value ``u`` with cycles (spec, "Cycles of a Cell", damage penalty).
 
-    On a day of the transitory phase: ``sum_l mu`` (or its squares). On an operating day ``h``, train
+    On a day of the transitory phase: ``sum_l mu`` (or its squares). On an operating day ``h``, vehicle
     ``i`` has one value per ``c = 1..C_i``, ``C_i = max_l C_il``, that reads the copy
-    ``((c - 1) mod C_il) + 1`` of each cell. ``u`` is the maximum over trains, days and ``c``.
+    ``((c - 1) mod C_il) + 1`` of each cell. ``u`` is the maximum over vehicles, days and ``c``.
     """
     H1, H2 = cfg.H1, cfg.H2
     mu = np.asarray(chain["mu"], dtype=float)
@@ -1306,7 +1306,7 @@ def _least_quantity(s, g, q, events, law, new, Ms, H1, T, max_passes, tol):
 
 def _least_cell(cfg, i, l, x, m, r, max_passes, tol):
     """The least one-sided solution of the cell ``(i, l)`` for the schedule (cached on the config by the
-    train's activity row and the cell's binaries). Returns a dict: ``ok``, ``reason``, ``s`` (``name ->
+    vehicle's activity row and the cell's binaries). Returns a dict: ``ok``, ``reason``, ``s`` (``name ->
     array (T+1,)``), ``g`` (same, ``None`` where no anchor), ``y`` and ``gy`` (``name -> float``, the start
     of the repetition; ``gy`` is ``None`` where no anchor), ``z`` (``(T,)``, NaN if ``C_R = 0``)."""
     cache = cfg.__dict__.setdefault("_oracle_least_cache", {})

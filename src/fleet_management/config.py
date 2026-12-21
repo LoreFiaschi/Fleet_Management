@@ -44,7 +44,8 @@ ENCODINGS = ("bigm", "indicator")
 PENALTY_TYPES = ("inf_norm", "quadratic")
 OBJECTIVE_MODES = ("total", "operating_average", "evaluation_total")
 BRANCH_FAMILIES = ("replacement", "repair", "depot", "mission", "other")
-PARTITION_MODES = ("none", "trains", "days")
+PARTITION_MODES = ("none", "vehicles", "days")
+BERNSTEIN_SUPPORTS = ("constant", "schedule")
 
 # Off-mission profile keys (spec "Increment Profiles and the Phase Lookup"); ``gamma_beta_off``
 # is a cell value.
@@ -75,8 +76,9 @@ RUN_OPTION_DEFAULTS = {
     "branch_priority": None,
     "partition": "none",
     "partition_parts": 4,
-    "train_groups": None,
+    "vehicle_groups": None,
     "partition_place": None,
+    "bernstein_support": "constant",
 }
 
 # The keys of the specification tables, in table order.
@@ -170,7 +172,7 @@ class FleetConfig:
     (F, L, H2) arrays, zeros where the key is absent or does not apply; their transitory
     profiles (F, L, H1) are None if absent.  ``off_profile`` gives them after the phase lookup.
     ``eligible`` is (F, M) bool; ``allow_repair`` and ``allow_replacement`` are (F, L) bool.
-    The numbers of trains per mission are int64 arrays: ``vehicles_per_mission`` (M, H2),
+    The numbers of vehicles per mission are int64 arrays: ``vehicles_per_mission`` (M, H2),
     ``vehicles_per_mission_trans`` (M, H1), None if absent, and ``d`` (M, T), the values
     after the phase lookup (column k - 1 is day k).
     """
@@ -182,7 +184,7 @@ class FleetConfig:
     H2: int
     T: int
     component_names: list = field(default_factory=list)
-    # trains per mission (M, H2), (M, H1) and, after the phase lookup, (M, T)
+    # vehicles per mission (M, H2), (M, H1) and, after the phase lookup, (M, T)
     vehicles_per_mission: np.ndarray = None
     vehicles_per_mission_trans: Optional[np.ndarray] = None
     d: np.ndarray = None
@@ -255,12 +257,13 @@ class FleetConfig:
     options: dict = field(default_factory=dict)   # the run options, defaults filled
     # derived (F, L), set by _derive
     support_const: Optional[np.ndarray] = None    # Bernstein support constant b
+    support_base: Optional[np.ndarray] = None     # Bernstein support b_0 of the unconditional row (option schedule)
     range_mu: Optional[np.ndarray] = None         # natural ranges of the states
     range_v: Optional[np.ndarray] = None
     range_R: Optional[np.ndarray] = None
     range_K: Optional[np.ndarray] = None
-    # classes of identical trains (spec "Symmetry-Breaking Rows"), set by load_config:
-    # lists of train indices in increasing order, only classes with at least two trains
+    # classes of identical vehicles (spec "Symmetry-Breaking Rows"), set by load_config:
+    # lists of vehicle indices in increasing order, only classes with at least two vehicles
     symmetry_classes: list = field(default_factory=list)
 
     @property
@@ -431,24 +434,24 @@ def _check_search_controls(options: dict, fail, F) -> None:
     options["partition_parts"] = _integer(options["partition_parts"], "partition_parts")
     if options["partition_parts"] < 1:
         fail("partition_parts", "an integer >= 1")
-    groups = options["train_groups"]
+    groups = options["vehicle_groups"]
     if groups is not None:
         if not isinstance(groups, (list, tuple)) or any(
                 not isinstance(group, (list, tuple, np.ndarray)) for group in groups):
-            fail("train_groups", "a list of lists of train indices")
+            fail("vehicle_groups", "a list of lists of vehicle indices")
         checked, seen = [], set()
         for group in groups:
-            members = [_integer(train, "train_groups") for train in group]
-            for train in members:
-                if F is not None and not 0 <= train < F:
-                    raise ValueError(f"'train_groups' holds the train {train}; the train indices "
+            members = [_integer(vehicle, "vehicle_groups") for vehicle in group]
+            for vehicle in members:
+                if F is not None and not 0 <= vehicle < F:
+                    raise ValueError(f"'vehicle_groups' holds the vehicle {vehicle}; the vehicle indices "
                                      f"are 0, ..., {F - 1}.")
-                if train in seen:
-                    raise ValueError(f"'train_groups' holds the train {train} more than once; "
-                                     "each train is in at most one list.")
-                seen.add(train)
+                if vehicle in seen:
+                    raise ValueError(f"'vehicle_groups' holds the vehicle {vehicle} more than once; "
+                                     "each vehicle is in at most one list.")
+                seen.add(vehicle)
             checked.append(members)
-        options["train_groups"] = checked
+        options["vehicle_groups"] = checked
     place = options["partition_place"]
     if place is not None:
         options["partition_place"] = _integer(place, "partition_place")
@@ -483,6 +486,8 @@ def _run_options(data: dict, H1: int, F=None) -> dict:
         fail("mean_dynamics", "'rows' or 'removal'")
     if options["v3_form"] not in ("plus", "drop"):
         fail("v3_form", "'plus' or 'drop'")
+    if options["bernstein_support"] not in BERNSTEIN_SUPPORTS:
+        fail("bernstein_support", "'constant' or 'schedule'")
     if options["v3_form"] == "drop" and options["mean_dynamics"] == "removal":
         raise ValueError("v3_form = 'drop' is not allowed with mean_dynamics = 'removal'.")
     for key in ("gurobi_params", "validation"):
@@ -804,8 +809,34 @@ def _check_state(cfg: FleetConfig) -> None:
                   "must be 'exact' when penalty_type is 'quadratic' and C_D > 0")
 
 
+EPSILON_MARGIN = 1e-3       # a warning if epsilon is this close to the limit of its bound
+
+
+def _warn_epsilon_limits(cfg: FleetConfig) -> None:
+    """Warn at a cell whose ``epsilon`` lies within ``EPSILON_MARGIN`` of the limit of its bound.
+
+    The natural range of the variance (and of ``R``) grows without bound towards the limit: 0.5 at a
+    gaussian or wiener cell, 1 at a rainflow cantelli, hoeffding or bernstein cell. A big-M row with
+    such a constant is weak, and a binary within the integrality tolerance can switch it off
+    (spec "Consistency Checks"). One warning per kind of cell, naming the first cell.
+    """
+    m = _masks(cfg.model, cfg.bound_method, cfg.repair_model, cfg.reliability_impl)
+    kinds = ((m["gaussian"] | m["wiener"], 0.5, "gaussian or wiener"),
+             (m["cantelli"] | m["hoeffding"] | m["bernstein"], 1.0,
+              "rainflow cantelli, hoeffding or bernstein"))
+    for applies, limit, name in kinds:
+        near = applies & (limit - cfg.epsilon <= EPSILON_MARGIN * (1.0 + 1e-9))
+        if near.any():
+            i, l = _first_cell(near)
+            warnings.warn(
+                f"'epsilon' lies within {EPSILON_MARGIN:g} of its limit {limit:g} at {int(near.sum())} "
+                f"{name} cell(s), for example cell (i={i}, l={l}), epsilon={cfg.epsilon[i, l]:g}: "
+                f"the natural range of its variance (or of R) is very large, and a big-M row with "
+                f"it is numerically weak.", UserWarning, stacklevel=3)
+
+
 def _vehicles(data: dict, key: str, M: int, Hs: int, default: Optional[int]) -> Optional[np.ndarray]:
-    """Trains per mission as (M, Hs) int64 (spec "Sizes and Horizon"); ``None`` if the key is
+    """Vehicles per mission as (M, Hs) int64 (spec "Sizes and Horizon"); ``None`` if the key is
     absent and has no ``default``.  Shapes: scalar, (M,) or (M, Hs); a shape without a day
     axis is repeated along the days.  An entry is an integer >= 0 (3.0 is accepted).
     """
@@ -860,9 +891,9 @@ def off_profile(cfg: FleetConfig, key: str) -> np.ndarray:
 
 
 def _check_eligibility(eligible: np.ndarray, d: np.ndarray) -> None:
-    """On every day the eligible trains can cover the missions (spec "Consistency Checks").
+    """On every day the eligible vehicles can cover the missions (spec "Consistency Checks").
 
-    Maximum flow in the network source -> mission (capacity d_jk) -> eligible train
+    Maximum flow in the network source -> mission (capacity d_jk) -> eligible vehicle
     (capacity 1) -> sink (capacity 1); one check per distinct column of ``d``.
     """
     if eligible.all():
@@ -870,14 +901,14 @@ def _check_eligibility(eligible: np.ndarray, d: np.ndarray) -> None:
     from scipy.sparse import csr_matrix
     from scipy.sparse.csgraph import maximum_flow
     F, M = eligible.shape
-    sink = M + F + 1                                # nodes: 0 source, 1..M missions, M+1..M+F trains
-    trains, missions = np.nonzero(eligible)
+    sink = M + F + 1                                # nodes: 0 source, 1..M missions, M+1..M+F vehicles
+    vehicles, missions = np.nonzero(eligible)
     for k in sorted(np.unique(d, axis=1, return_index=True)[1]):
         column = d[:, k]
         need = np.nonzero(column)[0]
         rows = np.concatenate([np.zeros(need.size, dtype=int), 1 + missions,
                                M + 1 + np.arange(F)])
-        cols = np.concatenate([1 + need, M + 1 + trains, np.full(F, sink)])
+        cols = np.concatenate([1 + need, M + 1 + vehicles, np.full(F, sink)])
         caps = np.concatenate([column[need], np.ones(missions.size + F, dtype=int)])
         graph = csr_matrix((caps.astype(np.int32), (rows, cols)), shape=(sink + 1, sink + 1))
         result = maximum_flow(graph, 0, sink)
@@ -886,8 +917,8 @@ def _check_eligibility(eligible: np.ndarray, d: np.ndarray) -> None:
             sent = result.flow.toarray()[0, 1:M + 1]
             uncovered = [int(j) + 1 for j in need if sent[j] < column[j]]
             raise ValueError(
-                f"'eligible': on day k={int(k) + 1} the eligible trains cannot cover the "
-                f"missions (maximum flow {int(result.flow_value)} < {required} trains needed); "
+                f"'eligible': on day k={int(k) + 1} the eligible vehicles cannot cover the "
+                f"missions (maximum flow {int(result.flow_value)} < {required} vehicles needed); "
                 f"the demand of mission(s) j={uncovered} is not covered.")
 
 
@@ -988,13 +1019,13 @@ def _check_flags(cfg: FleetConfig) -> None:
             f"that lowers the state to a fixed point): the damage grows on every such day, so "
             f"the loop rows have no solution.")
     mu = _lookup(cfg.mu, cfg.mu_trans, cfg.H1, cfg.H2)[..., H1:]
-    flown = (cfg.d[:, H1:] > 0)[None, None, :, :] & cfg.eligible[:, None, :, None]
-    risky = ~can_lose & ((mu > 0) & flown).any(axis=(2, 3))
+    served_mission = (cfg.d[:, H1:] > 0)[None, None, :, :] & cfg.eligible[:, None, :, None]
+    risky = ~can_lose & ((mu > 0) & served_mission).any(axis=(2, 3))
     if risky.any():
         i, l = _first_cell(risky)
         warnings.warn(
             f"{int(risky.sum())} cell(s) cannot lose damage in the operating phase (no replacement, "
-            f"and no repair that lowers the state to a fixed point) but their train can fly "
+            f"and no repair that lowers the state to a fixed point) but their vehicle can serve "
             f"missions with mu > 0 there, for example cell (i={i}, l={l}); the loop rows allow "
             f"this only if the damage does not grow.", UserWarning, stacklevel=3)
 
@@ -1013,23 +1044,76 @@ def _derive(cfg: FleetConfig) -> None:
                                    np.nan_to_num(cfg.support_new, nan=0.0), 0.0))
         b = np.maximum(b, off_profile(cfg, "support_off").max(axis=2))
         cfg.support_const = np.where(m["bernstein"], b, np.nan)
+        # b_0: the supports of the draws and of the off-mission days, which every schedule meets
+        b0 = np.maximum(np.nan_to_num(cfg.support_0, nan=0.0),
+                        np.where(cfg.allow_replacement,
+                                 np.nan_to_num(cfg.support_new, nan=0.0), 0.0))
+        b0 = np.maximum(b0, off_profile(cfg, "support_off").max(axis=2))
+        cfg.support_base = np.where(m["bernstein"], b0, np.nan)
     cfg.range_mu = cfg.tau.copy()           # the four ranges are set by set_natural_ranges
     cfg.range_v, cfg.range_R, cfg.range_K = _row_ranges(cfg, m)
 
 
-def _row_ranges(cfg: FleetConfig, m: dict) -> tuple:
-    """``sbar_row`` of the variance, of ``R`` and of ``K`` (spec, Eq. a_mmu); NaN where not tracked."""
+# The natural ranges of ``v`` and ``R`` are the largest value that the reliability row of the cell
+# allows, in the form that is built (spec, Eq. a_mmu). ``False`` gives the exact-form value for every
+# form; the tests set it to compare the two.
+TIGHT_RANGES = True
+
+
+def row_support(cfg: FleetConfig) -> np.ndarray:
+    """The Bernstein support of the row of the cell, (F, L): ``support_const`` (``b``) with the run option
+    ``bernstein_support = "constant"``, ``support_base`` (``b_0``, the unconditional row) with ``"schedule"``."""
+    if (getattr(cfg, "options", None) or {}).get("bernstein_support", "constant") == "schedule":
+        return cfg.support_base
+    return cfg.support_const
+
+
+def mission_support(cfg: FleetConfig) -> np.ndarray:
+    """``b_{lj} = max(b_0, largest support of mission j on any day)`` of every cell, (F, L, M); NaN at a
+    cell that is not Bernstein. ``b_0`` is ``support_base``: the schedule-dependent row of the mission
+    ``j`` has the support constant ``b_{lj}`` (spec, "Schedule-dependent Bernstein support")."""
+    out = np.broadcast_to(cfg.support_base[:, :, None], (cfg.F, cfg.L, cfg.M)).copy()
+    for profile in (cfg.support, cfg.support_trans):
+        if profile is not None:
+            out = np.maximum(out, np.nan_to_num(profile, nan=0.0).max(axis=3))
+    return out
+
+
+def _row_max(c2, c1, side, tau, impl, tangent_ref, P) -> np.ndarray:
+    """Largest value of the bounded quantity that the row ``chi <= cap(mu)`` of the form ``impl`` allows
+    with ``0 <= mu <= side``, (F, L). ``cap`` is piecewise linear (``tangent``, ``pwl``) or convex
+    (``exact``), so the largest value is at ``0``, at ``side`` or at a segment end."""
+    points = [np.zeros_like(tau), side] + [np.minimum(side, p * tau / P) for p in range(P + 1)]
+    best = np.full(tau.shape, -np.inf)
+    for mu in points:
+        cap = _cap(mu, tau, c2, c1, impl, tangent_ref, P)
+        best = np.maximum(best, np.where(np.isfinite(cap), cap, -np.inf))
+    return best
+
+
+def _row_ranges(cfg: FleetConfig, m: dict, tight: bool = False) -> tuple:
+    """``sbar_row`` of the variance, of ``R`` and of ``K`` (spec, Eq. a_mmu); NaN where not tracked.
+
+    With ``tight``, the variance of a quadratic cell and ``R`` are the largest value that the row allows
+    in the form that is built (never above the exact-form value).
+    """
     tau, eps = cfg.tau, cfg.epsilon
     with np.errstate(divide="ignore", invalid="ignore"):
         kappa = np.log(1.0 / eps)
         kappa_g = -ndtri(eps)
-        c = kappa * cfg.support_const / 3.0
+        c = kappa * row_support(cfg) / 3.0
         range_v = np.select(
             [m["gaussian"] | m["wiener"], m["cantelli"], m["bernstein"]],
             [tau ** 2 / kappa_g ** 2, eps * tau ** 2 / (1.0 - eps),
              tau * (tau - 2.0 * c) / (2.0 * kappa)], default=np.nan)
         range_R = np.where(m["hoeffding"], 2.0 * tau ** 2 / kappa, np.nan)
         range_K = np.where(m["chernoff"], cfg.s_chernoff * tau - kappa, np.nan)
+        if tight and m["quadratic"].any():
+            _, c2, c1, side = _quad_coefficients(cfg, m)
+            allowed = _row_max(c2, c1, side, tau, cfg.reliability_impl, cfg.tangent_ref,
+                               cfg.pwl_points)
+            range_v = np.where(m["v_profile"] | m["wiener"], np.minimum(range_v, allowed), range_v)
+            range_R = np.where(m["hoeffding"], np.minimum(range_R, allowed), range_R)
     return range_v, range_R, range_K
 
 
@@ -1048,7 +1132,7 @@ def _check_models(cfg: FleetConfig) -> None:
 
     with np.errstate(divide="ignore", invalid="ignore"):
         kappa = np.log(1.0 / cfg.epsilon)
-        c = kappa * cfg.support_const / 3.0
+        c = kappa * row_support(cfg) / 3.0
         # A variance within the tolerance below 0 counts as 0 under the square root.
         check(m["gaussian"], _le(3.0 * np.sqrt(np.maximum(cfg.v_0, 0.0)), cfg.mu_0), "mu_0",
               "must be >= 3*sqrt(v_0) at a gaussian cell")
@@ -1095,7 +1179,7 @@ def _quad_coefficients(cfg: FleetConfig, m: dict) -> tuple:
     Spec, Eq. ``a_quad``: the row is ``chi <= c2 (tau - mu)^2 + c1 (tau - mu)`` with the
     side row ``mu <= side``. NaN at the cells whose row is not quadratic.
     """
-    eps, tau, b = cfg.epsilon, cfg.tau, cfg.support_const
+    eps, tau, b = cfg.epsilon, cfg.tau, row_support(cfg)
     gw = m["gaussian"] | m["wiener"]
     with np.errstate(divide="ignore", invalid="ignore"):
         kappa = np.log(1.0 / eps)
@@ -1246,14 +1330,14 @@ def _range_parts(cfg: FleetConfig, q: str):
     with np.errstate(divide="ignore", invalid="ignore"):
         if q == "mu":
             kappa = np.log(1.0 / eps)
-            side = np.where(m["bernstein"], tau - kappa * cfg.support_const / 3.0, tau)
+            side = np.where(m["bernstein"], tau - kappa * row_support(cfg) / 3.0, tau)
             ig = _ig_caps(cfg, m["inverse_gaussian"]) if m["inverse_gaussian"].any() else side
             ga = _gamma_caps(cfg, m["gamma"]) if m["gamma"].any() else side
             row = np.select([m["inverse_gaussian"], m["gamma"], m["markov"], m["chernoff"]],
                             [ig, ga, eps * tau, tau - kappa / cfg.s_chernoff], default=side)
             start, new, off = cfg.mu_0, cfg.replacement_mu, off_profile(cfg, "mu_off")
         else:
-            row = dict(zip("vRK", _row_ranges(cfg, m)))[q]
+            row = dict(zip("vRK", _row_ranges(cfg, m, TIGHT_RANGES)))[q]
             start, new = {"v": (cfg.v_0, cfg.replacement_v), "R": (cfg.R_0, cfg.R_new),
                           "K": (cfg.cgf_0, cfg.cgf_new)}[q]
             if q == "v":
@@ -1297,9 +1381,9 @@ def load_config(data: dict) -> FleetConfig:
     vehicles = _vehicles(data, "vehicles_per_mission", M, H2, 1)
     vehicles_trans = _vehicles(data, "vehicles_per_mission_trans", M, H1, None)
     d = _lookup(vehicles, vehicles_trans, H1, H2)
-    need = d.sum(axis=0)                            # trains that the missions need, by day
+    need = d.sum(axis=0)                            # vehicles that the missions need, by day
     if F <= need.max():
-        raise ValueError(f"'F' must be > the largest number of trains that the missions need "
+        raise ValueError(f"'F' must be > the largest number of vehicles that the missions need "
                          f"on one day (got F={F}, largest={int(need.max())} "
                          f"on day k={int(np.argmax(need)) + 1}).")
     eligible = _flags(data, "eligible", F, M, per_column=False)
@@ -1400,6 +1484,7 @@ def load_config(data: dict) -> FleetConfig:
         options=_run_options(data, H1, F),
     )
     _check_state(cfg)
+    _warn_epsilon_limits(cfg)
     _check_increments(cfg)
     _check_flags(cfg)
     _derive(cfg)
@@ -1410,8 +1495,8 @@ def load_config(data: dict) -> FleetConfig:
     return cfg
 
 
-# Every FleetConfig attribute whose first axis is the train (spec "Symmetry-Breaking Rows").
-_TRAIN_ARRAYS = (
+# Every FleetConfig attribute whose first axis is the vehicle (spec "Symmetry-Breaking Rows").
+_VEHICLE_ARRAYS = (
     "eligible", "model", "repair_model", "bound_method", "reliability_impl", "encoding",
     "tau", "epsilon", "tangent_ref", "rho", "anchor_mu_0", "anchor_v_0", "anchor_R_0",
     "anchor_K_0", "mu_0", "v_0", "support_0", "R_0", "cgf_0", "replacement_mu",
@@ -1422,16 +1507,16 @@ _TRAIN_ARRAYS = (
     "mu_trans", "v_trans", "support_trans", "cgf_trans", "gamma_beta_trans",
     "mu_off", "v_off", "support_off", "cgf_off",
     "mu_off_trans", "v_off_trans", "support_off_trans", "cgf_off_trans",
-    "support_const", "range_mu", "range_v", "range_R", "range_K",
+    "support_const", "support_base", "range_mu", "range_v", "range_R", "range_K",
 )
 
 
 def symmetry_classes(cfg) -> list:
-    """The classes of identical trains: lists of train indices in increasing order.
+    """The classes of identical vehicles: lists of vehicle indices in increasing order.
 
-    Trains i and i' are identical if every array of ``_TRAIN_ARRAYS`` has equal values at
+    Vehicles i and i' are identical if every array of ``_VEHICLE_ARRAYS`` has equal values at
     i and i', NaN equal to NaN (an absent array, None, is equal to itself).  Only the
-    classes with at least two trains are returned, ordered by their first train.
+    classes with at least two vehicles are returned, ordered by their first vehicle.
     """
     def key(array, i):
         row = np.asarray(array[i])
@@ -1444,25 +1529,25 @@ def symmetry_classes(cfg) -> list:
     groups = {}
     for i in range(cfg.F):
         signature = tuple(None if getattr(cfg, name) is None else key(getattr(cfg, name), i)
-                          for name in _TRAIN_ARRAYS)
+                          for name in _VEHICLE_ARRAYS)
         groups.setdefault(signature, []).append(i)
     return sorted((members for members in groups.values() if len(members) > 1),
                   key=lambda members: members[0])
 
 
 def symmetry_relabel(source: dict, classes, days=None) -> tuple[dict, int]:
-    """Relabel a warm-start source inside each class of identical trains.
+    """Relabel a warm-start source inside each class of identical vehicles.
 
     Spec, "Start, Hints and Completion". Inside each class (the members below the number of
-    trains ``F'`` of the source), the trains are sorted by ``f = sum_k w_k x[i, 0, days[k]]``
+    vehicles ``F'`` of the source), the vehicles are sorted by ``f = sum_k w_k x[i, 0, days[k]]``
     in non-increasing order; ties keep the index order. ``days[k]`` is the source day of the
     day ``k`` of the model (the day mapping of the warm start), so ``f`` is computed on the
     depot binaries mapped to the model, with the weights ``w_k = T - k`` of the model
     (``T = len(days)``, code day ``k = 0, ..., T - 1``). Without ``days``, the source is read
     on its own days (``days[k] = k``, ``T = T'``). Every array of the source with at least two
     axes and ``F'`` as first axis (``x``, ``m``, ``r``, ``r_cycles`` and the others) moves
-    with its train; the permutation commutes with the day mapping.
-    Returns a new source and the number of trains that moved; the input is not changed.
+    with its vehicle; the permutation commutes with the day mapping.
+    Returns a new source and the number of vehicles that moved; the input is not changed.
     """
     if not source or source.get("x") is None:
         return source, 0

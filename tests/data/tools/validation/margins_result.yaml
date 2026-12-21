@@ -1,5 +1,5 @@
 # Hand-written result for margins_input.yaml; the saved states are chosen, not derived (the margin reads saved states, spec 2476).
-# Margins by the table of spec 2479-2488 (tau = 1, kappa = ln(1/eps)), cell (train, component), days 1 and 2:
+# Margins by the table of spec 2479-2488 (tau = 1, kappa = ln(1/eps)), cell (vehicle, component), days 1 and 2:
 #   (0,0) G,  eps .05, mu .30/.25, v .0014/.0010: kappa_G^2 = 1.6448536^2 = 2.7055435
 #         day 1: min{0.7^2 - 2.7055435*0.0014, 0.7} = 0.4862122 ; day 2: min{0.75^2 - 2.7055435*0.001, 0.75} = 0.5597945
 #   (0,1) IG, eta .15, eps .1: cap tau/E[Z|Z>q] = 0.5493234 ; margins cap - mu = 0.3493234, 0.4493234

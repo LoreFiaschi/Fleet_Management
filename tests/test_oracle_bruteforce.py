@@ -2,7 +2,7 @@
 
 Spec: ``spec/spec.tex``, Constraints (698-1625), Full Optimization Problem (1628-1707), Result
 Dictionary and Rules for the Values (1714-1784). Each input of ``tests/data/oracle/bf_*.yaml``
-has F = 2 trains, M = 1 mission, L = 1 or 2 components and T <= 4 days, so that
+has F = 2 vehicles, M = 1 mission, L = 1 or 2 components and T <= 4 days, so that
 ``reference_model.best_reference`` enumerates every schedule of the spec and gives the best
 cost that the spec allows.
 

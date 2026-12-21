@@ -1,4 +1,4 @@
-# penalty_type quadratic (u = max over trains and days of the sum of mu squared), Gaussian cell with the exact form and an inverse Gaussian cell
+# penalty_type quadratic (u = max over vehicles and days of the sum of mu squared), Gaussian cell with the exact form and an inverse Gaussian cell
 F: 3
 M: 1
 L: 2

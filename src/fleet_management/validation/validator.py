@@ -15,9 +15,11 @@ import yaml
 
 from fleet_management.config import INPUT_EXTENSIONS, FleetConfig, load_config, read_input
 from fleet_management.solver import RESULT_EXTENSIONS, read_result
+from fleet_management.validation.polish import polish_result
 from fleet_management.validation.tolerance import (
     binary_tolerance,
     cost_tolerance,
+    gurobi_tolerances,
     report_tolerance,
     resolve_tolerance,
     state_tolerance,
@@ -198,7 +200,8 @@ def _loop_violation(value, H1: int, T: int, y=None) -> float:
     return 0.0 if cells is None else float(cells.max())
 
 
-def check_result(cfg: FleetConfig, result: dict, tol: float | None = None) -> dict:
+def check_result(cfg: FleetConfig, result: dict, tol: float | None = None,
+                 polish: bool = True) -> dict:
     """Check a result against its input without files and return the report.
 
     Spec, section "Structural Validator": the checks, their order and the report keys.
@@ -206,9 +209,36 @@ def check_result(cfg: FleetConfig, result: dict, tol: float | None = None) -> di
     input block ``validation``, else a default per check from the Gurobi tolerances
     (``validation/tolerance.py``). A check over several cells passes if no cell exceeds
     its own tolerance; it reports the largest violation and the tolerance at that cell.
+
+    With ``polish`` (the default) the result is polished first (``validation/polish.py``): the
+    binaries become exactly 0 or 1 and the continuous part is recomputed from them. The check
+    ``binary`` reads the saved binaries against ``IntFeasTol`` (the tolerance of Gurobi for a
+    binary), and every other check reads the polished result with ``FeasibilityTol`` alone
+    (``tol`` and the key ``tolerance`` of the input still replace it). The report holds the key
+    ``polish`` (the polish report, with the rows that the polished states break and, for
+    information, the largest violation of the unpolished result under the old tolerances);
+    ``passed`` is false if the polished states break a row. With ``polish=False`` the saved
+    values are checked as they are, with the tolerances of ``tolerance.py``.
     """
     check_sizes(cfg, result)
     single = resolve_tolerance(cfg, tol)
+    reported = single                                    # the tolerance that the report names
+    info = None
+    raw_binary = None
+    if polish:
+        raw = [np.asarray(result[key], dtype=float) for key in ("x", "m", "r")]
+        if has_cycles(cfg):
+            raw.append(np.where(cycle_mask(cfg)[..., None],
+                                np.asarray(result["r_cycles"], dtype=float), 0.0))
+        raw_binary = max(float(np.max(np.minimum(np.abs(a), np.abs(a - 1.0)))) for a in raw)
+        tol_raw_binary = binary_tolerance(cfg, single)
+        unpolished = check_result(cfg, result, tol, polish=False)
+        result, info = polish_result(cfg, result)
+        info["unpolished"] = {"passed": unpolished["passed"],
+                              "max_violation": unpolished["max_violation"],
+                              "tolerance": unpolished["tolerance"]}
+        if single is None:
+            single = gurobi_tolerances(cfg)[0]            # FeasibilityTol alone
     x, m, r = (np.asarray(result[key], dtype=float) for key in ("x", "m", "r"))
     x0 = x[:, 0, :][:, None, :]
     cycles = has_cycles(cfg)
@@ -237,8 +267,11 @@ def check_result(cfg: FleetConfig, result: dict, tol: float | None = None) -> di
 
     tol_binary = binary_tolerance(cfg, single)
     binary_arrays = [x, m, r] + ([r_cycles] if cycles else [])
-    add("binary", max(float(np.max(np.minimum(np.abs(a), np.abs(a - 1.0)))) for a in binary_arrays),
-        tol_binary)
+    if polish:                                        # the saved binaries, against IntFeasTol
+        add("binary", raw_binary, tol_raw_binary)
+    else:
+        add("binary", max(float(np.max(np.minimum(np.abs(a), np.abs(a - 1.0))))
+                          for a in binary_arrays), tol_binary)
     add("one_activity", max(0.0, float(np.max(x.sum(axis=1) - 1.0))), tol_binary)
     add("mission_coverage", float(np.max(np.abs(x[:, 1:, :].sum(axis=0) - cfg.d))), tol_binary)
 
@@ -277,15 +310,21 @@ def check_result(cfg: FleetConfig, result: dict, tol: float | None = None) -> di
     add("objective", max(0.0, recomputed - saved) / max(1.0, abs(saved)),
         cost_tolerance(cfg, single))
 
-    return {
+    report = {
         "status": result.get("status"),
         "solver_objective": saved,
         "recomputed_objective": recomputed,
-        "tolerance": report_tolerance(cfg, single),
+        "tolerance": report_tolerance(cfg, reported),
         "checks": checks,
         "passed": all(check["passed"] for check in checks),
         "max_violation": max(check["violation"] for check in checks),
     }
+    if polish:
+        report["polish"] = info
+        row_violation = max((v["violation"] for v in info["violations"]), default=0.0)
+        report["passed"] = report["passed"] and not info["violations"]
+        report["max_violation"] = max(report["max_violation"], row_violation)
+    return report
 
 
 def validate(
@@ -293,6 +332,7 @@ def validate(
     results_path: str,
     validation_path: str = "validation.yaml",
     tol: float | None = None,
+    polish: bool = True,
 ) -> dict:
     """
     Check a saved result against its input and write the report (spec, "Structural Validator").
@@ -315,6 +355,10 @@ def validate(
         One tolerance for every check: a check passes if its violation is at most ``tol``.
         If ``None``, the key ``tolerance`` of the input block ``validation`` is used, else
         a default per check from the Gurobi tolerances of the input (``tolerance.py``).
+
+    polish : bool
+        If ``True`` (default), polish the result before the checks (``check_result``); if
+        ``False``, check the saved values with the tolerances of ``tolerance.py``.
 
     Returns
     -------
@@ -357,7 +401,7 @@ def validate(
 
     # --- Read, check and write ---
     cfg = load_config(read_input(input_file))
-    report = check_result(cfg, read_result(results_file), tol)
+    report = check_result(cfg, read_result(results_file), tol, polish)
     _save_validation_report(report, validation_file)
 
     return report

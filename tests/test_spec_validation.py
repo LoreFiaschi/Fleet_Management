@@ -40,6 +40,17 @@ from fleet_management.validation.dashboard_gamma import load_gamma_diagnostic
 from fleet_management.validation.dashboard_inspector import load_inspector
 from fleet_management.validation.validator import check_result, validate
 
+# These tests check the saved values as saved. The polish default (``validation/polish.py``)
+# recomputes them, so these functions run with ``polish=False``; ``tests/test_polish.py``
+# tests the polish.
+import functools as _functools
+validate_gamma_replay_schedule = _functools.partial(validate_gamma_replay_schedule, polish=False)
+validate_gamma_replay_files = _functools.partial(validate_gamma_replay_files, polish=False)
+validate_gamma_tail_bound_schedule = _functools.partial(validate_gamma_tail_bound_schedule, polish=False)
+validate_gamma_tail_bound_files = _functools.partial(validate_gamma_tail_bound_files, polish=False)
+validate_gamma_schedule = _functools.partial(validate_gamma_schedule, polish=False)
+validate_gamma_schedule_files = _functools.partial(validate_gamma_schedule_files, polish=False)
+
 DATA = Path(__file__).parent / "data" / "tools" / "validation"
 
 CHECK_ORDER = ["binary", "one_activity", "mission_coverage", "eligibility", "depot_gating", "idle",
@@ -71,7 +82,7 @@ def write_yaml(path, data):
 
 
 def put(res, key, i, j, k, value):
-    """Set res[key][i][j][k] (arrays are nested lists, the first axis is the train)."""
+    """Set res[key][i][j][k] (arrays are nested lists, the first axis is the vehicle)."""
     res[key][i][j][k] = value
 
 
@@ -79,7 +90,7 @@ def run_validate(tmp_path, inp, res, tol=1e-6, name="case"):
     """Write an input and a result mapping, run ``validate``, return its report."""
     in_path = write_yaml(tmp_path / f"{name}_in.yaml", inp)
     res_path = write_yaml(tmp_path / f"{name}_res.yaml", res)
-    return validate(in_path, res_path, str(tmp_path / f"{name}_rep.yaml"), tol=tol)
+    return validate(in_path, res_path, str(tmp_path / f"{name}_rep.yaml"), tol=tol, polish=False)
 
 
 def records(report):
@@ -192,7 +203,7 @@ def _nonzero(report):
 def test_validate_binary_violation(tmp_path):
     """Spec 2424: an entry 0.4 of x is at distance 0.4 from {0,1}; the other rows change as implied.
 
-    x[0][1][0] (train 0 flies mission 1 on day 1) = 0.4: mission_coverage = |0.4 - 1| = 0.6
+    x[0][1][0] (vehicle 0 serves mission 1 on day 1) = 0.4: mission_coverage = |0.4 - 1| = 0.6
     (spec 2426); one_activity sum 0.4 <= 1 (no violation); the depot row and the cost are unchanged."""
     res = gaussian_without_idle()
     put(res, "x", 0, 1, 0, 0.4)
@@ -216,13 +227,13 @@ def test_validate_binary_covers_m_and_r(tmp_path):
     assert near(v["depot_gating"], 0.7)
     assert set(v) <= {"binary", "depot_gating", "objective"}
     res = gaussian_without_idle()
-    put(res, "m", 1, 0, 1, 0.2)         # distance 0.2 from 0; day 2 of train 1 flies: gating 0.2 > x_100? = 0
+    put(res, "m", 1, 0, 1, 0.2)         # distance 0.2 from 0; day 2 of vehicle 1 serves: gating 0.2 > x_100? = 0
     report = run_validate(tmp_path, load_yaml("gaussian_input.yaml"), res, name="m")
     assert near(records(report)["binary"]["violation"], 0.2)
 
 
 def test_validate_one_activity_violation(tmp_path):
-    """Spec 2425: train 0 both at the depot and flying on day 1: sum_j x = 2, violation 1.
+    """Spec 2425: vehicle 0 both at the depot and serving on day 1: sum_j x = 2, violation 1.
     The extra depot day costs C_M = 1 more (Eq. a_daycost): the saved objective is 14.85."""
     res = gaussian_without_idle()
     put(res, "x", 0, 0, 0, 1)
@@ -234,7 +245,7 @@ def test_validate_one_activity_violation(tmp_path):
 
 
 def test_validate_mission_coverage_violation(tmp_path):
-    """Spec 2426: nobody flies mission 1 on day 1 (sum_i x_i1k = 0): violation |0 - 1| = 1."""
+    """Spec 2426: nobody serves mission 1 on day 1 (sum_i x_i1k = 0): violation |0 - 1| = 1."""
     res = gaussian_without_idle()
     put(res, "x", 0, 1, 0, 0)
     report = run_validate(tmp_path, load_yaml("gaussian_input.yaml"), res)
@@ -242,9 +253,9 @@ def test_validate_mission_coverage_violation(tmp_path):
     assert near(records(report)["mission_coverage"]["violation"], 1.0)
 
 
-def test_validate_mission_coverage_two_flyers(tmp_path):
-    """Spec 2426: two trains fly mission 1 on day 3 (sum = 2): violation |2 - 1| = 1, and the depot
-    train 1 flies on a depot day: one_activity violation 1 as well (x_100 + x_111 = 2)."""
+def test_validate_mission_coverage_two_servers(tmp_path):
+    """Spec 2426: two vehicles serve mission 1 on day 3 (sum = 2): violation |2 - 1| = 1, and the depot
+    vehicle 1 serves on a depot day: one_activity violation 1 as well (x_100 + x_111 = 2)."""
     res = gaussian_without_idle()
     put(res, "x", 1, 1, 2, 1)
     report = run_validate(tmp_path, load_yaml("gaussian_input.yaml"), res)
@@ -254,7 +265,7 @@ def test_validate_mission_coverage_two_flyers(tmp_path):
 
 
 def test_validate_depot_gating_violation(tmp_path):
-    """Spec 2427: a repair of train 0 on day 1, when it flies (x_{0,0,1} = 0): m + r - x_i0k = 1."""
+    """Spec 2427: a repair of vehicle 0 on day 1, when it serves (x_{0,0,1} = 0): m + r - x_i0k = 1."""
     res = gaussian_without_idle()
     put(res, "m", 0, 0, 0, 1)
     report = run_validate(tmp_path, load_yaml("gaussian_input.yaml"), res)
@@ -263,7 +274,7 @@ def test_validate_depot_gating_violation(tmp_path):
 
 
 def test_validate_depot_gating_replacement_not_allowed(tmp_path):
-    """Spec 2427: x^r = 0 is required when allow_replacement is false. The replacement of train 1 on
+    """Spec 2427: x^r = 0 is required when allow_replacement is false. The replacement of vehicle 1 on
     day 3 (a depot day) then violates the row; the excess of x^r over 0 is 1."""
     inp = load_yaml("gaussian_input.yaml")
     inp["allow_replacement"] = False
@@ -286,7 +297,7 @@ def test_validate_idle_violation(tmp_path):
 
 def test_validate_idle_on_a_plain_depot_day(tmp_path):
     """Spec 2428: a depot day without intervention has idle = x_i0k - m - r = 1. Removing the repair of
-    train 0 on day 2 (m = 0, z = 0) makes the saved idle (0) wrong by 1."""
+    vehicle 0 on day 2 (m = 0, z = 0) makes the saved idle (0) wrong by 1."""
     res = load_yaml("gaussian_result.yaml")
     put(res, "m", 0, 0, 1, 0)
     put(res, "z", 0, 0, 1, 0.0)
@@ -320,7 +331,7 @@ LOOP_CASES = [("R", [0.1, 0.2, 0.35], 0.25), ("K", [0.5, 0.6, 0.9], 0.4),
 @pytest.mark.parametrize("key, series, expected", LOOP_CASES)
 def test_validate_each_loop_check(tmp_path, key, series, expected):
     """Spec 2429: loop_<q> for q in R, K, g_mu, g_v, g_R, g_K is max(0, q_T - q_H1) = last - first.
-    The key holds numbers for train 1 only; train 0 holds null, which is skipped (spec 2429)."""
+    The key holds numbers for vehicle 1 only; vehicle 0 holds null, which is skipped (spec 2429)."""
     res = gaussian_without_idle()
     res[key] = [[[None, None, None]], [series]]
     report = run_validate(tmp_path, load_yaml("gaussian_input.yaml"), res)
@@ -615,7 +626,7 @@ def test_inspector_loads_pair_and_runs_check_result(tmp_path):
 
 def test_inspector_gaussian_margins_by_hand(tmp_path):
     """Spec 2480: margin of a G cell min{(tau-mu)^2 - kappa_G^2 v, tau-mu}, kappa_G = Phi^-1(0.95).
-    Train 0 mu 0.3, 0.15, 0.25 and v 0.0014, 0.00035, 0.00085 (result file); first day: 0.7^2 - 2.7055435*0.0014."""
+    Vehicle 0 mu 0.3, 0.15, 0.25 and v 0.0014, 0.00035, 0.00085 (result file); first day: 0.7^2 - 2.7055435*0.0014."""
     state = load_inspector(str(DATA / "gaussian_input.yaml"), str(DATA / "gaussian_result.yaml"), 1e-6)
     margins = np.asarray(state["margins"], dtype=float)
     assert margins.shape == (2, 1, 3)
@@ -729,15 +740,15 @@ def test_inspector_nan_entries_are_left_out(tmp_path):
 
 def test_inspector_repeatability_table():
     """Spec 2490: Repeatability shows both values and the margin q_H1 - q_T for each cell and saved
-    quantity with numbers at days H1 and T. Train 1 of the Gaussian pair, mu: 0.05 and 0.0."""
+    quantity with numbers at days H1 and T. Vehicle 1 of the Gaussian pair, mu: 0.05 and 0.0."""
     state = load_inspector(str(DATA / "gaussian_input.yaml"), str(DATA / "gaussian_result.yaml"), 1e-6)
     loops = state["loops"]
     mu_rows = loops[loops["quantity"] == "mu"]
     assert len(mu_rows) == 2
-    row = mu_rows[mu_rows["train"] == 2].iloc[0]
+    row = mu_rows[mu_rows["vehicle"] == 2].iloc[0]
     assert near(float(row["value_at_H1"]), 0.05) and near(float(row["value_at_T"]), 0.0)
     assert near(float(row["margin"]), 0.05)
-    row = mu_rows[mu_rows["train"] == 1].iloc[0]
+    row = mu_rows[mu_rows["vehicle"] == 1].iloc[0]
     assert near(float(row["margin"]), 0.3 - 0.25, 1e-9)
     assert bool(loops["holds"].all())
     assert set(loops["quantity"]) == {"mu", "v"}              # only the quantities saved with numbers
@@ -807,7 +818,7 @@ def test_gamma_diagnostic_loads_valid_pair():
     expected = {(1, 1): gsf(.75, 5), (1, 2): gsf(.75, 10), (1, 3): gsf(1.35, 10), (2, 1): gsf(.5, 10),
                 (2, 2): conv_tail(.5, 10, .25, 5), (2, 3): 0.0}
     for _, row in tails.iterrows():
-        bound = expected[(int(row["train"]), int(row["day"]))]
+        bound = expected[(int(row["vehicle"]), int(row["day"]))]
         assert near(float(row["tail_upper_bound"]), bound, 1e-6, 1e-10)
         assert near(float(row["epsilon"]), 0.1)
         assert near(float(row["slack"]), 0.1 - bound, 1e-6, 1e-10)
@@ -816,20 +827,20 @@ def test_gamma_diagnostic_loads_valid_pair():
 
 def test_gamma_diagnostic_marks_days_that_do_not_hold(tmp_path):
     """Spec 2502: a day holds if epsilon minus the bound is at least -tolerance. With epsilon = 0.001 the
-    train-1 day-1 tail 0.0035261 fails; the cap A1(5, 0.001)/5 = 0.0778 is below the saved means 0.15
-    (train 0 day 1), 0.135 (train 0 day 3) and 0.10 (train 1 day 2); 0.075 and 0.05 hold."""
+    vehicle-1 day-1 tail 0.0035261 fails; the cap A1(5, 0.001)/5 = 0.0778 is below the saved means 0.15
+    (vehicle 0 day 1), 0.135 (vehicle 0 day 3) and 0.10 (vehicle 1 day 2); 0.075 and 0.05 hold."""
     inp = load_yaml("gamma_ardinf_input.yaml")
     inp["epsilon"] = 0.001
     cfg_in = write_yaml(tmp_path / "in.yaml", inp)
     state = load_gamma_diagnostic(cfg_in, str(DATA / "gamma_ardinf_result.yaml"), 1e-6)
     expected_tails = {(1, 1): gsf(.75, 5), (1, 2): gsf(.75, 10), (1, 3): gsf(1.35, 10),
                       (2, 1): gsf(.5, 10), (2, 2): conv_tail(.5, 10, .25, 5), (2, 3): 0.0}
-    holds = {(int(r["train"]), int(r["day"])): bool(r["holds"]) for _, r in state["tails"].iterrows()}
+    holds = {(int(r["vehicle"]), int(r["day"])): bool(r["holds"]) for _, r in state["tails"].iterrows()}
     assert holds == {k: (0.001 - b >= -1e-6) for k, b in expected_tails.items()}
     assert holds[(1, 1)] is False and sum(not h for h in holds.values()) == 1
     cap = gamma_cap(5.0, 1.0, 0.001)
     mu = {(1, 1): 0.15, (1, 2): 0.075, (1, 3): 0.135, (2, 1): 0.05, (2, 2): 0.10, (2, 3): 0.0}
-    mean_holds = {(int(r["train"]), int(r["day"])): bool(r["holds"]) for _, r in state["means"].iterrows()}
+    mean_holds = {(int(r["vehicle"]), int(r["day"])): bool(r["holds"]) for _, r in state["means"].iterrows()}
     assert mean_holds == {k: (cap - m >= -1e-6) for k, m in mu.items()}
     assert state["overview"]["valid"] is False               # the cap row is violated (replay validator)
 
@@ -884,7 +895,7 @@ def _only_record(report):
 
 
 def test_replay_tracked_mean_record(tmp_path):
-    """Spec 2554, 2549: saved mu below the reference. Train 1, day 2 (mission): reference 0.10, saved 0.09:
+    """Spec 2554, 2549: saved mu below the reference. Vehicle 1, day 2 (mission): reference 0.10, saved 0.09:
     error 0.01, recorded with 0-based i = 1, l = 0, k = 1 and the event mission."""
     cfg, result, _, _ = gamma_ardinf_pair(tmp_path, lambda r: put(r, "mu", 1, 0, 1, 0.09))
     report = validate_gamma_replay_schedule(cfg, result)
@@ -896,7 +907,7 @@ def test_replay_tracked_mean_record(tmp_path):
 
 
 def test_replay_mean_anchor_record(tmp_path):
-    """Spec 2555: under ard1 the same for g_mu. Train 1, day 2: reference anchor 0.07, saved 0.06."""
+    """Spec 2555: under ard1 the same for g_mu. Vehicle 1, day 2: reference anchor 0.07, saved 0.06."""
     cfg, result, _, _ = gamma_ard1_pair(tmp_path, lambda r: put(r, "g_mu", 1, 0, 1, 0.06))
     rec = _only_record(validate_gamma_replay_schedule(cfg, result))
     assert (rec["i"], rec["l"], rec["k"], rec["event"], rec["field"]) == (1, 0, 1, "mission", "mean_anchor")
@@ -906,7 +917,7 @@ def test_replay_mean_anchor_record(tmp_path):
 
 def test_replay_removed_mean_record_ardinf(tmp_path):
     """Spec 2556: z below x^m rho (mu_{k-1} - g_{k-1}), g = 0 under ardinf, mu_0 on day 1.
-    Train 1, day 1 repair: 0.5*(0.1 - 0) = 0.05; saved z 0.04: error 0.01."""
+    Vehicle 1, day 1 repair: 0.5*(0.1 - 0) = 0.05; saved z 0.04: error 0.01."""
     cfg, result, _, _ = gamma_ardinf_pair(tmp_path, lambda r: put(r, "z", 1, 0, 0, 0.04))
     rec = _only_record(validate_gamma_replay_schedule(cfg, result))
     assert (rec["i"], rec["l"], rec["k"], rec["event"], rec["field"]) == (1, 0, 0, "repair", "removed_mean")
@@ -915,7 +926,7 @@ def test_replay_removed_mean_record_ardinf(tmp_path):
 
 
 def test_replay_removed_mean_record_ard1(tmp_path):
-    """Spec 2556: under ard1 the anchor enters: day 1 repair of train 1: 0.5*(mu_0 - g_0) = 0.5*(0.1 - 0.04) = 0.03;
+    """Spec 2556: under ard1 the anchor enters: day 1 repair of vehicle 1: 0.5*(mu_0 - g_0) = 0.5*(0.1 - 0.04) = 0.03;
     saved z 0.02: error 0.01."""
     cfg, result, _, _ = gamma_ard1_pair(tmp_path, lambda r: put(r, "z", 1, 0, 0, 0.02))
     rec = _only_record(validate_gamma_replay_schedule(cfg, result))
@@ -938,7 +949,7 @@ def test_replay_removed_mean_skipped_where_z_is_nan(tmp_path):
 
 def test_replay_cap_record(tmp_path):
     """Spec 2557, 1298: mu above A1(beta* tau, eps)/beta*; beta* = min(5, 10, 5) = 5, t = 5, eps = 0.1.
-    Train 1, day 2 (mission) saved 0.9: error 0.9 - A1/5, expected = the cap (independent scipy cap)."""
+    Vehicle 1, day 2 (mission) saved 0.9: error 0.9 - A1/5, expected = the cap (independent scipy cap)."""
     cfg, result, _, _ = gamma_ardinf_pair(tmp_path, lambda r: put(r, "mu", 1, 0, 1, 0.9))
     rec = _only_record(validate_gamma_replay_schedule(cfg, result))
     cap = gamma_cap(5.0, 1.0, 0.1)
@@ -949,7 +960,7 @@ def test_replay_cap_record(tmp_path):
 
 
 def test_replay_repeatability_record(tmp_path):
-    """Spec 2558, 2560: mu_T above mu_H1: train 0, day 3 saved 0.16 against 0.15 at day H1: error 0.01,
+    """Spec 2558, 2560: mu_T above mu_H1: vehicle 0, day 3 saved 0.16 against 0.15 at day H1: error 0.01,
     recorded on day T (k = 2) with its event mission; expected = the saved value on day H1."""
     cfg, result, _, _ = gamma_ardinf_pair(tmp_path, lambda r: put(r, "mu", 0, 0, 2, 0.16))
     rec = _only_record(validate_gamma_replay_schedule(cfg, result))
@@ -959,7 +970,7 @@ def test_replay_repeatability_record(tmp_path):
 
 
 def test_replay_repeatability_of_the_anchor(tmp_path):
-    """Spec 2558: the same for the saved anchor. Train 0 (ard1), g_T = 0.05 against g_H1 = 0.04: error 0.01.
+    """Spec 2558: the same for the saved anchor. Vehicle 0 (ard1), g_T = 0.05 against g_H1 = 0.04: error 0.01.
     The anchor above the reference is not a tracked-anchor violation (one-sided, spec 2555)."""
     cfg, result, _, _ = gamma_ard1_pair(tmp_path, lambda r: put(r, "g_mu", 0, 0, 2, 0.05))
     rec = _only_record(validate_gamma_replay_schedule(cfg, result))
@@ -976,7 +987,7 @@ def test_replay_tolerance_decides(tmp_path):
 
 
 def test_replay_global_violation_more_than_one_activity(tmp_path):
-    """Spec 2541: train 0 at the depot and flying on day 1: one string; the event of the day is mission."""
+    """Spec 2541: vehicle 0 at the depot and serving on day 1: one string; the event of the day is mission."""
     cfg, result, _, _ = gamma_ardinf_pair(tmp_path, lambda r: put(r, "x", 0, 0, 0, 1))
     report = validate_gamma_replay_schedule(cfg, result)
     assert len(report["global_violations"]) == 1 and report["valid"] is False
@@ -985,7 +996,7 @@ def test_replay_global_violation_more_than_one_activity(tmp_path):
 
 
 def test_replay_global_violation_mission_not_covered(tmp_path):
-    """Spec 2542: nobody flies on day 1: one string (the validator does not stop)."""
+    """Spec 2542: nobody serves on day 1: one string (the validator does not stop)."""
     cfg, result, _, _ = gamma_ardinf_pair(tmp_path, lambda r: put(r, "x", 0, 1, 0, 0))
     report = validate_gamma_replay_schedule(cfg, result)
     assert len(report["global_violations"]) == 1 and report["valid"] is False
@@ -993,7 +1004,7 @@ def test_replay_global_violation_mission_not_covered(tmp_path):
 
 
 def test_replay_global_violation_repair_and_replacement_together(tmp_path):
-    """Spec 2543: train 1 repairs and replaces on day 3: one string. The event is replacement (spec 2514),
+    """Spec 2543: vehicle 1 repairs and replaces on day 3: one string. The event is replacement (spec 2514),
     so the repair row reads rho*(mu_2 - 0) = 0.05; z[1][0][2] = 0.05 makes that error 0."""
     def edit(res):
         put(res, "m", 1, 0, 2, 1)
@@ -1005,7 +1016,7 @@ def test_replay_global_violation_repair_and_replacement_together(tmp_path):
 
 
 def test_replay_global_violation_intervention_on_mission_day(tmp_path):
-    """Spec 2544: a repair of train 0 on day 1 while it flies is a global violation. The event is repair; the
+    """Spec 2544: a repair of vehicle 0 on day 1 while it serves is a global violation. The event is repair; the
     repair row 0.5*(mu_0 - 0) = 0.05 is met by z = 0.05. The day has a mission and no depot day, so both
     reasons hold; the spec gives one string per occurrence (line 2538), so exactly one string."""
     def edit(res):
@@ -1133,9 +1144,9 @@ def test_replay_files_write_before_raising(tmp_path):
 # 6. Events of the days (spec 2514)
 # ---------------------------------------------------------------------------
 def test_events_of_the_days_in_every_validator(tmp_path):
-    """Spec 2514: replacement, else repair, else mission (train flies a mission), else idle; also on a day
-    with a global violation. Pair gamma_ardinf: train 0 mission, repair, mission; train 1 repair, mission,
-    replacement. Variant: nobody flies day 1 (train 0 has no activity) -> train 0's event on day 1 is idle."""
+    """Spec 2514: replacement, else repair, else mission (vehicle serves a mission), else idle; also on a day
+    with a global violation. Pair gamma_ardinf: vehicle 0 mission, repair, mission; vehicle 1 repair, mission,
+    replacement. Variant: nobody serves day 1 (vehicle 0 has no activity) -> vehicle 0's event on day 1 is idle."""
     cfg, result, _, _ = gamma_ardinf_pair(tmp_path)
     steps = validate_gamma_tail_bound_schedule(cfg, result, include_steps=True)["steps"]
     events = {(s["i"], s["k"]): s["event"] for s in steps}
@@ -1212,7 +1223,7 @@ def test_exact_validator_tails_against_scipy_ardinf(tmp_path):
 
 
 def test_exact_validator_tails_against_scipy_ard1(tmp_path):
-    """Spec 2599-2601: ard1 frozen part. The repaired terms join the frozen part (train 1 day 1: Gamma(.2,5)
+    """Spec 2599-2601: ard1 frozen part. The repaired terms join the frozen part (vehicle 1 day 1: Gamma(.2,5)
     + Gamma(.3,10), frozen mean 0.04 + 0.03 = 0.07); a replacement term is frozen (constant 0, mean 0)."""
     cfg, result, _, _ = gamma_ard1_pair(tmp_path)
     report = validate_gamma_tail_bound_schedule(cfg, result, include_steps=True)
@@ -1235,7 +1246,7 @@ def test_exact_validator_tails_against_scipy_ard1(tmp_path):
 
 def test_exact_validator_known_constant_shifts_the_threshold(tmp_path):
     """Spec 2602: without gamma_beta_0 the initial damage is the known constant c = 0.1 and the tail is
-    Pr(sum of the terms > tau - c). Train 0 day 1: terms Gamma(.25, 5): Pr(> 0.9). Day 2 (repair):
+    Pr(sum of the terms > tau - c). Vehicle 0 day 1: terms Gamma(.25, 5): Pr(> 0.9). Day 2 (repair):
     the constant scales by 1 - rho (c = 0.05) and the term rate by 2: Gamma(.25, 10), Pr(> 0.95)."""
     def edit_input(inp):
         del inp["gamma_beta_0"]
@@ -1252,7 +1263,7 @@ def test_exact_validator_known_constant_shifts_the_threshold(tmp_path):
 def test_exact_validator_constant_not_below_tau(tmp_path):
     """Spec 2602: the tail is 1 if c >= tau and some term exists; without terms it is 1 if c > tau, else 0.
     The constants are set on the loaded configuration (an input check forbids them). Initial damage
-    c = tau = 1: day 1 of train 0 has a term: tail 1. Replacement constant tau on train 1's day 3: no
+    c = tau = 1: day 1 of vehicle 0 has a term: tail 1. Replacement constant tau on vehicle 1's day 3: no
     term, c = tau: tail 0; replacement constant 1.2 > tau: tail 1."""
     def edit_input(inp):
         del inp["gamma_beta_0"]
@@ -1288,7 +1299,7 @@ def test_exact_validator_report_keys_and_include_steps(tmp_path):
         for key in STEP_KEYS:
             assert key in s, key
     assert len(report["steps"]) == 6
-    # minimum of epsilon minus the upper bound: the largest bound is train 0 day 1, 0.0035261
+    # minimum of epsilon minus the upper bound: the largest bound is vehicle 0 day 1, 0.0035261
     worst = max(s["exact_tail_upper_bound"] for s in report["steps"])
     assert near(report["minimum_reliability_slack"], 0.1 - worst, 1e-9, 1e-12)
     assert near(report["minimum_reliability_slack"], 0.1 - gsf(.75, 5), 1e-6, 1e-9)
@@ -1299,7 +1310,7 @@ def test_exact_validator_report_keys_and_include_steps(tmp_path):
 
 
 def test_exact_validator_reliability_record(tmp_path):
-    """Spec 2611, 2615: with epsilon = 0.001 only train 0 day 1 (tail 0.0035261) fails; the record has
+    """Spec 2611, 2615: with epsilon = 0.001 only vehicle 0 day 1 (tail 0.0035261) fails; the record has
     field reliability, expected epsilon, saved the upper bound (spec 2615), 0-based i, l, k."""
     def edit_input(inp):
         inp["epsilon"] = 0.001
@@ -1321,9 +1332,9 @@ def test_exact_validator_reliability_record(tmp_path):
 
 
 def test_exact_validator_pass_rule_means(tmp_path):
-    """Spec 2612-2615: the saved mean must be at least E D_k - tolerance. Train 1 day 2: exact mean 0.10
+    """Spec 2612-2615: the saved mean must be at least E D_k - tolerance. Vehicle 1 day 2: exact mean 0.10
     (0.05 + 0.05), saved 0.09: a tracked_mean record, expected E D_k. Under ard1, a saved anchor below the
-    exact mean of the frozen part (train 1, day 2: 0.07) gives a mean_anchor record."""
+    exact mean of the frozen part (vehicle 1, day 2: 0.07) gives a mean_anchor record."""
     cfg, result, _, _ = gamma_ardinf_pair(tmp_path, lambda r: put(r, "mu", 1, 0, 1, 0.09))
     report = validate_gamma_tail_bound_schedule(cfg, result)
     recs = [v for v in report["violations"] if v["field"] == "tracked_mean"]
@@ -1350,10 +1361,10 @@ def test_exact_validator_global_violation_makes_it_invalid(tmp_path):
 
 def test_exact_validator_series_term_limit(tmp_path):
     """Spec 2619: RuntimeError when the series does not reach convolution_tolerance within max_series_terms.
-    Train 1 day 2 convolves two different rates (10 and 5): one term is not enough."""
+    Vehicle 1 day 2 convolves two different rates (10 and 5): one term is not enough."""
     cfg, result, _, _ = gamma_ardinf_pair(tmp_path)
     with pytest.raises(RuntimeError):
-        validate_gamma_tail_bound_schedule(cfg, result, max_series_terms=1)
+        validate_gamma_tail_bound_schedule(cfg, result, max_series_terms=1, chernoff_fallback=False)
     assert validate_gamma_tail_bound_schedule(cfg, result, max_series_terms=100000)["valid"] is True
 
 
@@ -1629,5 +1640,5 @@ def test_dispatcher_files(tmp_path):
     with pytest.raises(ValueError):
         validate_gamma_schedule_files(in_path, str(DATA / "gamma_ardinf_result.yaml"), str(tmp_path / "x.txt"))
     # the public name is exported
-    assert fleet_management.validate_gamma_schedule is validate_gamma_schedule
-    assert fleet_management.validate_gamma_replay_schedule is validate_gamma_replay_schedule
+    assert fleet_management.validate_gamma_schedule is validate_gamma_schedule.func
+    assert fleet_management.validate_gamma_replay_schedule is validate_gamma_replay_schedule.func

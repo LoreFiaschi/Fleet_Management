@@ -15,7 +15,7 @@ tau: 1.0
 epsilon: [[0.05, 0.05], [0.05, 0.05], [0.10, 0.10]]
 tangent_ref: 0.4        # tangent cell only
 pwl_points: 6           # pwl cell only
-rho: [0.8, 0.7]         # per component, the same for every train
+rho: [0.8, 0.7]         # per component, the same for every vehicle
 
 mu_0: [[0.12, 0.10], [0.15, 0.08], [0.09, 0.14]]
 v_0: [[0.0004, null], [0.0005, null], [0.0004, null]]

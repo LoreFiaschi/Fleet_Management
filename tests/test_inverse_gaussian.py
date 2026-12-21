@@ -7,10 +7,10 @@ has at most about 100 variables and rows, far below the size limit of the free
 Gurobi licence. The check of the replacement state that uses the cap is tested in
 ``tests/test_config.py``.
 
-The reference case is worked by hand: two trains, one mission, one component,
+The reference case is worked by hand: two vehicles, one mission, one component,
 horizon ``H1 = H2 = 2``, ``eta = 0.5``, ``epsilon = 0.1``, ``tau = 1``, so the
-cap is ``mu_bar = 0.3823093163``. Train 0 flies, is repaired, flies and is
-replaced. Train 1 flies on days 2 and 4 and adds no degradation.
+cap is ``mu_bar = 0.3823093163``. Vehicle 0 serves, is repaired, serves and is
+replaced. Vehicle 1 serves on days 2 and 4 and adds no degradation.
 """
 
 import os
@@ -43,14 +43,14 @@ def _data(**changes) -> dict:
     return data
 
 
-# (train, activity, day index) of every binary equal to 1; activity 0 is the depot
+# (vehicle, activity, day index) of every binary equal to 1; activity 0 is the depot
 _SCHEDULE = {
     "x": [(0, 1, 0), (0, 0, 1), (0, 1, 2), (0, 0, 3), (1, 1, 1), (1, 1, 3)],
     "m": [(0, 0, 1)],
     "r": [(0, 0, 3)],
 }
-# expected arrays of train 0 (hand_giw.py); train 1 keeps mu = 0.1
-_TRAIN_0 = {
+# expected arrays of vehicle 0 (hand_giw.py); vehicle 1 keeps mu = 0.1
+_VEHICLE_0 = {
     "ard1": {"mu": [0.25, 0.175, 0.325, 0.05], "g_mu": [0.1, 0.175, 0.175, 0.05],
              "z": [0.0, 0.075, 0.0, 0.0]},
     "ardinf": {"mu": [0.25, 0.125, 0.275, 0.05], "z": [0.0, 0.125, 0.0, 0.0]},
@@ -146,7 +146,7 @@ def test_registered():
 def test_dynamics(encoding, law):
     ctx, out = _solve_fixed(_data(encoding=encoding, repair_model=law))
     assert out["status"] == "optimal"
-    expected = _TRAIN_0[law]
+    expected = _VEHICLE_0[law]
     np.testing.assert_allclose(out["mu"][0, 0], expected["mu"], atol=1e-6)
     np.testing.assert_allclose(out["z"][0, 0], expected["z"], atol=1e-6)
     np.testing.assert_allclose(out["mu"][1, 0], [0.1] * 4, atol=1e-6)
@@ -172,8 +172,8 @@ def test_cap_rows():
     assert getattr(ctx.model.Params, "NonConvex", None) != 2
 
 
-# H = [1, 1]: train 0 flies on day 1 and is idle on day 2, so mu = 0.1 + mu_inc on
-# both days; train 1 is idle, then flies with zero increment
+# H = [1, 1]: vehicle 0 serves on day 1 and is idle on day 2, so mu = 0.1 + mu_inc on
+# both days; vehicle 1 is idle, then serves with zero increment
 @pytest.mark.parametrize("scale, feasible", [(0.99, True), (1.01, False)])
 def test_cap_boundary(scale, feasible):
     increment = scale * _MU_BAR - 0.1

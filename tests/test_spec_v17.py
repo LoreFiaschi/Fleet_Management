@@ -11,9 +11,9 @@ a_phases, a_objective with the cycle cost of Eq. cy_cost.
 
 The cell of the hand computation is the one of ``tests/test_spec_v15.py``: inverse Gaussian, ``tau = 1``,
 ``epsilon = 0.1``, ``eta = 0.5``, ``rho = 0.2``, ``mu_0 = 0.1``, off-mission increment 0.02, ``M_mu = mu_bar + 0.02``
-with ``mu_bar = 0.3823093163``. Two trains, one mission, ``H = [2, 2]`` (T = 4); train 0 adds 0.15 per mission day,
-train 1 has the mission profile 0. Then, on a day ``k``, the day increment of train 0 is
-``0.15 x + 0.02 (1 - x) = 0.02 + 0.13 x`` and that of train 1 is ``0.02 (1 - x)``.
+with ``mu_bar = 0.3823093163``. Two vehicles, one mission, ``H = [2, 2]`` (T = 4); vehicle 0 adds 0.15 per mission day,
+vehicle 1 has the mission profile 0. Then, on a day ``k``, the day increment of vehicle 0 is
+``0.15 x + 0.02 (1 - x) = 0.02 + 0.13 x`` and that of vehicle 1 is ``0.02 (1 - x)``.
 
 The tests that build a model need ``gurobipy``; the tests that solve skip on the stand-in or without it.
 """
@@ -78,7 +78,7 @@ def _names(ctx, prefix):
 # ---------------------------------------------------------------------------
 @pytest.mark.parametrize("encoding", ["bigm", "indicator"])
 def test_v3_of_a_day_with_the_mission_profile(encoding):
-    """Train 0, day 4: z - mu_3 + mu_4 - 0.13 x + 0.02 x^m + M_mu x^r >= 0.02 (day increment 0.02 + 0.13 x)."""
+    """Vehicle 0, day 4: z - mu_3 + mu_4 - 0.13 x + 0.02 x^m + M_mu x^r >= 0.02 (day increment 0.02 + 0.13 x)."""
     cfg, ctx = _build(_data(relaxation_rows=True, encoding=encoding))
     # version 1.8: V3 is written in r_k = mu_{k-1} + delta_mu_k - mu_k (row rdef)
     row, rhs = _row(ctx, "v3_0_0_3")
@@ -91,8 +91,8 @@ def test_v3_of_a_day_with_the_mission_profile(encoding):
     ctx.model.dispose()
 
 
-def test_v3_of_a_depot_day_train_without_missions_in_its_profile():
-    """Train 1 (mission profile 0): the day increment is 0.02 (1 - x), so x enters with +0.02."""
+def test_v3_of_a_depot_day_vehicle_without_missions_in_its_profile():
+    """Vehicle 1 (mission profile 0): the day increment is 0.02 (1 - x), so x enters with +0.02."""
     cfg, ctx = _build(_data(relaxation_rows=True))
     row, rhs = _row(ctx, "v3_1_0_3")
     assert row == pytest.approx({"z[1,0,3]": 1.0, "rdeg[1,0,3]": -1.0, "m[1,0,3]": _OFF, "r[1,0,3]": _M_MU})

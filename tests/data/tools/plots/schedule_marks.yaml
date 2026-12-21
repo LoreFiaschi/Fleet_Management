@@ -15,8 +15,8 @@ repair_model: [[ard1, ardinf], [ard1, ardinf]]
 component_names: [Pad, Door]
 tau: [[1.0, 2.0], [1.0, 1.0]]
 mu_0: [[0.0, 1.0], [0.5, 0.25]]
-# train 1 day 1 depot: Pad replaced (P), Door repaired (R); day 2 flies M1; day 3 depot (D, D); day 4 flies M1.
-# train 2 day 1 flies M1; day 2 idle (I, I); day 3 flies M1; day 4 depot: Pad repaired (R), Door without intervention (D).
+# vehicle 1 day 1 depot: Pad replaced (P), Door repaired (R); day 2 serves M1; day 3 depot (D, D); day 4 serves M1.
+# vehicle 2 day 1 serves M1; day 2 idle (I, I); day 3 serves M1; day 4 depot: Pad repaired (R), Door without intervention (D).
 x:
   - [[1, 0, 1, 0], [0, 1, 0, 1]]
   - [[0, 0, 0, 1], [1, 0, 1, 0]]

@@ -10,7 +10,7 @@ a_rm_bounds and a_rm_cost:
 which replace, for the mean of a cell with z and repair, the carry row, the repair row, V1, V2, V3 and r_k.
 
 The cell is the one of ``tests/test_spec_v18.py``: off-mission increment 0.02, ``rho = 0.2``, ``mu_0 = 0.1``,
-``M_mu = 0.3823093163 + 0.02``; train 0 adds 0.15 per mission day.
+``M_mu = 0.3823093163 + 0.02``; vehicle 0 adds 0.15 per mission day.
 The tests that build a model need ``gurobipy``; the tests that solve skip on the stand-in or without it.
 """
 

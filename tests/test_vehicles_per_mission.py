@@ -1,7 +1,7 @@
-"""Several trains per mission, checked against the specification (parts without Gurobi, and solves).
+"""Several vehicles per mission, checked against the specification (parts without Gurobi, and solves).
 
 Every expected value comes from spec/spec.tex, not from the code. Sections used: "Sizes and Horizon"
-(the keys ``vehicles_per_mission`` and ``vehicles_per_mission_trans``, the number d_jk of trains that
+(the keys ``vehicles_per_mission`` and ``vehicles_per_mission_trans``, the number d_jk of vehicles that
 mission j needs on day k), "Increment Profiles and the Phase Lookup" (Eq. c_phase, without the axes i
 and l), "Consistency Checks" (item "Sizes and selectors"), "Assignment Constraints" (Eq. a_coverage),
 "Greedy Heuristic" (step 2 of the construction pass), "Structural Validator" (check
@@ -25,6 +25,13 @@ from fleet_management.degradation_model.gamma_utils.gamma_replay_validator impor
 from fleet_management.greedy_warm_start import build_greedy_warm_start
 from fleet_management.solver import RESULT_KEYS
 from fleet_management.validation.validator import check_result
+
+# These tests check the saved values as saved. The polish default (``validation/polish.py``)
+# recomputes them, so these functions run with ``polish=False``; ``tests/test_polish.py``
+# tests the polish.
+import functools as _functools
+check_result = _functools.partial(check_result, polish=False)
+validate_gamma_replay_schedule = _functools.partial(validate_gamma_replay_schedule, polish=False)
 
 KEY = "vehicles_per_mission"
 TRANS = "vehicles_per_mission_trans"
@@ -54,9 +61,9 @@ def _rejected(match, **changes):
     assert match in str(caught.value), str(caught.value)
 
 
-def _flights(cfg):
-    """A schedule ``x`` (F, M+1, T) that meets ``d``: on every day the missions take the trains in order
-    0, 1, 2, ... (mission 1 first); the other trains are idle. No intervention."""
+def _served(cfg):
+    """A schedule ``x`` (F, M+1, T) that meets ``d``: on every day the missions take the vehicles in order
+    0, 1, 2, ... (mission 1 first); the other vehicles are idle. No intervention."""
     x = np.zeros((cfg.F, cfg.M + 1, cfg.T), dtype=int)
     d = rm.mission_demand(cfg)
     for k in range(cfg.T):
@@ -85,7 +92,7 @@ def _coverage(report):
 # ---------------------------------------------------------------------------
 # Parsing (spec "Sizes and Horizon", Eq. c_phase)
 # ---------------------------------------------------------------------------
-def test_default_is_one_train_per_mission():
+def test_default_is_one_vehicle_per_mission():
     """Spec "Sizes and Horizon": the default of ``vehicles_per_mission`` is 1; d has shape (M, T)."""
     cfg = _cfg()
     assert cfg.d.shape == (2, 5) and cfg.d.dtype == np.int64
@@ -147,7 +154,7 @@ def test_integer_valued_floats_are_accepted():
 
 
 def test_zero_is_allowed():
-    """A mission with d_jk = 0 is not flown on day k (spec "Sizes and Horizon"): entries are integers >= 0."""
+    """A mission with d_jk = 0 is not served on day k (spec "Sizes and Horizon"): entries are integers >= 0."""
     cfg = _cfg(**{KEY: 0})
     assert (cfg.d == 0).all()
 
@@ -202,7 +209,7 @@ def test_bad_entry(key, value, j):
 
 
 def test_fleet_too_small_at_the_boundary():
-    """F equal to the largest daily sum of d fails; one more train passes. The largest sum is not on day 1.
+    """F equal to the largest daily sum of d fails; one more vehicle passes. The largest sum is not on day 1.
 
     H = [1, 2], M = 2, d = [[1, 1], [1, 2]] on the operating days: the sums are 2 (operating index 1; the
     transitory day 1 reads the same index) and 3 (index 2). Days k = 1, 2, 3 have the sums 2, 2, 3, so the
@@ -212,7 +219,7 @@ def test_fleet_too_small_at_the_boundary():
     with pytest.raises(ValueError) as caught:
         load_config(_data(F=3, **changes))
     message = str(caught.value)
-    assert "largest number of trains" in message
+    assert "largest number of vehicles" in message
     assert "got F=3, largest=3 on day k=3" in message
     cfg = load_config(_data(F=4, **changes))
     assert cfg.d.sum(axis=0).tolist() == [2, 2, 3]
@@ -232,7 +239,7 @@ def test_fleet_check_reads_the_transitory_phase():
     changes = {"H": [1, 1], KEY: [1, 1], TRANS: [3, 3]}
     with pytest.raises(ValueError) as caught:
         load_config(_data(F=6, **changes))
-    assert "largest number of trains" in str(caught.value) and "day k=1" in str(caught.value)
+    assert "largest number of vehicles" in str(caught.value) and "day k=1" in str(caught.value)
     load_config(_data(F=7, **changes))
 
 
@@ -249,19 +256,19 @@ def test_fleet_larger_than_the_missions_still_required_when_some_d_are_zero():
 
 
 def test_fleet_check_with_a_zero_row():
-    """A mission with d = 0 adds no train to the sum: M = 2, d = [3, 0], F = 4 passes, F = 3 fails (3 is not > 3)."""
+    """A mission with d = 0 adds no vehicle to the sum: M = 2, d = [3, 0], F = 4 passes, F = 3 fails (3 is not > 3)."""
     load_config(_data(F=4, **{KEY: [3, 0]}))
     with pytest.raises(ValueError) as caught:
         load_config(_data(F=3, **{KEY: [3, 0]}))
-    assert "largest number of trains" in str(caught.value)
+    assert "largest number of vehicles" in str(caught.value)
 
 
 # ---------------------------------------------------------------------------
 # Oracle (tests/reference_model.py): enumeration and coverage row with d
 # ---------------------------------------------------------------------------
 def test_oracle_enumeration_counts():
-    """F = 4, M = 2, d = [2, 1], T = 2, no replacement: per day C(4,2) * 2 choices of the flyers, and the
-    last train is idle, in the depot, or repaired (3 states): 36 per day, 36^2 = 1296 schedules."""
+    """F = 4, M = 2, d = [2, 1], T = 2, no replacement: per day C(4,2) * 2 choices of the servers, and the
+    last vehicle is idle, in the depot, or repaired (3 states): 36 per day, 36^2 = 1296 schedules."""
     cfg = _cfg(F=4, H=[1, 1], allow_replacement=False, **{KEY: [2, 1]})
     count = 0
     for x, m, r in rm.enumerate_schedules(cfg):
@@ -273,7 +280,7 @@ def test_oracle_enumeration_counts():
 
 
 def test_oracle_enumeration_with_a_zero_mission():
-    """F = 3, M = 2, d = [2, 0]: mission 2 has no train. Per day C(3,2) = 3 flyers, the last train has 3 states: 9; T = 2: 81."""
+    """F = 3, M = 2, d = [2, 0]: mission 2 has no vehicle. Per day C(3,2) = 3 servers, the last vehicle has 3 states: 9; T = 2: 81."""
     cfg = _cfg(F=3, H=[1, 1], allow_replacement=False, **{KEY: [2, 0]})
     count = 0
     for x, m, r in rm.enumerate_schedules(cfg):
@@ -285,7 +292,7 @@ def test_oracle_enumeration_with_a_zero_mission():
 
 def test_oracle_enumeration_with_a_day_varying_demand():
     """F = 3, M = 1, H = [1, 1], transitory key d = 2: day 1 has d = 2, day 2 has d = 1. Per day (no replacement):
-    d = 2: 3 flyer sets * 3 states of the last train = 9; d = 1: 3 flyer sets * 3^2 = 27. Total 9 * 27 = 243."""
+    d = 2: 3 server sets * 3 states of the last vehicle = 9; d = 1: 3 server sets * 3^2 = 27. Total 9 * 27 = 243."""
     cfg = _cfg(F=3, M=1, H=[1, 1], mu=0.05, allow_replacement=False, **{TRANS: 2})
     np.testing.assert_array_equal(rm.mission_demand(cfg), [[2, 1]])
     count = sum(1 for _ in rm.enumerate_schedules(cfg))
@@ -295,7 +302,7 @@ def test_oracle_enumeration_with_a_day_varying_demand():
 def test_oracle_coverage_row_uses_d():
     """``row_violations`` has the row ``coverage_j<j>`` with the violation |sum_i x_ijk - d_jk| (Eq. a_coverage)."""
     cfg = _cfg(F=4, H=[1, 1], **{KEY: [2, 1]})
-    x = _flights(cfg)
+    x = _served(cfg)
     m = np.zeros((4, 1, 2), dtype=int)
     traj = rm.reference_trajectory(cfg, x, m, np.zeros_like(m))
     sol = {"x": x, "m": m, "r": np.zeros_like(m), "z": rm.minimal_z(cfg, traj, m), "u": rm.u_value(cfg, traj["mu"])}
@@ -303,7 +310,7 @@ def test_oracle_coverage_row_uses_d():
         sol[name] = traj[name][..., 1:]
     assert [v for v in rm.row_violations(cfg, sol) if v.row.startswith("coverage")] == []
     bad = x.copy()
-    bad[1, 1, 1] = 0                                         # mission 1 has one train on day 2
+    bad[1, 1, 1] = 0                                         # mission 1 has one vehicle on day 2
     found = [v for v in rm.row_violations(cfg, dict(sol, x=bad)) if v.row.startswith("coverage")]
     assert [(v.row, v.k) for v in found] == [("coverage_j1", 2)]
     assert found[0].violation == pytest.approx(1.0)
@@ -313,7 +320,7 @@ def test_oracle_coverage_row_uses_d():
 # Greedy heuristic (spec "Greedy Heuristic", step 2 of the construction pass)
 # ---------------------------------------------------------------------------
 def test_greedy_meets_d_on_every_day():
-    """Every day mission j has exactly d_jk trains in x, a train has at most one activity, a mission with d = 0 has none."""
+    """Every day mission j has exactly d_jk vehicles in x, a vehicle has at most one activity, a mission with d = 0 has none."""
     cfg = _cfg(**{KEY: [[2, 1, 0], [1, 2, 1]], TRANS: [[0, 2], [2, 0]]})
     source, _ = build_greedy_warm_start(cfg)
     x = np.asarray(source["x"])
@@ -327,7 +334,7 @@ def test_greedy_meets_d_on_every_day():
 
 
 def test_greedy_default_demand_is_unchanged():
-    """With d = 1 the heuristic gives one train per mission and day."""
+    """With d = 1 the heuristic gives one vehicle per mission and day."""
     cfg = _cfg()
     x = np.asarray(build_greedy_warm_start(cfg)[0]["x"])
     assert (x[:, 1:, :].sum(axis=0) == 1).all()
@@ -337,8 +344,8 @@ def test_greedy_tie_rule():
     """Symmetric case: F = 4, M = 2, d = [2, 1], one component, equal increments, equal states.
 
     Step 1: the missions have the same ratio, a tie goes to the larger j: mission 2 first.
-    Step 2: each time the free train of the smallest key, a tie to the smaller i: mission 2 takes train 0
-    (index 0); then mission 1 takes train 1, and (train 1 now has the larger state) train 2.
+    Step 2: each time the free vehicle of the smallest key, a tie to the smaller i: mission 2 takes vehicle 0
+    (index 0); then mission 1 takes vehicle 1, and (vehicle 1 now has the larger state) vehicle 2.
     Day 1 is a transitory day that reads the operating index 1.
     """
     cfg = _cfg(F=4, H=[1, 2], **{KEY: [2, 1]})
@@ -350,8 +357,8 @@ def test_greedy_tie_rule():
     assert report.assignment_order[0] == [2, 1]
 
 
-def test_greedy_tie_rule_one_mission_two_trains():
-    """F = 3, M = 1, d = 2, equal states: the trains 0 and 1 fly (a tie goes to the smaller index)."""
+def test_greedy_tie_rule_one_mission_two_vehicles():
+    """F = 3, M = 1, d = 2, equal states: the vehicles 0 and 1 serve (a tie goes to the smaller index)."""
     cfg = _cfg(F=3, M=1, H=[1, 1], **{KEY: 2})
     x = np.asarray(build_greedy_warm_start(cfg)[0]["x"])
     assert x[0, 1, 0] == 1 and x[1, 1, 0] == 1 and x[2, 1, 0] == 0
@@ -363,7 +370,7 @@ def test_greedy_tie_rule_one_mission_two_trains():
 def test_validator_accepts_a_schedule_that_meets_d():
     """d = [2, 1], F = 4: the schedule meets d on every day, mission_coverage has violation 0."""
     cfg = _cfg(F=4, H=[1, 1], **{KEY: [2, 1]})
-    x = _flights(cfg)
+    x = _served(cfg)
     assert (x[:, 1, :].sum(axis=0) == 2).all()
     report = check_result(cfg, _result(cfg, x))
     assert _coverage(report)["passed"] and _coverage(report)["violation"] == 0.0
@@ -373,15 +380,15 @@ def test_validator_accepts_a_schedule_that_meets_d():
 def test_validator_meets_a_day_varying_d():
     """d from the operating key (M, H2) and the transitory key: a schedule that meets d passes."""
     cfg = _cfg(**{KEY: [[1, 2, 0], [2, 0, 1]], TRANS: [[0, 1], [1, 1]]})
-    report = check_result(cfg, _result(cfg, _flights(cfg)))
+    report = check_result(cfg, _result(cfg, _served(cfg)))
     assert _coverage(report)["violation"] == 0.0 and report["passed"]
 
 
-def test_validator_one_train_removed():
-    """Spec check table: the violation is max |sum_i x_ijk - d_jk|; one train removed from the mission with d = 2 gives 1."""
+def test_validator_one_vehicle_removed():
+    """Spec check table: the violation is max |sum_i x_ijk - d_jk|; one vehicle removed from the mission with d = 2 gives 1."""
     cfg = _cfg(F=4, H=[1, 1], **{KEY: [2, 1]})
-    x = _flights(cfg)
-    x[1, 1, 1] = 0                                          # mission 1 has one train on day 2
+    x = _served(cfg)
+    x[1, 1, 1] = 0                                          # mission 1 has one vehicle on day 2
     report = check_result(cfg, _result(cfg, x))
     record = _coverage(report)
     assert record["violation"] == pytest.approx(1.0) and not record["passed"]
@@ -389,27 +396,27 @@ def test_validator_one_train_removed():
     assert next(c for c in report["checks"] if c["name"] == "one_activity")["passed"]
 
 
-def test_validator_one_train_too_many():
-    """A third train on mission 1 (d = 2): violation |3 - 2| = 1."""
+def test_validator_one_vehicle_too_many():
+    """A third vehicle on mission 1 (d = 2): violation |3 - 2| = 1."""
     cfg = _cfg(F=4, H=[1, 1], **{KEY: [2, 1]})
-    x = _flights(cfg)
+    x = _served(cfg)
     x[3, 1, 0] = 1
     assert _coverage(check_result(cfg, _result(cfg, x)))["violation"] == pytest.approx(1.0)
 
 
 def test_validator_mission_with_zero_demand():
-    """A mission with d = 0 that is flown by one train: violation |1 - 0| = 1."""
+    """A mission with d = 0 that is served by one vehicle: violation |1 - 0| = 1."""
     cfg = _cfg(F=4, H=[1, 1], **{KEY: [2, 0]})
-    x = _flights(cfg)
+    x = _served(cfg)
     assert _coverage(check_result(cfg, _result(cfg, x)))["passed"]
     x[2, 2, 0] = 1
     assert _coverage(check_result(cfg, _result(cfg, x)))["violation"] == pytest.approx(1.0)
 
 
 def test_validator_violation_is_the_largest_difference():
-    """Mission 1 misses two trains on one day (d = 3 flown by 1): violation 2, not 1."""
+    """Mission 1 misses two vehicles on one day (d = 3 served by 1): violation 2, not 1."""
     cfg = _cfg(F=5, H=[1, 1], **{KEY: [3, 1]})
-    x = _flights(cfg)
+    x = _served(cfg)
     x[1, 1, 0] = 0
     x[2, 1, 0] = 0
     assert _coverage(check_result(cfg, _result(cfg, x)))["violation"] == pytest.approx(2.0)
@@ -428,33 +435,33 @@ def _replay_result(cfg, x):
     return res
 
 
-def test_replay_global_violation_for_the_number_of_trains():
-    """Mission j on day k with a number of trains other than d_jk: one string per occurrence.
+def test_replay_global_violation_for_the_number_of_vehicles():
+    """Mission j on day k with a number of vehicles other than d_jk: one string per occurrence.
 
     The days of these strings are 0-based, as in the other global violations of this validator.
-    d = 2 for mission 1: the schedule gives 1 train on day 0 and 3 trains on day 1.
+    d = 2 for mission 1: the schedule gives 1 vehicle on day 0 and 3 vehicles on day 1.
     """
     cfg = _cfg(F=4, M=1, H=[1, 1], repair_model="ardinf", **{KEY: 2})
-    x = _flights(cfg)
+    x = _served(cfg)
     assert validate_gamma_replay_schedule(cfg, _replay_result(cfg, x))["global_violations"] == []
     x[1, 1, 0] = 0
     x[2, 1, 1] = 1
     report = validate_gamma_replay_schedule(cfg, _replay_result(cfg, x))
     assert report["global_violations"] == [
-        "mission j=1 is flown by 1 trains on day k=0, not 2",
-        "mission j=1 is flown by 3 trains on day k=1, not 2",
+        "mission j=1 is served by 1 vehicles on day k=0, not 2",
+        "mission j=1 is served by 3 vehicles on day k=1, not 2",
     ]
     assert not report["valid"]
 
 
 def test_replay_global_violation_with_zero_demand():
-    """d = 0 on the transitory day: one train that flies is reported with 'not 0'."""
+    """d = 0 on the transitory day: one vehicle that serves is reported with 'not 0'."""
     cfg = _cfg(F=3, M=1, H=[1, 1], repair_model="ardinf", **{KEY: 1, TRANS: 0})
     x = np.zeros((3, 2, 2))
-    x[0, 1, 0] = 1                                          # d = 0 on day 0 but one train flies
+    x[0, 1, 0] = 1                                          # d = 0 on day 0 but one vehicle serves
     x[0, 1, 1] = 1                                          # d = 1 on day 1: met
     report = validate_gamma_replay_schedule(cfg, _replay_result(cfg, x))
-    assert report["global_violations"] == ["mission j=1 is flown by 1 trains on day k=0, not 0"]
+    assert report["global_violations"] == ["mission j=1 is served by 1 vehicles on day k=0, not 0"]
 
 
 # ---------------------------------------------------------------------------
@@ -499,7 +506,7 @@ def _solve_and_check(data):
 SOLVE_BASE = dict(F=5, H=[1, 3], mu_0=0.5, **{KEY: [2, 1]})
 
 
-def test_solve_two_missions_with_several_trains():
+def test_solve_two_missions_with_several_vehicles():
     """F = 5, M = 2, d = [2, 1]: optimal; sum_i x_ijk = d_jk on every day; validate passes; the oracle agrees on the objective."""
     cfg, res = _solve_and_check(_data(**SOLVE_BASE))
     d = np.asarray(res["x"]).round()[:, 1:, :].sum(axis=0)
@@ -556,8 +563,8 @@ def test_oracle_brute_force_costs_of_the_small_cases():
 
 
 def test_oracle_accepts_the_hand_schedule_of_the_solve_case():
-    """No Gurobi: F = 5, M = 2, d = [2, 1], H = [1, 3]. Day 1 is a transitory day. On the operating days 2 to 4 the trains
-    0 to 4 follow F F D, F D F, D F F, F D F, I F D (F flies, D repairs in the depot, I idle); the oracle finds no broken row."""
+    """No Gurobi: F = 5, M = 2, d = [2, 1], H = [1, 3]. Day 1 is a transitory day. On the operating days 2 to 4 the vehicles
+    0 to 4 follow F F D, F D F, D F F, F D F, I F D (F serves, D repairs in the depot, I idle); the oracle finds no broken row."""
     cfg = load_config(_data(**SOLVE_BASE))
     F, M, T = 5, 2, 4
     x = np.zeros((F, M + 1, T), dtype=int)
@@ -569,8 +576,8 @@ def test_oracle_accepts_the_hand_schedule_of_the_solve_case():
             if c == "D":
                 x[i, 0, k] = m[i, 0, k] = 1
     for k in (1, 2, 3):
-        flyers = [i for i, pattern in enumerate(patterns) if pattern[k - 1] == "F"]
-        x[flyers[0], 1, k] = x[flyers[1], 1, k] = x[flyers[2], 2, k] = 1
+        servers = [i for i, pattern in enumerate(patterns) if pattern[k - 1] == "F"]
+        x[servers[0], 1, k] = x[servers[1], 1, k] = x[servers[2], 2, k] = 1
     r = np.zeros_like(m)
     traj = rm.reference_trajectory(cfg, x, m, r)
     sol = {"x": x, "m": m, "r": r, "z": rm.minimal_z(cfg, traj, m), "u": rm.u_value(cfg, traj["mu"])}

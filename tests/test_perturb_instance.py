@@ -1,4 +1,4 @@
-"""Tests of perturb_instance.py on a tiny synthetic instance with identical trains (no gurobipy)."""
+"""Tests of perturb_instance.py on a tiny synthetic instance with identical vehicles (no gurobipy)."""
 import sys
 from pathlib import Path
 
@@ -14,7 +14,7 @@ F, L, M, H1, H2 = 5, 2, 1, 2, 3
 
 
 def make_instance(path):
-    """Five trains, two components: trains 0, 1, 2 identical, trains 3, 4 identical, all per-train arrays."""
+    """Five vehicles, two components: vehicles 0, 1, 2 identical, vehicles 3, 4 identical, all per-vehicle arrays."""
     mu = np.full((F, L, M, H2), 0.05)
     mu[3:] = 0.07
     mu_trans = np.full((F, L, M, H1), 0.06)

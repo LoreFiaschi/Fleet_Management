@@ -44,11 +44,14 @@ from fleet_management.degradation_model.gamma_utils.gamma_replay_validator impor
     saved_value,
 )
 from fleet_management.degradation_model.gamma_utils.gamma_tail_bound import (
+    chernoff_tail_bound,
     moschopoulos_tail_probability,
 )
+from fleet_management.validation.polish import polish_result
 from fleet_management.validation.tolerance import (
     binary_tolerance,
     cost_tolerance,
+    gurobi_tolerances,
     report_tolerance,
     resolve_tolerance,
     state_tolerance,
@@ -99,24 +102,39 @@ def _seed(mean: float, rate: float, source: str, step: int) -> tuple[list[ExactG
 
 
 def _exact_tail(terms: list[ExactGammaTerm], constant: float, tau: float,
-                convolution_tolerance: float, max_series_terms: int) -> dict[str, Any]:
-    """``Pr(sum of the terms + constant > tau)``: estimate, upper bound, remaining mass, series terms."""
+                convolution_tolerance: float, max_series_terms: int,
+                chernoff_fallback: bool = False,
+                series_time_limit: float | None = None) -> dict[str, Any]:
+    """``Pr(sum of the terms + constant > tau)``: estimate, upper bound, remaining mass, series terms.
+
+    The key ``method`` is ``"constant"`` (no series), ``"series"`` (Moschopoulos) or
+    ``"chernoff"``. With ``chernoff_fallback`` a series that exceeds ``max_series_terms``
+    or ``series_time_limit`` is replaced by the Chernoff bound (``chernoff_tail_bound``);
+    the estimate is then ``None`` and the remaining mass ``0`` (the bound is not a truncation).
+    """
     if not terms:
         value = 1.0 if constant > tau else 0.0
         return {"estimate": value, "upper_bound": value, "remaining_mass": 0.0,
-                "series_terms": 0}
+                "series_terms": 0, "method": "constant"}
     if constant >= tau:                               # the terms are positive
         return {"estimate": 1.0, "upper_bound": 1.0, "remaining_mass": 0.0,
-                "series_terms": 0}
-    tail = moschopoulos_tail_probability(
-        shapes=[term.shape for term in terms],
-        rates=[term.rate for term in terms],
-        threshold=tau - constant,
-        tolerance=convolution_tolerance,
-        max_series_terms=max_series_terms,
-    )
+                "series_terms": 0, "method": "constant"}
+    shapes, rates = [term.shape for term in terms], [term.rate for term in terms]
+    try:
+        tail = moschopoulos_tail_probability(
+            shapes=shapes, rates=rates, threshold=tau - constant,
+            tolerance=convolution_tolerance, max_series_terms=max_series_terms,
+            time_limit=series_time_limit,
+        )
+    except RuntimeError:
+        if not chernoff_fallback:
+            raise
+        bound = chernoff_tail_bound(shapes, rates, tau - constant)
+        return {"estimate": None, "upper_bound": bound, "remaining_mass": 0.0,
+                "series_terms": 0, "method": "chernoff"}
     return {"estimate": tail.estimate, "upper_bound": tail.upper_bound,
-            "remaining_mass": tail.remaining_mass, "series_terms": tail.series_terms}
+            "remaining_mass": tail.remaining_mass, "series_terms": tail.series_terms,
+            "method": "series"}
 
 
 def validate_gamma_tail_bound_schedule(
@@ -128,6 +146,9 @@ def validate_gamma_tail_bound_schedule(
     max_series_terms: int = 100_000,
     include_steps: bool = False,
     raise_on_failure: bool = False,
+    chernoff_fallback: bool = True,
+    series_time_limit: float | None = None,
+    polish: bool = True,
 ) -> dict[str, Any]:
     """Replay the saved schedule with exact Gamma terms and certify every day of every Gamma cell.
 
@@ -143,13 +164,18 @@ def validate_gamma_tail_bound_schedule(
     ``anchor_mu_0`` and a repairable part. The report holds the keys of the replay report,
     the slack ``epsilon`` minus the upper bound, the worst step, the remaining mass and the
     series counts; ``steps`` only with ``include_steps``. A series that does not converge
-    within ``max_series_terms`` raises ``RuntimeError``.
+    within ``max_series_terms`` (or ``series_time_limit`` seconds) is replaced, with
+    ``chernoff_fallback`` (default), by the Chernoff bound of the weighted Gamma sum, a
+    valid upper bound; the report counts them (``chernoff_evaluations``) and each step names
+    its ``tail_method``. With ``chernoff_fallback=False`` such a series raises ``RuntimeError``.
+    With ``polish`` (the default) the saved result is polished first (``validation/polish.py``,
+    as in the replay validator) and the saved means and anchors are the recomputed ones; the
+    tolerances are then ``FeasibilityTol`` alone. With ``polish=False`` the saved values are
+    checked as they are.
     """
     _check_tolerance(tolerance)
     single = resolve_tolerance(cfg, tolerance)
     tol_binary = binary_tolerance(cfg, single)
-    tol_cell = state_tolerance(cfg, "mu", single)
-    tol_reliability = cost_tolerance(cfg, single)
     if not 0.0 < convolution_tolerance < 1.0:
         raise ValueError("convolution_tolerance must lie in (0, 1).")
     max_series_terms = _integer(max_series_terms, "max_series_terms")
@@ -161,9 +187,22 @@ def validate_gamma_tail_bound_schedule(
     cells = gamma_cells(cfg, result)
     ard1 = [(i, l) for i, l in cells if str(cfg.repair_model[i, l]) == "ard1"]
 
-    x = _binary(result, "x", (F, M + 1, T), tol_binary)
+    x = _binary(result, "x", (F, M + 1, T), tol_binary)       # the saved binaries, within IntFeasTol
     m = _binary(result, "m", states, tol_binary)
     r = _binary(result, "r", states, tol_binary, optional=True)
+    info = None
+    reported = single                                         # the tolerance that the report names
+    if polish:
+        gamma_cycle_data(cfg, result, cells, tol_binary)      # the saved r_cycles must be binary
+        _array(result, "mu", states, cells)                   # the saved arrays must be present
+        if ard1:
+            _array(result, "g_mu", states, ard1)
+        result, info = polish_result(cfg, result)
+        info.pop("violations")
+        if single is None:
+            single = gurobi_tolerances(cfg)[0]                # FeasibilityTol alone
+    tol_cell = state_tolerance(cfg, "mu", single)
+    tol_reliability = cost_tolerance(cfg, single)
     mu = _array(result, "mu", states, cells)
     g_mu = _array(result, "g_mu", states, ard1) if ard1 else None
     mu_inc, beta_inc = _increments(cfg)
@@ -181,6 +220,7 @@ def validate_gamma_tail_bound_schedule(
     repairs = replacements = transitions = 0
     exact_tail_seconds = 0.0
     exact_tail_evaluations = total_series_terms = maximum_series_terms_used = 0
+    chernoff_evaluations = 0
     maximum_remaining_mass = 0.0
     minimum_slack = math.inf
     worst_reliability = None
@@ -224,7 +264,7 @@ def validate_gamma_tail_bound_schedule(
                     active, c_active = [], 0.0
                 else:
                     active, c_active = repaired, remaining * c_active
-            elif event == "mission":                  # one term per mission flown
+            elif event == "mission":                  # one term per mission served
                 for j0 in np.flatnonzero(x[i, 1:, k]):
                     mean, rate = float(mu_inc[i, l, j0, k]), float(beta_inc[i, l, j0, k])
                     if mean > 0.0:
@@ -237,10 +277,13 @@ def validate_gamma_tail_bound_schedule(
             terms = frozen + active
             constant = c_frozen + c_active
             clock = time.perf_counter()
-            tail = _exact_tail(terms, constant, tau, convolution_tolerance, max_series_terms)
+            tail = _exact_tail(terms, constant, tau, convolution_tolerance, max_series_terms,
+                               chernoff_fallback, series_time_limit)
             exact_tail_seconds += time.perf_counter() - clock
             if tail["series_terms"] > 0:
                 exact_tail_evaluations += 1
+            if tail["method"] == "chernoff":
+                chernoff_evaluations += 1
             total_series_terms += tail["series_terms"]
             maximum_series_terms_used = max(maximum_series_terms_used, tail["series_terms"])
             maximum_remaining_mass = max(maximum_remaining_mass, tail["remaining_mass"])
@@ -268,6 +311,7 @@ def validate_gamma_tail_bound_schedule(
                 "exact_tail_upper_bound": upper,
                 "remaining_mass": tail["remaining_mass"],
                 "series_terms": tail["series_terms"],
+                "tail_method": tail["method"],
                 "reliability_slack": slack,
             }
             if tag is not _UNSET:
@@ -290,7 +334,7 @@ def validate_gamma_tail_bound_schedule(
         "transitions_checked": transitions,
         "repairs": repairs,
         "replacements": replacements,
-        "tolerance": report_tolerance(cfg, single),
+        "tolerance": report_tolerance(cfg, reported),
         "maximum_errors": maxima,
         "maximum_error_tolerances": maxima_tolerance,
         "global_violations": global_violations,
@@ -303,9 +347,12 @@ def validate_gamma_tail_bound_schedule(
         "maximum_series_terms_used": maximum_series_terms_used,
         "total_series_terms": total_series_terms,
         "exact_tail_evaluations": exact_tail_evaluations,
+        "chernoff_evaluations": chernoff_evaluations,
     }
     if include_steps:
         report["steps"] = steps
+    if polish:
+        report["polish"] = info
     return _finish(report, None, raise_on_failure)
 
 

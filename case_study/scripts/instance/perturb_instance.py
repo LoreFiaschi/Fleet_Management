@@ -4,7 +4,7 @@ Usage:
     python perturb_instance.py IN.h5 OUT.h5 --target increments|costs [--eps 1e-3] [--rank class|global]
 
 The classes of identical buses are those of the model (cfg.symmetry_classes of load_config, the classes that
-add_symmetry_rows and --train-groups-by-class of solve_case.py use). With --rank class (default), bus i of a
+add_symmetry_rows and --vehicle-groups-by-class of solve_case.py use). With --rank class (default), bus i of a
 class of size n, at rank k (0-based, in index order), gets the factor 1 + eps * k / n; a bus alone in its class
 gets the factor 1. The classes also separate buses that differ only in a start state, whose matrix rows stay
 identical. With --rank global, bus i of F gets the factor 1 + eps * i / F, so every bus has its own factor.

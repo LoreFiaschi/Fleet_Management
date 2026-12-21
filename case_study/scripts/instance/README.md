@@ -113,15 +113,18 @@ PYTHONPATH=src python case_study/scripts/instance/build_instance.py --H1 7 --H2 
 PYTHONPATH=src python case_study/scripts/instance/build_instance.py --period week --H1 13 --out week.h5
 ```
 
-`solve_case.py INPUT [--time-limit S] [--threads N] [--iis] [--greedy-start] [--start PATH]` solves an input (Gurobi
+`solve_case.py INPUT [--time-limit S] [--threads N] [--iis] [--greedy-start] [--rotation-start] [--start PATH]` solves an input (Gurobi
 needed). With `--iis`, an infeasible status is followed by an irreducible infeasible subsystem, written to
 `<input stem>_iis.ilp` beside the input, with a summary by row-name prefix, cell and day. With `--start PATH` the
 script loads a warm-start source (`.npz` or `.h5`; keys `H1`, `H2`, `x`, `m`, `r`, `r_cycles`, ...) and passes it as a
-start (`warm_start_mode "start"`); it cannot be combined with `--greedy-start`. The result and the validation report are
+start (`warm_start_mode "start"`); it cannot be combined with `--greedy-start` or `--rotation-start`. The result and the validation report are
 written beside the input as `<input stem>_<tag>_result.h5` and `<input stem>_<tag>_validation.yaml`; the tag is
 `--tag NAME`, else the Slurm job id, else a time stamp `YYYYmmdd-HHMMSS`, so parallel runs never overwrite each other.
 
-- `--start PATH`: warm-start source (`.npz` or `.h5`), passed as a start; not with `--greedy-start`. The source can be the
+- `--rotation-start`: builds the depot-rotation start from the input (`fleet_management.rotation_warm_start`, with the
+  improvement step, no file needed) and passes it as a start; not with `--start` or `--greedy-start`. The log prints the
+  interventions, whether the start passes every check, its objective and the gain of the improvement step.
+- `--start PATH`: warm-start source (`.npz` or `.h5`), passed as a start; not with `--greedy-start` or `--rotation-start`. The source can be the
   result file of an earlier run. Only the keys of the warm-start spec are kept (`x`, `m`, `r`, `r_cycles`, `H1`, `H2`,
   `complete_binary_start`, `completion_time_limit`); the dropped keys (`K`, `R`, `mu`, `step_costs`, ...) are printed. A
   source without `H1` or `H2` (a result file stores them as attributes) gets them from the instance, with the line
@@ -132,7 +135,7 @@ written beside the input as `<input stem>_<tag>_result.h5` and `<input stem>_<ta
   constant `K >= 0`; then `c(S) <= c_pert(S) <= (1 + EPS) c(S)`. The log ends with `true cost of the best schedule`
   (`K + sum c_j X_j`, original `c_j`), `bound (perturbed)`, `valid true bound` (`K + (B_pert - K) / (1 + EPS)`) and
   `true gap`. The result file keeps the perturbed objective and bound. Not with `--lp-only`.
-- `--symmetry-breaking`: run option `symmetry_breaking = true`: one ordering row per consecutive pair of identical trains;
+- `--symmetry-breaking`: run option `symmetry_breaking = true`: one ordering row per consecutive pair of identical vehicles;
   a warm-start source is relabelled inside each class, with `f` computed on the depot binaries mapped to the days of the model.
 - `--gurobi-symmetry N`: Gurobi parameter `Symmetry` (-1 automatic, 0 off, 1 conservative, 2 aggressive).
 
@@ -150,25 +153,43 @@ run_case.sbatch INPUT [TIME_LIMIT_SECONDS] [EXTRA_OPTIONS]` (32 cores, 2 GB per 
 
 ## Depot-rotation start (`rotation_start.py`)
 
-`python rotation_start.py INPUT [--out SOURCE.npz] [--report REPORT.md] [--no-gamma-tail]` builds a periodic schedule
-for a weekly instance and writes it as a warm-start source, with a report. It needs numpy and scipy only (no Gurobi).
-It shows that a feasible schedule exists (checked on the reference trajectory of the library) and gives Gurobi a start.
+The construction is in the library, `fleet_management.rotation_warm_start` (`build_rotation_warm_start(cfg, policy)`
+returns `(source, report)` like the greedy heuristic). `rotation_start.py` is its command-line wrapper for the weekly
+instance: `python rotation_start.py INPUT [--out SOURCE.npz] [--report REPORT.md] [--no-gamma-tail] [--policy default|repairs-as-needed]
+[--improve] [--improve-time-limit S] [--mission-weight W] [--tire-share S]` builds a periodic schedule and writes it as a
+warm-start source, with a report. It needs numpy and scipy only (no Gurobi). It shows that a feasible schedule exists
+(checked on the reference trajectory of the library) and gives Gurobi a start. Every quantity below is computed from the
+input; the numbers in brackets are those of the weekly case study.
 
-1. Lanes: the free slots of a week (`F` minus the demand) are lanes of 52 weeks; the bus at place `b` of a lane visits
-   at the weeks `b`, `b + 17`, `b + 34`, so every cyclic gap is 17 or 18 weeks. The buses are ranked by time to cap
-   (the most urgent first); a week whose buses away cannot cover the demand (too many articulated buses) is repaired
-   by swapping two places.
+1. Lanes: the free slots of a week (`F` minus the largest demand; 4) are lanes of `H2` weeks (52); the bus at place `b` of a
+   lane visits at the weeks `b`, `b + s`, ..., `b + (n - 1) s`, with `n` the largest visit count that fits the lanes and
+   `s = H2 // n` (3 visits, `s = 17`), so every cyclic gap is 17 or 18 weeks. The buses are ranked by time to cap (the most
+   urgent first); a week whose buses away cannot cover the demand (too many articulated buses) is repaired by swapping two
+   places.
 2. Missions: a minimum-cost assignment per week (`scipy.optimize.linear_sum_assignment`): 0 to keep the line, 1 to
-   change, plus a penalty on the projected tire state at the next visit.
-3. Interventions: tires replaced at every visit; battery repaired at every visit; replacements of the cycles
-   (inverter) at the last visit before the cap, found by simulating the chained cycles.
-4. Checks: the library's `_reference_trajectory` (the operating phase is run from the start `y` of the repetitions,
+   change, plus a penalty on the projected state at the next visit of the cells that are renewed at every visit.
+3. Interventions: a cell with one cycle that may be replaced is replaced at every visit (the tires); another cell that may
+   be repaired is repaired at every visit (the battery); a cell with several cycles that may be replaced gets its
+   replacements at the last visit before the cap, found by simulating the chained cycles (the inverter and the battery).
+   The policy `repairs-as-needed` searches the actions of the renewed cells and the repairable cells with cycles instead.
+4. Improvement step (`--improve`; always on in `solve_case.py --rotation-start`): one pass over the interventions of every
+   cell; each is removed, or moved to a later visit of the same bus, if the cell still settles, its reliability row holds and
+   its cost in the objective decreases. On the weekly instance with the default policy it lowers the objective from
+   18,123,495 to 16,654,932 (8.1 %) in about 5 s; the missions do not change.
+5. Checks: the library's `_reference_trajectory` (the operating phase is run from the start `y` of the repetitions,
    the fixed point `y >= s_H1`, `s_T <= y` of the spec's Loop Constraint), the largest state / cap per component, the
    structural validator `check_result` (with `y_mu`, `y_K`) and the Gamma replay validator (the exact tail validator
    runs unless `--no-gamma-tail`).
 
-Then `python solve_case.py INPUT --start SOURCE.npz`. The test runs the construction on the weekly instance of the
-generator (demand met every week, at most 4 buses in the depot, gaps, caps, validator).
+Without `--improve` and with `--policy default` the schedule is that of the first version of the script (sha-256 prefix
+`a16f2536d1db0ec6` of `x`, `m`, `r`, `rc`; 247, 649 and 605 interventions; objective 18,123,494.70). The experimental policies of
+that version (visit counts per bus, priced transitory phase, battery replacement at the transitory visit) are not in the
+library; the two policies above are.
+
+Then `python solve_case.py INPUT --start SOURCE.npz`, or `--rotation-start` to build the start inside the run. The tests
+`tests/test_rotation_warm_start.py` and `tests/test_case_study_instance.py` run the construction on the weekly instance of the
+generator (the schedule of the first version, demand met every week, at most 4 buses in the depot, gaps, caps, validator,
+the improvement step) and on a small synthetic fleet.
 
 The test `tests/test_case_study_instance.py` runs the generator with `--H1 7 --H2 7` and with `--period week --H1 13`; it
 also checks `tau = 100`, the Chernoff row of the inverter (tight at `mu_star`) and the unchanged cap ratios.

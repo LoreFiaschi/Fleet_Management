@@ -1,4 +1,4 @@
-# Greedy heuristic, construction pass: an idle train with one component above r tau and one below repairs only the first (F = 2, M = 1, L = 2, H = [1, 1]) (spec 2241).
+# Greedy heuristic, construction pass: an idle vehicle with one component above r tau and one below repairs only the first (F = 2, M = 1, L = 2, H = [1, 1]) (spec 2241).
 F: 2
 M: 1
 L: 2

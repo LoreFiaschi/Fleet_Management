@@ -1,4 +1,4 @@
-# Greedy heuristic, construction pass: two components, the key of the train choice is the largest ratio first, then the sum of the ratios (F = 2, M = 1, L = 2, H = [1, 1]) (spec 2238-2239).
+# Greedy heuristic, construction pass: two components, the key of the vehicle choice is the largest ratio first, then the sum of the ratios (F = 2, M = 1, L = 2, H = [1, 1]) (spec 2238-2239).
 F: 2
 M: 1
 L: 2

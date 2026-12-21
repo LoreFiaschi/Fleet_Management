@@ -1,4 +1,4 @@
-# Covers: a Gamma-only fleet, two trains, one mission, two components with different repair laws, H = [2, 2]; mu_0 below the cap.
+# Covers: a Gamma-only fleet, two vehicles, one mission, two components with different repair laws, H = [2, 2]; mu_0 below the cap.
 F: 2
 M: 1
 L: 2

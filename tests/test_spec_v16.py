@@ -1,9 +1,9 @@
 """Search controls (version 1.6 of the specification).
 
 Every expected outcome comes from spec/spec.tex: the run options ``branch_priority``, ``partition``,
-``partition_parts``, ``train_groups``, ``partition_place`` and the subsection "Search Controls".
+``partition_parts``, ``vehicle_groups``, ``partition_place`` and the subsection "Search Controls".
 
-Small model: four trains, one mission, two components, ``H = [2, 3]`` (so ``H1 = 2``, ``H2 = 3``,
+Small model: four vehicles, one mission, two components, ``H = [2, 3]`` (so ``H1 = 2``, ``H2 = 3``,
 ``T = 5``); the cell (1, 0) has 2 cycles, so its replacement binaries and selectors exist on the
 virtual days 5, 6, 7 (the real days of the cycle 2 are 2, 3, 4 and the virtual day ``k >= T``
 reads the real day ``H1 + (k - H1) mod H2``).
@@ -64,12 +64,12 @@ def test_defaults_and_valid_values():
     assert options["branch_priority"] is None
     assert options["partition"] == "none"
     assert options["partition_parts"] == 4
-    assert options["train_groups"] is None
+    assert options["vehicle_groups"] is None
     assert options["partition_place"] is None
-    options = load_config(_data(branch_priority={"depot": 3}, partition="trains", partition_parts=2,
-                                train_groups=[[0, 1], [3]], partition_place=12)).options
+    options = load_config(_data(branch_priority={"depot": 3}, partition="vehicles", partition_parts=2,
+                                vehicle_groups=[[0, 1], [3]], partition_place=12)).options
     assert options["branch_priority"] == {"depot": 3}
-    assert options["train_groups"] == [[0, 1], [3]]
+    assert options["vehicle_groups"] == [[0, 1], [3]]
     assert options["partition_place"] == 12
 
 
@@ -80,10 +80,10 @@ def test_defaults_and_valid_values():
     {"partition": "weeks"},
     {"partition_parts": 0},
     {"partition_parts": 2.5},
-    {"train_groups": [[0, 1], [1, 2]]},                # a train in two lists
-    {"train_groups": [[0, 0]]},                        # a train twice in one list
-    {"train_groups": [[0, 9]]},                        # not a valid train index
-    {"train_groups": [0, 1]},                          # not a list of lists
+    {"vehicle_groups": [[0, 1], [1, 2]]},                # a vehicle in two lists
+    {"vehicle_groups": [[0, 0]]},                        # a vehicle twice in one list
+    {"vehicle_groups": [[0, 9]]},                        # not a valid vehicle index
+    {"vehicle_groups": [0, 1]},                          # not a list of lists
     {"partition_place": -1},
     {"partition_place": "15"},
 ])
@@ -153,9 +153,9 @@ def test_branch_priority_sets_no_partition():
 
 
 # ---------------------------------------------------------------- Partition
-def test_partition_of_trains_with_groups():
-    ctx, _ = _build(_data(partition="trains", train_groups=[[2, 3], [0]]))
-    expected = {0: 2, 1: -1, 2: 1, 3: 1}               # the train 1 is in no list
+def test_partition_of_vehicles_with_groups():
+    ctx, _ = _build(_data(partition="vehicles", vehicle_groups=[[2, 3], [0]]))
+    expected = {0: 2, 1: -1, 2: 1, 3: 1}               # the vehicle 1 is in no list
     for (i, j, k), v in ctx.x.items():
         assert v.Partition == expected[i]
     for (i, l, k), v in ctx.m_rep.items():
@@ -168,12 +168,12 @@ def test_partition_of_trains_with_groups():
     assert all(_bp(v) == 0 for v in ctx.x.values())
 
 
-def test_partition_of_trains_without_groups():
-    ctx, _ = _build(_data(partition="trains", partition_parts=2))
-    expected = {0: 1, 1: 1, 2: 2, 3: 2}                # blocks of consecutive trains
+def test_partition_of_vehicles_without_groups():
+    ctx, _ = _build(_data(partition="vehicles", partition_parts=2))
+    expected = {0: 1, 1: 1, 2: 2, 3: 2}                # blocks of consecutive vehicles
     for (i, j, k), v in ctx.x.items():
         assert v.Partition == expected[i]
-    ctx, _ = _build(_data(partition="trains", partition_parts=3))
+    ctx, _ = _build(_data(partition="vehicles", partition_parts=3))
     assert sorted({v.Partition for v in ctx.x.values()}) == [1, 2, 3]
     assert [ctx.x[i, 0, 0].Partition for i in range(_F)] == [1, 1, 2, 3]   # i * 3 // 4 + 1
 
@@ -210,7 +210,7 @@ def test_the_optimum_does_not_change():
     _solves()
     from fleet_management.degradation_model import base
     plain = base.solve_mixed(load_config(_data()))["objective"]
-    controls = dict(branch_priority=_PRIORITY, partition="trains", partition_parts=2,
+    controls = dict(branch_priority=_PRIORITY, partition="vehicles", partition_parts=2,
                     partition_place=12)
     assert base.solve_mixed(load_config(_data(**controls)))["objective"] == pytest.approx(plain)
     controls = dict(branch_priority={"depot": 9}, partition="days", partition_parts=2)

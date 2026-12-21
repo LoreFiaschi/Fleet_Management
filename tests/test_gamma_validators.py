@@ -3,8 +3,8 @@
 The replay, exact and Monte Carlo validators and the dispatcher check a saved schedule
 against the input. None of them calls Gurobi, so no test here is skipped.
 
-The hand case is that of ``test_gamma.py``: two trains, one mission, one Gamma component,
-H = [2, 2]. Train 0 flies, is repaired, flies and is replaced; train 1 flies with mean 0.
+The hand case is that of ``test_gamma.py``: two vehicles, one mission, one Gamma component,
+H = [2, 2]. Vehicle 0 serves, is repaired, serves and is replaced; vehicle 1 serves with mean 0.
 Case A is ARD1, case B is ARDinf, case C is ARD1 with a rate for the initial damage and for
 the replacement. The result dictionaries are built as ``solver.read_result`` returns them:
 every key of the result table (``None`` if absent), float arrays, ``NaN`` where the result
@@ -12,6 +12,7 @@ file has ``null``. The expected tails are exact values (``gammaincc``) or values
 independent quadrature of ``examples/regression/gamma_quadrature_reference.py``.
 """
 
+import functools
 import json
 import math
 
@@ -42,6 +43,17 @@ from fleet_management.degradation_model.gamma_utils.gamma_tail_validator import 
 )
 from fleet_management.solver import RESULT_KEYS, _save_results
 
+# These tests edit saved values and check the validators on them as saved. The polish default
+# (``validation/polish.py``) recomputes those values, so the validators of this file run with
+# ``polish=False``; ``tests/test_polish.py`` tests the polish.
+validate_gamma_replay_schedule = functools.partial(validate_gamma_replay_schedule, polish=False)
+validate_gamma_replay_files = functools.partial(validate_gamma_replay_files, polish=False)
+validate_gamma_tail_bound_schedule = functools.partial(validate_gamma_tail_bound_schedule,
+                                                       polish=False)
+validate_gamma_tail_bound_files = functools.partial(validate_gamma_tail_bound_files, polish=False)
+validate_gamma_schedule = functools.partial(validate_gamma_schedule, polish=False)
+validate_gamma_schedule_files = functools.partial(validate_gamma_schedule_files, polish=False)
+
 NAN = math.nan
 _TOL = 1e-12            # means and exact tails: the series stops below a remaining mass of 1e-12
 _CAP_20 = 0.7445173245655496    # A_1(20, 0.1) / 20, tau = 1 (test_gamma.py: 0.744517324566)
@@ -57,7 +69,7 @@ _RECORD_KEYS = {"i", "l", "k", "event", "field", "expected", "saved", "error"}
 # Helpers: the hand case
 # ---------------------------------------------------------------------------
 def _data(**changes):
-    """Two trains, one mission, one Gamma component, H = [2, 2]; train 1 flies with mean 0."""
+    """Two vehicles, one mission, one Gamma component, H = [2, 2]; vehicle 1 serves with mean 0."""
     data = {"F": 2, "M": 1, "H": [2, 2], "model": "gamma", "repair_model": "ard1",
             "tau": 1.0, "epsilon": 0.1, "rho": 0.5, "mu_0": 0.2, "replacement_mu": 0.1,
             "mu": [[[0.3]], [[0.0]]], "gamma_beta": 20.0,
@@ -67,14 +79,14 @@ def _data(**changes):
 
 
 _SCHEDULE_X = ((0, 1, 0), (0, 0, 1), (0, 1, 2), (0, 0, 3), (1, 1, 1), (1, 1, 3))
-_CASES = {   # case: input changes, train 0 mu, g_mu and z, g_mu of train 1 (its mu is 0.2, its z 0)
+_CASES = {   # case: input changes, vehicle 0 mu, g_mu and z, g_mu of vehicle 1 (its mu is 0.2, its z 0)
     "A": ({}, [0.5, 0.35, 0.65, 0.1], [0.2, 0.35, 0.35, 0.1], [0.0, 0.15, 0.0, 0.0], 0.2),
     "B": ({"repair_model": "ardinf"}, [0.5, 0.25, 0.55, 0.1], [NAN] * 4,
           [0.0, 0.25, 0.0, 0.0], NAN),
     "C": ({"gamma_beta_0": 20.0, "anchor_mu_0": 0.05, "gamma_beta_new": 30.0},
           [0.5, 0.275, 0.575, 0.1], [0.05, 0.275, 0.275, 0.1], [0.0, 0.225, 0.0, 0.0], 0.05),
 }
-_EXACT_UPPER = {   # upper bound of the exact tail: train 0 on days 0..3, train 1 on every day
+_EXACT_UPPER = {   # upper bound of the exact tail: vehicle 0 on days 0..3, vehicle 1 on every day
     "A": ([gammaincc(6, 16), gammaincc(6, 32), 0.015106503928459624, 0.0], [0.0] * 4),
     "B": ([gammaincc(6, 16), gammaincc(6, 36), 0.0042209224829627395, 0.0], [0.0] * 4),
     "C": ([gammaincc(10, 20), 1.0539648750813092e-06, 0.009116347927228055,
@@ -193,9 +205,9 @@ def test_replay_global_violations():
     assert report["violations"] == []
 
     result = _result("A")
-    result["x"][1, 1, 0] = 1.0      # both trains fly mission 1 on day 0
+    result["x"][1, 1, 0] = 1.0      # both vehicles serve mission 1 on day 0
     report = validate_gamma_replay_schedule(cfg, result)
-    assert report["global_violations"] == ["mission j=1 is flown by 2 trains on day k=0, not 1"]
+    assert report["global_violations"] == ["mission j=1 is served by 2 vehicles on day k=0, not 1"]
     assert not report["valid"]
 
     result = _result("A")
@@ -206,11 +218,11 @@ def test_replay_global_violations():
     assert not report["valid"]
 
     result = _result("A")
-    result["x"][0, 0, 0] = 1.0      # train 0 is in the depot and flies on day 0
+    result["x"][0, 0, 0] = 1.0      # vehicle 0 is in the depot and serves on day 0
     result["r"][0, 0, 1] = 1.0      # a repair and a replacement on day 1
     report = validate_gamma_replay_schedule(cfg, result)
     assert report["global_violations"] == [
-        "train i=0 has 2 activities on day k=0",
+        "vehicle i=0 has 2 activities on day k=0",
         "cell (i=0, l=0) has a repair and a replacement on day k=1",
     ]
     assert not report["valid"]
@@ -351,7 +363,7 @@ def test_exact_report_keys():
     for key in ("minimum_reliability_slack", "worst_reliability", "maximum_remaining_mass",
                 "maximum_series_terms_used", "total_series_terms", "exact_tail_evaluations"):
         assert key in report
-    assert report["exact_tail_evaluations"] == 3        # train 0, days 0 to 2
+    assert report["exact_tail_evaluations"] == 3        # vehicle 0, days 0 to 2
     assert 1 <= report["maximum_series_terms_used"] <= report["total_series_terms"]
     assert report["maximum_remaining_mass"] <= _TOL
     assert "steps" not in report
@@ -363,7 +375,8 @@ def test_exact_report_keys():
 def test_exact_series_limit():
     cfg, result = _cfg("A"), _result("A")
     with pytest.raises(RuntimeError, match="did not reach"):
-        validate_gamma_tail_bound_schedule(cfg, result, max_series_terms=5)
+        validate_gamma_tail_bound_schedule(cfg, result, max_series_terms=5,
+                                           chernoff_fallback=False)
     with pytest.raises(ValueError, match="convolution_tolerance"):
         validate_gamma_tail_bound_schedule(cfg, result, convolution_tolerance=1.0)
 
@@ -375,7 +388,7 @@ _MC_RUNS = {"repetitions": 20000, "batch_size": 7000}
 
 
 def _mc_data(**changes):
-    """Two trains, one mission of mean 0.5 and rate 4, H = [1, 1], ARDinf, no initial damage."""
+    """Two vehicles, one mission of mean 0.5 and rate 4, H = [1, 1], ARDinf, no initial damage."""
     data = {"F": 2, "M": 1, "H": [1, 1], "model": "gamma", "repair_model": "ardinf",
             "tau": 1.0, "epsilon": 0.1, "rho": 0.5, "mu_0": 0.0, "mu": 0.5, "gamma_beta": 4.0,
             "C_M": 1.0, "C_R": 2.0, "C_rep": 3.0, "C_D": 0.0}
@@ -383,11 +396,11 @@ def _mc_data(**changes):
     return data
 
 
-def _mc_result(flights=((0, 1, 0), (0, 1, 1)), repairs=(), model=None, replacements=()):
-    """Two days. ``flights`` are entries (i, j, k) of x; ``repairs`` and ``replacements`` are
+def _mc_result(served=((0, 1, 0), (0, 1, 1)), repairs=(), model=None, replacements=()):
+    """Two days. ``served`` are entries (i, j, k) of x; ``repairs`` and ``replacements`` are
     cells (i, l, k) of m and r."""
     x = np.zeros((2, 2, 2))
-    for i, j, k in flights:
+    for i, j, k in served:
         x[i, j, k] = 1.0
     m = np.zeros((2, 1, 2))
     for i, l, k in repairs:
@@ -410,7 +423,7 @@ def _near(rate, probability, runs=_MC_RUNS["repetitions"]):
 
 
 def test_monte_carlo_matches_the_exact_tail():
-    # Train 0 flies both days: the damage is Gamma(4, 4) on day 1, and it never decreases.
+    # Vehicle 0 serves both days: the damage is Gamma(4, 4) on day 1, and it never decreases.
     report = validate_gamma_stochastic_schedule(
         load_config(_mc_data()), _mc_result(), **_MC_RUNS)
     schedule, cells = report["schedule"], report["cells"]
@@ -436,7 +449,7 @@ def test_monte_carlo_splits_the_initial_damage():
     # Gamma(2.4, 4) term of mean g_0 = mu_0; with anchor_mu_0 = 0 the whole damage is removed.
     data = _mc_data(repair_model="ard1", rho=1.0, mu_0=[[0.6], [0.0]], gamma_beta_0=4.0,
                     mu=[[[0.5]], [[0.0]]])
-    result = _mc_result(flights=((0, 0, 0), (0, 0, 1), (1, 1, 0), (1, 1, 1)),
+    result = _mc_result(served=((0, 0, 0), (0, 0, 1), (1, 1, 0), (1, 1, 1)),
                         repairs=((0, 0, 0),))
     report = validate_gamma_stochastic_schedule(load_config(data), result, **_MC_RUNS)
     assert _near(report["cells"][0]["failure_rate"], gammaincc(2.4, 4))    # 0.1418232030653136
@@ -447,15 +460,15 @@ def test_monte_carlo_splits_the_initial_damage():
 
 
 def test_monte_carlo_replacement_draw():
-    # Train 0 is replaced on day 0 (a Gamma(1.6, 4) draw of mean 0.4) and flies on day 1, so
+    # Vehicle 0 is replaced on day 0 (a Gamma(1.6, 4) draw of mean 0.4) and serves on day 1, so
     # its damage on day 1 is Gamma(3.6, 4): rate gammaincc(3.6, 4) = 0.352. The constant 0.4
     # (rate ignored) would give gammaincc(2, 2.4) = 0.308, 13 standard errors away.
     data = _mc_data(replacement_mu=0.4, gamma_beta_new=4.0)
-    result = _mc_result(flights=((0, 0, 0), (1, 1, 0), (0, 1, 1)), replacements=((0, 0, 0),))
+    result = _mc_result(served=((0, 0, 0), (1, 1, 0), (0, 1, 1)), replacements=((0, 0, 0),))
     report = validate_gamma_stochastic_schedule(load_config(data), result, **_MC_RUNS)
     assert _near(report["cells"][0]["failure_rate"], gammaincc(3.6, 4))
     assert report["cells"][0]["worst_time_step"] == 1
-    assert _near(report["cells"][1]["failure_rate"], gammaincc(2, 4))     # train 1, day 0
+    assert _near(report["cells"][1]["failure_rate"], gammaincc(2, 4))     # vehicle 1, day 0
 
 
 def test_monte_carlo_is_reproducible():

@@ -148,7 +148,7 @@ _CAP_20 = 0.744517324566        # A_1(20, 0.1) / 20, tau = 1
 _CAP_2 = 0.414912231273         # A_1(2, 0.1) / 2
 _CAP_5 = 0.553864057892         # A_1(5, 0.1) / 5
 _SCHEDULE_X = ((0, 1, 0), (0, 0, 1), (0, 1, 2), (0, 0, 3), (1, 1, 1), (1, 1, 3))
-_EXPECTED = {   # train 0: flies, repaired, flies, replaced
+_EXPECTED = {   # vehicle 0: serves, repaired, serves, replaced
     "ard1": {"mu": [0.5, 0.35, 0.65, 0.1], "g_mu": [0.2, 0.35, 0.35, 0.1],
              "z": [0.0, 0.15, 0.0, 0.0]},
     "ardinf": {"mu": [0.5, 0.25, 0.55, 0.1], "g_mu": [NAN] * 4, "z": [0.0, 0.25, 0.0, 0.0]},
@@ -157,7 +157,7 @@ _NO_SOLUTION = ("infeasible", "inf_or_unbounded")
 
 
 def _input(**changes):
-    """Two trains, one mission, one Gamma component, H = [2, 2]; train 1 flies with mean 0."""
+    """Two vehicles, one mission, one Gamma component, H = [2, 2]; vehicle 1 serves with mean 0."""
     data = {"F": 2, "M": 1, "H": [2, 2], "model": "gamma", "repair_model": "ard1",
             "encoding": "bigm", "tau": 1.0, "epsilon": 0.1, "rho": 0.5, "mu_0": 0.2,
             "replacement_mu": 0.1, "mu": [[[0.3]], [[0.0]]], "gamma_beta": 20.0,

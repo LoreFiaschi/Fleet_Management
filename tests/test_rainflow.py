@@ -5,9 +5,9 @@ fixture against ``load_config`` need no Gurobi. The tests that build a model
 need ``gurobipy`` and are skipped without it. Every model below has fewer than
 200 variables, far below the size limit of the free Gurobi licence.
 
-The reference case is worked by hand: two trains, one mission, one component,
-horizon ``H1 = H2 = 2``. Train 0 flies, is repaired, flies and is replaced.
-Train 1 flies on days 2 and 4 and adds no degradation. Each tail bound has its
+The reference case is worked by hand: two vehicles, one mission, one component,
+horizon ``H1 = H2 = 2``. Vehicle 0 serves, is repaired, serves and is replaced.
+Vehicle 1 serves on days 2 and 4 and adds no degradation. Each tail bound has its
 own inputs (``_BOUNDS``). The expected values come from the exact day maps of
 the spec, section "Rainflow Model".
 """
@@ -41,7 +41,7 @@ _needs_gurobi = pytest.mark.skipif(base is None, reason="needs gurobipy")
 _NAN = float("nan")
 
 # per bound: (epsilon that holds, epsilon whose row fails under ard1 only) and its inputs;
-# a profile value is the increment of train 0 (train 1 has zero increments)
+# a profile value is the increment of vehicle 0 (vehicle 1 has zero increments)
 _BOUNDS = {
     "markov": {"eps": (0.7, 0.6)},
     "cantelli": {"eps": (0.2, 0.11), "v_0": 0.004, "replacement_v": 0.002, "v": 0.01},
@@ -158,6 +158,17 @@ def _cfg(bound, repair_model="ard1", *, reliability_impl="tangent", encoding="bi
             cfg["range_mu"] = np.maximum(0.2, 1.0 - c_cell)
         if "range_v" not in changes:
             cfg["range_v"] = (1.0 - 2.0 * c_cell) / (2.0 * kappa_cell)
+    # The range of v (or R) is the largest value that the row of the built form allows (spec, Eq. a_mmu):
+    # the value of the exact form minus c_2 (tangent_ref tau)^2 (tangent) or c_2 (tau / (2 P))^2 (pwl).
+    if bound in rainflow.QUADRATIC_BOUNDS and reliability_impl != "exact":
+        eps_cell = np.asarray(cfg["epsilon"], dtype=float)
+        c2 = {"cantelli": eps_cell / (1.0 - eps_cell), "hoeffding": 2.0 / np.log(1.0 / eps_cell),
+              "bernstein": 1.0 / (2.0 * np.log(1.0 / eps_cell))}[bound]
+        mu_r = (np.asarray(cfg["tangent_ref"], dtype=float) if reliability_impl == "tangent"
+                else 0.5 / cfg["pwl_points"]) * np.asarray(cfg["tau"], dtype=float)
+        key = "range_R" if bound == "hoeffding" else "range_v"
+        if key not in changes:
+            cfg[key] = np.asarray(cfg[key], dtype=float) - c2 * mu_r ** 2
     for name in ("allow_repair", "allow_replacement"):      # a flag in ``changes`` is broadcast
         cfg[name] = np.broadcast_to(np.asarray(cfg[name], dtype=bool), (F, L)).copy()
     return SimpleNamespace(**cfg)
@@ -167,7 +178,7 @@ def _cfg(bound, repair_model="ard1", *, reliability_impl="tangent", encoding="bi
 # Constants and helpers
 # ---------------------------------------------------------------------------
 def _build_schedule(L: int = 1) -> dict:
-    """Train 0 flies, is repaired, flies, is replaced; train 1 flies on days 2 and 4."""
+    """Vehicle 0 serves, is repaired, serves, is replaced; vehicle 1 serves on days 2 and 4."""
     x, m, r = np.zeros((2, 2, 4)), np.zeros((2, L, 4)), np.zeros((2, L, 4))
     for index in [(0, 1, 0), (0, 0, 1), (0, 1, 2), (0, 0, 3), (1, 1, 1), (1, 1, 3)]:
         x[index] = 1.0
@@ -180,7 +191,7 @@ _SCHEDULE = _build_schedule()
 # the fields without a component axis: _stack keeps those of the first case
 _NO_COMPONENT_AXIS = {"vehicles_per_mission", "vehicles_per_mission_trans", "d", "eligible"}
 _INFEASIBLE = ("infeasible", "inf_or_unbounded")
-# train 0 on days 1..4 under each law: (states, anchors); train 1 keeps its start
+# vehicle 0 on days 1..4 under each law: (states, anchors); vehicle 1 keeps its start
 _EXPECTED = {
     "mu": {"ard1": ([0.5, 0.35, 0.65, 0.1], [0.2, 0.35, 0.35, 0.1]),
            "ardinf": ([0.5, 0.25, 0.55, 0.1], None)},

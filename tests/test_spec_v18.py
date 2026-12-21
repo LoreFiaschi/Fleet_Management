@@ -12,8 +12,8 @@ its definition row ``rdef_i_l_k``.
 
 The cell of the hand computation is the one of ``tests/test_spec_v17.py``: inverse Gaussian, ``tau = 1``,
 ``epsilon = 0.1``, ``eta = 0.5``, ``rho = 0.2``, ``mu_0 = 0.1``, off-mission increment 0.02,
-``M_mu = mu_bar + 0.02`` with ``mu_bar = 0.3823093163``; two trains, one mission, ``H = [2, 2]`` (T = 4);
-train 0 adds 0.15 per mission day, train 1 has the mission profile 0.
+``M_mu = mu_bar + 0.02`` with ``mu_bar = 0.3823093163``; two vehicles, one mission, ``H = [2, 2]`` (T = 4);
+vehicle 0 adds 0.15 per mission day, vehicle 1 has the mission profile 0.
 
 The tests that build a model need ``gurobipy``; the tests that solve skip on the stand-in or without it.
 """
@@ -95,7 +95,7 @@ def test_no_r_without_the_option():
 
 
 def test_rdef_coefficients_on_a_day_with_the_mission_profile():
-    """Train 0, day 4: r - mu_3 ... : r_4 = mu_3 + (0.02 + 0.13 x) - mu_4."""
+    """Vehicle 0, day 4: r - mu_3 ... : r_4 = mu_3 + (0.02 + 0.13 x) - mu_4."""
     cfg, ctx = _build(_data(relaxation_rows=True))
     row, rhs, sense = _row(ctx, "rdef_0_0_3")
     assert sense == "="

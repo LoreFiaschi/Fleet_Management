@@ -6,7 +6,7 @@ Every expected outcome comes from spec/spec.tex: the paragraph "Natural ranges" 
 ``cgf >= s mu`` up to a relative tolerance of 1e-9) and the big-M rows of the section.
 
 The tests of ``natural_range`` and of the checks need no Gurobi. The tests that build a model skip
-without ``gurobipy``. Fleet of the inputs: F = 2 trains, M = 1 mission, L = 1 component,
+without ``gurobipy``. Fleet of the inputs: F = 2 vehicles, M = 1 mission, L = 1 component,
 H = [1, 2], tau = 1, epsilon = 0.1, so kappa = ln(1/epsilon) = ln 10.
 """
 
@@ -26,7 +26,7 @@ KAPPA = math.log(10.0)
 # Inputs
 # ---------------------------------------------------------------------------
 def _small(model, bound=None, **changes):
-    """Two trains, one mission, one component: a valid input of one model."""
+    """Two vehicles, one mission, one component: a valid input of one model."""
     data = {"F": 2, "M": 1, "H": [1, 2], "model": model, "tau": 1.0, "epsilon": 0.1,
             "rho": 0.5, "mu_0": 0.1, "mu": 0.05, "C_M": 1.0, "C_R": 1.0, "C_rep": 1.0,
             "C_D": 1.0, "repair_model": "ard1", "verbose": 0}

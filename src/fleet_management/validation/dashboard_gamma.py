@@ -30,7 +30,7 @@ def gamma_mean_table(cfg, result, caps, tol) -> pd.DataFrame:
             margin = float(caps[i, l] - mu[i, l, k])
             rows.append([i + 1, cfg.component_names[l], k + 1, float(mu[i, l, k]),
                          float(caps[i, l]), margin, margin >= -tol])
-    columns = ["train", "component", "day", "mu", "cap", "margin", "holds"]
+    columns = ["vehicle", "component", "day", "mu", "cap", "margin", "holds"]
     return pd.DataFrame(rows, columns=columns)
 
 
@@ -42,7 +42,7 @@ def gamma_tail_table(cfg, exact_report, tol) -> pd.DataFrame:
         bound, epsilon = float(step["exact_tail_upper_bound"]), float(cfg.epsilon[i, l])
         rows.append([i + 1, cfg.component_names[l], k + 1, step.get("event"), bound, epsilon,
                      epsilon - bound, epsilon - bound >= -tol])
-    return pd.DataFrame(rows, columns=["train", "component", "day", "event", "tail_upper_bound",
+    return pd.DataFrame(rows, columns=["vehicle", "component", "day", "event", "tail_upper_bound",
                                        "epsilon", "slack", "holds"])
 
 
@@ -87,8 +87,8 @@ def load_gamma_diagnostic(input_path, results_path, tol) -> dict:
 # Figures (built without pyplot: no backend is needed)
 # ---------------------------------------------------------------------------
 def _cell_rows(cfg, table, i: int, l: int) -> pd.DataFrame:
-    """The rows of one cell of a table with the columns train and component (spec, Dashboards)."""
-    return table[(table["train"] == i + 1) & (table["component"] == cfg.component_names[l])]
+    """The rows of one cell of a table with the columns vehicle and component (spec, Dashboards)."""
+    return table[(table["vehicle"] == i + 1) & (table["component"] == cfg.component_names[l])]
 
 
 def gamma_mean_figure(cfg, means, i: int, l: int) -> Figure:
@@ -101,7 +101,7 @@ def gamma_mean_figure(cfg, means, i: int, l: int) -> Figure:
     ax.set_xticks(range(1, cfg.T + 1))
     ax.set_xlabel("day")
     ax.set_ylabel("tracked mean mu")
-    ax.set_title(f"Train {i + 1} - {cfg.component_names[l]}: tracked mean and cap A_1/beta*")
+    ax.set_title(f"Vehicle {i + 1} - {cfg.component_names[l]}: tracked mean and cap A_1/beta*")
     ax.legend()
     return fig
 
@@ -116,7 +116,7 @@ def gamma_tail_figure(cfg, tails, i: int, l: int) -> Figure:
     ax.set_xticks(range(1, cfg.T + 1))
     ax.set_xlabel("day")
     ax.set_ylabel("P(D > tau)")
-    ax.set_title(f"Train {i + 1} - {cfg.component_names[l]}: exact tail P(D > tau)")
+    ax.set_title(f"Vehicle {i + 1} - {cfg.component_names[l]}: exact tail P(D > tau)")
     ax.legend()
     return fig
 
@@ -137,7 +137,7 @@ def gamma_tail_heatmap_figure(cfg, tails) -> Figure:
     vmax = max(float(cfg.epsilon[i, l]) for i, l in cells)
     image = ax.imshow(values, aspect="auto", cmap="Reds", vmin=0.0, vmax=vmax)
     ax.set_yticks(range(len(cells)))
-    ax.set_yticklabels([f"Train {i + 1} - {cfg.component_names[l]}" for i, l in cells])
+    ax.set_yticklabels([f"Vehicle {i + 1} - {cfg.component_names[l]}" for i, l in cells])
     ax.set_xticks(range(cfg.T))
     ax.set_xticklabels([str(k) for k in range(1, cfg.T + 1)])
     ax.axvline(cfg.H1 - 0.5, color="black")
@@ -159,7 +159,7 @@ def render_gamma_diagnostic(state: dict) -> None:
     cells = gamma_cells(cfg)
 
     def label(cell):
-        return f"Train {cell[0] + 1} - {cfg.component_names[cell[1]]}"
+        return f"Vehicle {cell[0] + 1} - {cfg.component_names[cell[1]]}"
 
     tab_overview, tab_mean, tab_tail, tab_raw = st.tabs(
         ["Overview", "Mean and cap", "Exact tail", "Raw data"])

@@ -1,4 +1,4 @@
-# Two components per train: Wiener ardinf and rainflow Chernoff ard1; H = [1, 2].
+# Two components per vehicle: Wiener ardinf and rainflow Chernoff ard1; H = [1, 2].
 F: 2
 M: 1
 H: [1, 2]

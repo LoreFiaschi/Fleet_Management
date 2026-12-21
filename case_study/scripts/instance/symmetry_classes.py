@@ -4,7 +4,7 @@ Two such buses can swap their whole schedules without changing any row or the co
 size n gives a symmetric group S_n. Prints the classes, their sizes, and log10 of the group order.
 Usage: python case_study/scripts/instance/symmetry_classes.py <input>
 
-The function classes_ignoring_initial_states is also used by solve_case.py (option --train-groups-by-type).
+The function classes_ignoring_initial_states is also used by solve_case.py (option --vehicle-groups-by-type).
 """
 import collections
 import hashlib

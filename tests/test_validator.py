@@ -1,7 +1,7 @@
 """Tests of the structural validator (spec, section "Structural Validator").
 
 The fixture is ``results/validator_tests/input.yaml`` (the YAML example of the spec: three
-trains, two missions, two components, H1 = 2, H2 = 3) and the valid result
+vehicles, two missions, two components, H1 = 2, H2 = 3) and the valid result
 ``results/validator_tests/result.yaml`` built from it by hand, with every row at equality.
 None of the tests needs Gurobi.
 """
@@ -44,6 +44,7 @@ def _run(tmp_path, result, input_path=INPUT, **kwargs):
     """Save the result dictionary, validate it against the input and return the report."""
     path = tmp_path / "result.yaml"
     solver._save_results(result, path)
+    kwargs.setdefault("polish", False)      # these tests edit saved values and check them as saved
     return validate(input_path, path, tmp_path / "validation.yaml", **kwargs)
 
 

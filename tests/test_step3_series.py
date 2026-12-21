@@ -90,7 +90,7 @@ def test_series_no_underflow_error():
 def test_inspector_margins_unchanged():
     cfg, result = load_pair(FIXTURES / "input.yaml", FIXTURES / "result.yaml")
     margins = reliability_margins(cfg, result)
-    # train 2 Wheelset (Wiener) and train 1 Wheelset (Gaussian), eps = 0.05, values before
+    # vehicle 2 Wheelset (Wiener) and vehicle 1 Wheelset (Gaussian), eps = 0.05, values before
     np.testing.assert_allclose(margins[1, 0], [0.6203122391642665, 0.5266772500555805,
                                                0.4402422609468946, 0.9602917782618361,
                                                0.8438567891531503], rtol=1e-12)

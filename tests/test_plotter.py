@@ -33,19 +33,19 @@ from fleet_management.utils import plotter
 # Helpers
 # ---------------------------------------------------------------------------
 def _result(solution: bool = True) -> dict:
-    """A result of two trains, one mission, two components and four days (H = [2, 2]).
+    """A result of two vehicles, one mission, two components and four days (H = [2, 2]).
 
-    Marks by row (train, component) and day 1..4:
+    Marks by row (vehicle, component) and day 1..4:
     (1, Wheelset) M1 I M1 R; (1, Brake pad) M1 I M1 P;
     (2, Wheelset) R M1 D M1; (2, Brake pad) D M1 P M1.
     """
     F, M, L, H1, H2 = 2, 1, 2, 2, 2
     T = H1 + H2
     x = np.zeros((F, M + 1, T))
-    x[0, 1, [0, 2]] = 1.0      # train 1 flies mission 1 on days 1 and 3
-    x[0, 0, 3] = 1.0           # train 1 is in the depot on day 4; idle on day 2
-    x[1, 0, [0, 2]] = 1.0      # train 2 is in the depot on days 1 and 3
-    x[1, 1, [1, 3]] = 1.0      # train 2 flies mission 1 on days 2 and 4
+    x[0, 1, [0, 2]] = 1.0      # vehicle 1 serves mission 1 on days 1 and 3
+    x[0, 0, 3] = 1.0           # vehicle 1 is in the depot on day 4; idle on day 2
+    x[1, 0, [0, 2]] = 1.0      # vehicle 2 is in the depot on days 1 and 3
+    x[1, 1, [1, 3]] = 1.0      # vehicle 2 serves mission 1 on days 2 and 4
     m = np.zeros((F, L, T))
     m[0, 0, 3] = 1.0
     m[1, 0, 0] = 1.0
@@ -150,8 +150,8 @@ def test_schedule_layout(tmp_path, extension) -> None:
     figure = _schedule_figure(_write(_result(), tmp_path / f"r{extension}"))
     grid = _axes(figure, "Schedule and tracked mean degradation")
     assert [t.get_text() for t in grid.get_yticklabels()] == [
-        "Train 1 — Wheelset\ngaussian", "Train 1 — Brake pad\nrainflow",
-        "Train 2 — Wheelset\ngaussian", "Train 2 — Brake pad\nrainflow",
+        "Vehicle 1 — Wheelset\ngaussian", "Vehicle 1 — Brake pad\nrainflow",
+        "Vehicle 2 — Wheelset\ngaussian", "Vehicle 2 — Brake pad\nrainflow",
     ]
     assert [t.get_text() for t in grid.get_xticklabels()] == ["initial", "1", "2", "3", "4"]
     assert _marks(grid) == EXPECTED_MARKS
@@ -160,7 +160,7 @@ def test_schedule_layout(tmp_path, extension) -> None:
     assert {"transitory", "operating"} <= {t.get_text() for t in grid.texts}
     assert [t.get_text() for t in grid.get_legend().get_texts()] == [
         "P replacement", "R repair", "M$_j$ mission $j$",
-        "D depot, no intervention", "I idle train",
+        "D depot, no intervention", "I idle vehicle",
     ]
     assert any(ax.get_ylabel() == "tracked mean / failure threshold" for ax in figure.axes)
     # Colour of a cell: mu / tau clipped to [0, 1]. Days 2 to 4 of the last row have
@@ -224,7 +224,7 @@ def test_schedule_defaults(tmp_path) -> None:
     figure = _schedule_figure(_write(result, tmp_path / "r.yaml"))
     grid = _axes(figure, "Schedule and tracked mean degradation")
     assert [t.get_text() for t in grid.get_yticklabels()][:2] == [
-        "Train 1 — Component 1\nunknown", "Train 1 — Component 2\nunknown",
+        "Vehicle 1 — Component 1\nunknown", "Vehicle 1 — Component 2\nunknown",
     ]
     marks = _marks(grid)
     assert marks[(2, 1)] == "D" and marks[(3, 3)] == "D" and marks[(0, 4)] == "D"

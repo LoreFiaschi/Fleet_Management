@@ -23,6 +23,8 @@ import math
 
 import numpy as np
 
+from fleet_management.config import mission_support
+
 try:
     from fleet_management.degradation_model import base
 except ModuleNotFoundError as error:      # no gurobipy: row_constants still works
@@ -71,6 +73,27 @@ def row_constants(bound: str, tau: float, eps: float, b: float = math.nan,
     raise ValueError(f"unknown bound_method {bound!r}")
 
 
+def schedule_constants(tau: float, eps: float, b0: float, b_missions) -> dict:
+    """Constants of the schedule-dependent Bernstein support at one cell (scoping, "Schedule-dependent
+    Bernstein support"; spec, "Schedule-dependent Bernstein support").
+
+    ``b0`` is the support of the unconditional row (the draws and the off-mission days), ``b_missions[j]``
+    the support ``b_{lj} = max(b0, mission j)``. Returns ``c0 = kappa b0 / 3``, ``c[j] = kappa b_{lj} / 3``,
+    the lists ``zero`` (missions with ``2 c_j >= tau``: ``zeta_ij = 0``, no row) and ``rows`` (missions with
+    ``2 c_j < tau`` and ``c_j > c_0``: one conditional row), and the uniform big-M constants ``big_m``
+    (``2 tau (tau - c_0)``, for a row written as ``2 kappa v <= ...``) and ``big_m_v`` (``big_m / (2 kappa)``,
+    for a row written in ``v``). A mission with ``c_j = c_0`` is covered by the unconditional row.
+    """
+    kappa = math.log(1.0 / eps)
+    c0 = kappa * b0 / 3.0
+    c = [kappa * max(float(b), b0) / 3.0 for b in b_missions]
+    zero = [j for j, cj in enumerate(c) if 2.0 * cj >= tau]
+    rows = [j for j, cj in enumerate(c) if 2.0 * cj < tau and cj > c0]
+    big_m = 2.0 * tau * (tau - c0)
+    return {"c0": c0, "c": c, "zero": zero, "rows": rows, "big_m": big_m,
+            "big_m_v": big_m / (2.0 * kappa)}
+
+
 # ===========================================================================
 # Cell builder
 # ===========================================================================
@@ -106,7 +129,9 @@ class RainflowCellBuilder:
         if any(str(ctx.impl_of[i, l]) == "exact" for i, l in quadratic):
             ctx.model.Params.NonConvex = 2
 
-        support_const = np.asarray(cfg.support_const, dtype=float)
+        schedule = str(opts.get("bernstein_support", "constant")) == "schedule"
+        support_const = np.asarray(cfg.support_base if schedule else cfg.support_const, dtype=float)
+        mission_b = mission_support(cfg) if schedule and by_bound["bernstein"] else None
         s_chernoff = np.asarray(cfg.s_chernoff, dtype=float)
         v_max_user = np.asarray(cfg.v_max_user, dtype=float)
         rows = {}
@@ -121,6 +146,9 @@ class RainflowCellBuilder:
             constants = row_constants(bound, float(ctx.tau[i, l]), float(ctx.eps[i, l]), b, s)
             constants["v_max_user"] = (float(v_max_user[i, l]) if constants["q"] == "v"
                                        else math.nan)
+            if schedule and bound == "bernstein":
+                constants["schedule"] = schedule_constants(
+                    float(ctx.tau[i, l]), float(ctx.eps[i, l]), b, mission_b[i, l])
             rows[i, l] = constants
         ctx.extras[self.name] = {"rows": rows}
 
@@ -148,6 +176,9 @@ class RainflowCellBuilder:
         else:
             # Eq. rf_markov or rf_chernoff
             base.add_upper_cap_rows(ctx, i, l, rows["q"], rows["cap"], name="rel")
+        if "schedule" in rows:
+            # conditional rows on zeta_ij (spec, "Schedule-dependent Bernstein support")
+            base.add_bernstein_mission_rows(ctx, i, l, rows["schedule"])
         if math.isfinite(rows["v_max_user"]):
             # the optional row v <= v_max_user (spec, "Rainflow Model", "Optional row")
             base.add_upper_cap_rows(ctx, i, l, "v", rows["v_max_user"], name="v_max_user")

@@ -10,10 +10,10 @@ operating horizon `H2`, with a time limit of 5400 s (90 minutes) for each case.
 - Each case has a time limit of 5400 s, a relaxation start of at most 60 s, a
   MIP gap of 0.05 and 32 threads. The job asks for 20 h in total.
 
-The input `input/horizon_initial_damage_daily_5400s.yaml` has four trains, two
+The input `input/horizon_initial_damage_daily_5400s.yaml` has four vehicles, two
 missions and two components: a Gamma traction battery and a rainflow motor
 insulation (Cantelli bound, `tangent` form, `epsilon = 1e-4`). The initial
-fleet is heterogeneous. Rows are trains and columns are the two components:
+fleet is heterogeneous. Rows are vehicles and columns are the two components:
 
 ```text
 [[0.05, 0.05],

@@ -23,8 +23,10 @@ import yaml
 
 from fleet_management.config import FleetConfig, _lookup, load_config, off_profile, read_input
 from fleet_management.solver import _to_plain, read_result
+from fleet_management.validation.polish import polish_result
 from fleet_management.validation.tolerance import (
     binary_tolerance,
+    gurobi_tolerances,
     report_tolerance,
     resolve_tolerance,
     state_tolerance,
@@ -265,12 +267,12 @@ def _schedule_violations(cfg: FleetConfig, result: dict, x: np.ndarray, m: np.nd
     if horizon is None or int(horizon) != cfg.T:
         out.append(f"result horizon T={horizon} differs from the input T={cfg.T}")
     for i, k in np.argwhere(x.sum(axis=1) > 1):
-        out.append(f"train i={int(i)} has {int(x[i, :, k].sum())} activities on day k={int(k)}")
+        out.append(f"vehicle i={int(i)} has {int(x[i, :, k].sum())} activities on day k={int(k)}")
     for j0, k in np.argwhere(x[:, 1:, :].sum(axis=0) != cfg.d):
-        out.append(f"mission j={int(j0) + 1} is flown by {int(x[:, j0 + 1, k].sum())} "
-                   f"trains on day k={int(k)}, not {int(cfg.d[j0, k])}")
+        out.append(f"mission j={int(j0) + 1} is served by {int(x[:, j0 + 1, k].sum())} "
+                   f"vehicles on day k={int(k)}, not {int(cfg.d[j0, k])}")
     for i, j0, k in np.argwhere((x[:, 1:, :] > 0) & ~cfg.eligible[:, :, None]):
-        out.append(f"mission j={int(j0) + 1} is flown on day k={int(k)} by train i={int(i)}, "
+        out.append(f"mission j={int(j0) + 1} is served on day k={int(k)} by vehicle i={int(i)}, "
                    f"which is not eligible for it")
     for i, l, k in np.argwhere((m > 0) & ~cfg.allow_repair[:, :, None]):
         out.append(f"cell (i={int(i)}, l={int(l)}) has a repair on day k={int(k)}, "
@@ -371,8 +373,16 @@ def validate_gamma_replay_schedule(
     *,
     tolerance: float | None = None,
     raise_on_failure: bool = False,
+    polish: bool = True,
 ) -> dict[str, Any]:
     """Replay the saved schedule of every Gamma cell and compare it with the saved states.
+
+    With ``polish`` (the default) the saved result is polished first (``validation/polish.py``):
+    the binaries become exactly 0 or 1 (they must lie within ``IntFeasTol`` of {0, 1}), and the
+    states, anchors, starts ``y`` and ``z`` are recomputed from them. The fields are then checked
+    with ``FeasibilityTol`` alone (``tolerance`` and the key ``tolerance`` of ``validation`` still
+    replace it). With ``polish=False`` the saved values are checked as they are, with the
+    tolerances of ``tolerance.py``.
 
     The reference trajectory of ``mu`` and of the anchor ``g_mu`` starts at the initial
     value and the starting anchor of the cell (Eqs. gm_map, a_anchor). The saved states
@@ -399,16 +409,30 @@ def validate_gamma_replay_schedule(
     _check_tolerance(tolerance)
     single = resolve_tolerance(cfg, tolerance)
     tol_binary = binary_tolerance(cfg, single)
-    tol_cell = state_tolerance(cfg, "mu", single)
     started = time.perf_counter()
     F, M, L, T = cfg.F, cfg.M, cfg.L, cfg.T
     states = (F, L, T)
     cells = gamma_cells(cfg, result)
     ard1 = [(i, l) for i, l in cells if str(cfg.repair_model[i, l]) == "ard1"]
 
-    x = _binary(result, "x", (F, M + 1, T), tol_binary)
+    x = _binary(result, "x", (F, M + 1, T), tol_binary)       # the saved binaries, within IntFeasTol
     m = _binary(result, "m", states, tol_binary)
     r = _binary(result, "r", states, tol_binary, optional=True)
+    info = None
+    reported = single                                         # the tolerance that the report names
+    if polish:
+        gamma_cycle_data(cfg, result, cells, tol_binary)      # the saved r_cycles must be binary
+        _array(result, "mu", states, cells)                   # the saved arrays must be present
+        if ard1:
+            _array(result, "g_mu", states, ard1)
+        for i, l in cells:                                    # an infinite entry of z is refused
+            if result.get("z") is not None and np.isinf(np.asarray(result["z"], dtype=float)[i, l]).any():
+                raise ValueError(f"result 'z' has a non-finite entry at Gamma cell (i={i}, l={l}).")
+        result, info = polish_result(cfg, result)
+        info.pop("violations")
+        if single is None:
+            single = gurobi_tolerances(cfg)[0]                # FeasibilityTol alone
+    tol_cell = state_tolerance(cfg, "mu", single)
     mu = _array(result, "mu", states, cells)
     z = _array(result, "z", states, [])               # NaN where C_R = 0 (not built: skipped)
     for i, l in cells:                                # an infinite entry is read, so it is refused
@@ -505,13 +529,15 @@ def validate_gamma_replay_schedule(
         "transitions_checked": transitions,
         "repairs": repairs,
         "replacements": replacements,
-        "tolerance": report_tolerance(cfg, single),
+        "tolerance": report_tolerance(cfg, reported),
         "maximum_errors": maxima,
         "maximum_error_tolerances": maxima_tolerance,
         "global_violations": global_violations,
         "violations": violations,
         "timing": {"validation_wall_seconds": time.perf_counter() - started},
     }
+    if polish:
+        report["polish"] = info
     return _finish(report, None, raise_on_failure)
 
 

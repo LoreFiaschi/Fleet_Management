@@ -1,9 +1,9 @@
 """Solve one case-study input with fleet_management and check the result.
 
-Usage: python solve_case.py INPUT [--time-limit SECONDS] [--threads N] [--iis] [--fast] [--greedy-start] [--start PATH]
+Usage: python solve_case.py INPUT [--time-limit SECONDS] [--threads N] [--iis] [--fast] [--greedy-start] [--rotation-start] [--start PATH]
        [--symmetry-breaking] [--gurobi-symmetry N] [--relaxation-rows] [--lp-only]
-       [--branch-priority "replacement=30,repair=20,depot=10,mission=0"] [--partition {none,trains,days}]
-       [--partition-parts N] [--partition-place N] [--train-groups-by-type] [--tag NAME] [--tie-break EPS[,SEED]]
+       [--branch-priority "replacement=30,repair=20,depot=10,mission=0"] [--partition {none,vehicles,days}]
+       [--partition-parts N] [--partition-place N] [--vehicle-groups-by-type] [--tag NAME] [--tie-break EPS[,SEED]]
 
 With --tie-break EPS[,SEED] (SEED default 0) every nonzero objective coefficient c_j of the built model is
 replaced by c_j (1 + EPS u_j), u_j drawn uniformly in [0, 1) from numpy.random.default_rng(SEED) in the order of
@@ -14,6 +14,10 @@ exact true cost of the best schedule, K + sum c_j X_j with the original c_j, the
 and the valid true bound K + (B_pert - K) / (1 + EPS). The result file keeps the perturbed objective and bound;
 the true values are in the log (lines "true cost of the best schedule", "valid true bound", "true gap").
 Not with --lp-only.
+
+With --rotation-start the script builds the depot-rotation warm start from the input (build_rotation_warm_start of
+fleet_management.rotation_warm_start: lanes, missions, interventions, then the cost-aware improvement step) and passes it
+as a start; it needs no file. The greedy start (--greedy-start) stays as the other built-in start.
 
 With --start PATH the source may be a result file of an earlier run (.h5). Only the keys that the warm-start
 spec defines are kept (x, m, r, r_cycles, H1, H2, complete_binary_start, completion_time_limit); the dropped keys
@@ -554,7 +558,7 @@ def groups_by_type(data):
 
 
 def groups_by_class(data):
-    """The classes of identical trains (cfg.symmetry_classes), plus one one-train group per train in no class."""
+    """The classes of identical vehicles (cfg.symmetry_classes), plus one one-vehicle group per vehicle in no class."""
     from fleet_management.config import load_config
     cfg = load_config(dict(data))
     groups = [list(c) for c in cfg.symmetry_classes]
@@ -589,11 +593,14 @@ def main():
                         help="set the run option fast = true (MIPFocus 1, Heuristics 0.5, ImproveStartGap 0.5, NoRelHeurTime)")
     parser.add_argument("--greedy-start", action="store_true",
                         help="build the greedy warm start from the input and pass it as a start (warm_start_mode start)")
+    parser.add_argument("--rotation-start", action="store_true",
+                        help="build the depot-rotation warm start (fleet_management.rotation_warm_start, with the "
+                             "improvement step) from the input and pass it as a start (warm_start_mode start)")
     parser.add_argument("--start", metavar="PATH", default=None,
                         help="load a warm-start source (.npz or .h5, for example the output of rotation_start.py) "
                              "and pass it as a start (warm_start_mode start)")
     parser.add_argument("--symmetry-breaking", action="store_true",
-                        help="set the run option symmetry_breaking = true (ordering rows of the classes of identical trains)")
+                        help="set the run option symmetry_breaking = true (ordering rows of the classes of identical vehicles)")
     parser.add_argument("--gurobi-symmetry", type=int, default=None, metavar="N",
                         help="set the Gurobi parameter Symmetry to N (-1 automatic, 0 off, 1 conservative, 2 aggressive)")
     parser.add_argument("--relaxation-rows", action="store_true",
@@ -617,20 +624,20 @@ def main():
     parser.add_argument("--branch-priority", metavar="SPEC", default=None,
                         help='set the run option branch_priority, for example "replacement=30,repair=20,depot=10,mission=0" '
                              "(keys replacement, repair, depot, mission, other; integer values; a missing key is 0)")
-    parser.add_argument("--partition", choices=("none", "trains", "days"), default=None,
+    parser.add_argument("--partition", choices=("none", "vehicles", "days"), default=None,
                         help="set the run option partition (parts of Gurobi's partition heuristic; it needs an incumbent, "
                              "so use it with --start or --greedy-start)")
     parser.add_argument("--partition-parts", type=int, default=None, metavar="N",
-                        help="set the run option partition_parts (number of parts for days, or for trains without groups)")
+                        help="set the run option partition_parts (number of parts for days, or for vehicles without groups)")
     parser.add_argument("--partition-place", type=int, default=None, metavar="N",
                         help="set the run option partition_place (Gurobi PartitionPlace, bit vector, default 15)")
-    parser.add_argument("--train-groups-by-type", action="store_true",
-                        help="set the run option train_groups to the three bus types of the case study (HESS, MAN 12 E, "
+    parser.add_argument("--vehicle-groups-by-type", action="store_true",
+                        help="set the run option vehicle_groups to the three bus types of the case study (HESS, MAN 12 E, "
                              "MAN 18 E); the input stores no type, so the groups are the classes of identical buses "
                              "equal in every per-bus input except the initial states and their anchors")
-    parser.add_argument("--train-groups-by-class", action="store_true",
-                        help="set the run option train_groups to the classes of identical trains (cfg.symmetry_classes) "
-                             "plus one one-train group for every train in no class; exclusive with --train-groups-by-type")
+    parser.add_argument("--vehicle-groups-by-class", action="store_true",
+                        help="set the run option vehicle_groups to the classes of identical vehicles (cfg.symmetry_classes) "
+                             "plus one one-vehicle group for every vehicle in no class; exclusive with --vehicle-groups-by-type")
     parser.add_argument("--gurobi-param", action="append", default=[], metavar="NAME=VALUE",
                         help="set the Gurobi parameter NAME to VALUE (int if it looks like an int, else float, else "
                              "string); repeatable; merged with Threads and Symmetry")
@@ -645,15 +652,15 @@ def main():
     if args.tie_break is not None and args.lp_only:
         parser.error("--tie-break is exclusive with --lp-only")
     tie_break = parse_tie_break(args.tie_break) if args.tie_break is not None else None
-    if args.train_groups_by_class and args.train_groups_by_type:
-        parser.error("--train-groups-by-class and --train-groups-by-type are exclusive")
+    if args.vehicle_groups_by_class and args.vehicle_groups_by_type:
+        parser.error("--vehicle-groups-by-class and --vehicle-groups-by-type are exclusive")
     extra_params = dict(parse_gurobi_param(t) for t in args.gurobi_param)
-    if args.start and args.greedy_start:
-        parser.error("--start and --greedy-start are exclusive")
+    if sum(bool(v) for v in (args.start, args.greedy_start, args.rotation_start)) > 1:
+        parser.error("--start, --greedy-start and --rotation-start are exclusive")
     if args.presolve_first and not args.lp_only:
         parser.error("--presolve-first needs --lp-only")
-    if args.lp_only and (args.start or args.greedy_start or args.iis):
-        parser.error("--lp-only is exclusive with --start, --greedy-start and --iis")
+    if args.lp_only and (args.start or args.greedy_start or args.rotation_start or args.iis):
+        parser.error("--lp-only is exclusive with --start, --greedy-start, --rotation-start and --iis")
 
     from fleet_management.config import read_input
     from fleet_management.solver import solve_mapping
@@ -696,29 +703,29 @@ def main():
             data["partition_parts"] = args.partition_parts
         if args.partition_place is not None:
             data["partition_place"] = args.partition_place
-        if args.train_groups_by_type or args.train_groups_by_class:
-            data["train_groups"] = train_groups
+        if args.vehicle_groups_by_type or args.vehicle_groups_by_class:
+            data["vehicle_groups"] = vehicle_groups
         return data
 
     branch_priority = parse_branch_priority(args.branch_priority) if args.branch_priority is not None else None
-    train_groups = None
-    if args.train_groups_by_type:
-        train_groups = groups_by_type(read_input(input_path))
-        print(f"train groups ({len(train_groups)} bus types, sizes {[len(g) for g in train_groups]}): "
-              + ", ".join(f"{len(g)} buses {g[0]}..{g[-1]}" for g in train_groups), flush=True)
-    if args.train_groups_by_class:
-        train_groups = groups_by_class(read_input(input_path))
-        print(f"train groups ({len(train_groups)} groups by class, sizes {[len(g) for g in train_groups]})", flush=True)
+    vehicle_groups = None
+    if args.vehicle_groups_by_type:
+        vehicle_groups = groups_by_type(read_input(input_path))
+        print(f"vehicle groups ({len(vehicle_groups)} bus types, sizes {[len(g) for g in vehicle_groups]}): "
+              + ", ".join(f"{len(g)} buses {g[0]}..{g[-1]}" for g in vehicle_groups), flush=True)
+    if args.vehicle_groups_by_class:
+        vehicle_groups = groups_by_class(read_input(input_path))
+        print(f"vehicle groups ({len(vehicle_groups)} groups by class, sizes {[len(g) for g in vehicle_groups]})", flush=True)
     data = settings(read_input(input_path))
 
     print(f"input={input_path} time_limit={args.time_limit} threads={threads} "
-          f"fast={args.fast} greedy_start={args.greedy_start} "
+          f"fast={args.fast} greedy_start={args.greedy_start} rotation_start={args.rotation_start} "
           f"symmetry_breaking={args.symmetry_breaking} gurobi_symmetry={args.gurobi_symmetry} "
           f"relaxation_rows={args.relaxation_rows} v3_offmission={args.v3_offmission} "
           f"lp_only={args.lp_only} presolve_first={args.presolve_first}", flush=True)
     print(f"search controls: branch_priority={branch_priority} partition={args.partition} "
           f"partition_parts={args.partition_parts} partition_place={args.partition_place} "
-          f"train_groups_by_type={args.train_groups_by_type} train_groups_by_class={args.train_groups_by_class}",
+          f"vehicle_groups_by_type={args.vehicle_groups_by_type} vehicle_groups_by_class={args.vehicle_groups_by_class}",
           flush=True)
     print(f"gurobi_params: {data['gurobi_params']}", flush=True)
     print(f"tie_break (EPS, SEED): {tie_break}", flush=True)
@@ -746,6 +753,13 @@ def main():
         t0 = time.perf_counter()
         warm_start, greedy = build_greedy_warm_start(load_config(data))
         print(f"greedy start built in {time.perf_counter() - t0:.1f} s", flush=True)
+    rotation = None
+    if args.rotation_start:
+        from fleet_management.config import load_config
+        from fleet_management.rotation_warm_start import build_rotation_warm_start
+        t0 = time.perf_counter()
+        warm_start, rotation = build_rotation_warm_start(load_config(data))
+        print(f"rotation start built in {time.perf_counter() - t0:.1f} s", flush=True)
     start = time.perf_counter()
     if warm_start is not None:
         result = solve_mapping(data, result_path, warm_start=warm_start, warm_start_mode="start")
@@ -758,7 +772,7 @@ def main():
     print(f"symmetry     : symmetry_breaking {args.symmetry_breaking}, Gurobi Symmetry {args.gurobi_symmetry}")
     print(f"search       : branch_priority {branch_priority}, partition {args.partition}, "
           f"partition_parts {args.partition_parts}, partition_place {args.partition_place}, "
-          f"train_groups_by_type {args.train_groups_by_type}, train_groups_by_class {args.train_groups_by_class}")
+          f"vehicle_groups_by_type {args.vehicle_groups_by_type}, vehicle_groups_by_class {args.vehicle_groups_by_class}")
     print(f"gurobi_params: {data['gurobi_params']}")
     print(f"status      : {result.get('status')}")
     print(f"objective    : {result.get('objective')}")
@@ -774,6 +788,12 @@ def main():
               f"repeatability feasible {greedy.repeatability_feasible} "
               f"(failures {greedy.repeatability_failures}, "
               f"maximum excess {greedy.maximum_repeatability_excess})")
+        print(f"warm start   : {result.get('warm_start')}")
+    elif rotation is not None:
+        print(f"rotation     : repairs {rotation.repairs}, replacements {rotation.replacements}, "
+              f"feasible {rotation.feasible}, objective {rotation.objective:.2f} "
+              f"(construction {rotation.objective_before_improvement:.2f}, improvement step "
+              f"{rotation.improvement_gain:.2f} in {rotation.improvement_seconds:.1f} s)")
         print(f"warm start   : {result.get('warm_start')}")
     elif args.start:
         print(f"warm start   : {result.get('warm_start')}")

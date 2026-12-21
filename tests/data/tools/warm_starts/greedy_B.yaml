@@ -1,4 +1,4 @@
-# Greedy heuristic, construction pass: all states equal, so every tie rule decides (mission ties go to the larger j, train ties to the smaller i) (F = 3, M = 2, L = 1, H = [1, 1]) (spec 2237-2239).
+# Greedy heuristic, construction pass: all states equal, so every tie rule decides (mission ties go to the larger j, vehicle ties to the smaller i) (F = 3, M = 2, L = 1, H = [1, 1]) (spec 2237-2239).
 F: 3
 M: 2
 L: 1

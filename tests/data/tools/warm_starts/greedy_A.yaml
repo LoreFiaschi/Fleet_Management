@@ -1,4 +1,4 @@
-# Greedy heuristic, construction pass: three trains, two missions, mission order and train choice with ties, repairs above r tau (F = 3, M = 2, L = 1, H = [2, 1], mean 0 increments in the operating phase) (spec 2234-2243).
+# Greedy heuristic, construction pass: three vehicles, two missions, mission order and vehicle choice with ties, repairs above r tau (F = 3, M = 2, L = 1, H = [2, 1], mean 0 increments in the operating phase) (spec 2234-2243).
 F: 3
 M: 2
 L: 1

@@ -4,9 +4,9 @@ The tests need ``gurobipy`` and are skipped without it. Every model has at most
 about 150 variables and rows, far below the size limit of the free Gurobi
 licence.
 
-The reference case is worked by hand: two trains, one mission, one component,
-horizon ``H1 = H2 = 2``, ``sigma = 0.1`` at both cells. Train 0 flies, is
-repaired, flies and is replaced. Train 1 flies on days 2 and 4, with zero mean
+The reference case is worked by hand: two vehicles, one mission, one component,
+horizon ``H1 = H2 = 2``, ``sigma = 0.1`` at both cells. Vehicle 0 serves, is
+repaired, serves and is replaced. Vehicle 1 serves on days 2 and 4, with zero mean
 increments, and is replaced on day 3: its variance grows with every mission,
 so the loop row needs that replacement. The input goes through ``load_config``.
 """
@@ -37,14 +37,14 @@ def _data(**changes) -> dict:
     return data
 
 
-# (train, activity, day index) of every binary equal to 1; activity 0 is the depot
+# (vehicle, activity, day index) of every binary equal to 1; activity 0 is the depot
 _SCHEDULE = {
     "x": [(0, 1, 0), (0, 0, 1), (0, 1, 2), (0, 0, 3), (1, 1, 1), (1, 0, 2), (1, 1, 3)],
     "m": [(0, 0, 1)],
     "r": [(0, 0, 3), (1, 0, 2)],
 }
 # expected arrays (hand_giw.py)
-_TRAIN_0 = {
+_VEHICLE_0 = {
     "ard1": {"mu": [0.5, 0.35, 0.65, 0.1], "g_mu": [0.2, 0.35, 0.35, 0.1],
              "z": [0.0, 0.15, 0.0, 0.0]},
     "ardinf": {"mu": [0.5, 0.25, 0.55, 0.1], "z": [0.0, 0.25, 0.0, 0.0]},
@@ -97,7 +97,7 @@ def test_registered():
 def test_dynamics(encoding, law):
     ctx, out = _solve_fixed(_data(encoding=encoding, repair_model=law))
     assert out["status"] == "optimal"
-    expected = _TRAIN_0[law]
+    expected = _VEHICLE_0[law]
     np.testing.assert_allclose(out["mu"][0, 0], expected["mu"], atol=1e-6)
     np.testing.assert_allclose(out["z"][0, 0], expected["z"], atol=1e-6)
     np.testing.assert_allclose(out["mu"][1, 0], _MU_1, atol=1e-6)
@@ -162,5 +162,5 @@ def test_free_schedule():
     for key in ("mu", "v", "g_mu"):
         assert (out[key][:, :, T - 1] <= out[key][:, :, H1 - 1] + 1e-6).all()
     for i in range(cfg.F):
-        if x[i, 1:, H1:].sum() > 0.5:                     # flies in the operating phase
+        if x[i, 1:, H1:].sum() > 0.5:                     # serves in the operating phase
             assert r[i, 0, H1:].sum() > 0.5               # so it is replaced there

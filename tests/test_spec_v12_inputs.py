@@ -3,7 +3,7 @@
 Every expected outcome comes from spec/spec.tex: "Input Specification" (the row of ``cycles``) and
 "Consistency Checks" (list "Repair and replacement flags": ``cycles`` is an integer >= 1 at every cell).
 
-Inputs are small mappings written inline: F = 4 trains, M = 2 missions, L = 2 components, H = [2, 3].
+Inputs are small mappings written inline: F = 4 vehicles, M = 2 missions, L = 2 components, H = [2, 3].
 """
 
 import numpy as np
@@ -59,7 +59,7 @@ def test_scalar():
     assert (cfg.cycles == 3).all()
 
 
-def test_list_of_L_is_tiled_over_the_trains():
+def test_list_of_L_is_tiled_over_the_vehicles():
     cfg = load_config(_gauss(cycles=[2, 5]))
     assert cfg.cycles.shape == (F, L)
     assert (cfg.cycles[:, 0] == 2).all() and (cfg.cycles[:, 1] == 5).all()

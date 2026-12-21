@@ -176,18 +176,18 @@ def kind_of_color(color):
 # ---------------------------------------------------------------------------
 
 def test_schedule_rows_and_columns(monkeypatch, tmp_path):
-    """Spec 2317-2318: one row per cell, ordered by train then component, two-line labels; columns
+    """Spec 2317-2318: one row per cell, ordered by vehicle then component, two-line labels; columns
     'initial' and 1..T (2299)."""
     fig = draw_schedule(monkeypatch, tmp_path, DATA / "schedule_marks.yaml", "schedule_marks.png")
     ax = grid_axes(fig)
     labels = row_labels(ax)
     assert len(labels) == 4
     expected = [("1", "Pad", "gaussian"), ("1", "Door", "gamma"), ("2", "Pad", "wiener"), ("2", "Door", "inverse_gaussian")]
-    for label, (train, name, model) in zip(labels, expected):
+    for label, (vehicle, name, model) in zip(labels, expected):
         lines = label.split("\n")
         assert len(lines) == 2
-        assert lines[0].startswith(f"Train {train}") and lines[0].endswith(name)
-        assert re.search(r"[-–—]", lines[0][len(f"Train {train}"):-len(name)])
+        assert lines[0].startswith(f"Vehicle {vehicle}") and lines[0].endswith(name)
+        assert re.search(r"[-–—]", lines[0][len(f"Vehicle {vehicle}"):-len(name)])
         assert lines[1] == model
     assert column_labels(ax) == ["initial", "1", "2", "3", "4"]
     assert len(ax.patches) == 4 * 5
@@ -200,7 +200,7 @@ def test_schedule_default_names_and_unknown_model(monkeypatch, tmp_path):
     labels = row_labels(grid_axes(fig))
     assert len(labels) == 1
     first, second = labels[0].split("\n")
-    assert first.startswith("Train 1") and first.endswith("Component 1")
+    assert first.startswith("Vehicle 1") and first.endswith("Component 1")
     assert second == "unknown"
     fig = draw_schedule(monkeypatch, tmp_path, DATA / "schedule_no_mr.yaml")
     firsts = [lab.split("\n")[0] for lab in row_labels(grid_axes(fig))]
@@ -227,9 +227,9 @@ def test_schedule_transitory_operating_and_dashed_line(monkeypatch, tmp_path):
     assert [float(l.get_xdata()[0]) for l in dashed] == [1.5]
 
 
-def test_schedule_heavier_line_between_trains(monkeypatch, tmp_path):
-    """Spec 2317: a heavier line separates the trains. Rows 0,1 are train 1 and rows 2,3 train 2, so the
-    horizontal line at y = 1.5 is wider than the ones inside a train (y = 0.5 and 2.5)."""
+def test_schedule_heavier_line_between_vehicles(monkeypatch, tmp_path):
+    """Spec 2317: a heavier line separates the vehicles. Rows 0,1 are vehicle 1 and rows 2,3 vehicle 2, so the
+    horizontal line at y = 1.5 is wider than the ones inside a vehicle (y = 0.5 and 2.5)."""
     fig = draw_schedule(monkeypatch, tmp_path, DATA / "schedule_marks.yaml")
     ax = grid_axes(fig)
     width = {}
@@ -248,7 +248,7 @@ def test_schedule_colour_scale_and_colorbar(monkeypatch, tmp_path):
     fig = draw_schedule(monkeypatch, tmp_path, DATA / "schedule_marks.yaml")
     ax = grid_axes(fig)
     col = cell_colors(ax, 4, 5)
-    # cell (train 1, Pad): tau 1, mu_0 0, mu 0, 0.5, 1, 2
+    # cell (vehicle 1, Pad): tau 1, mu_0 0, mu 0, 0.5, 1, 2
     r0, g0 = col[0, 0, 0], col[0, 0, 1]
     assert g0 > r0                                   # ratio 0: green side
     assert np.allclose(col[0, 0], col[0, 1])         # mu_0 = 0 and mu = 0 give the same colour
@@ -256,10 +256,10 @@ def test_schedule_colour_scale_and_colorbar(monkeypatch, tmp_path):
     assert np.allclose(col[0, 3], col[0, 4])         # ratio 2 is clipped to ratio 1
     redness = [col[0, c, 0] - col[0, c, 1] for c in (1, 2, 3)]
     assert redness[0] < redness[1] < redness[2]      # 0 < 0.5 < 1 goes from green to red
-    # ratio 0.5 in four places: Pad day 2 (0.5/1), Train 2 Pad initial (0.5/1), Door initial (1.0/2)
+    # ratio 0.5 in four places: Pad day 2 (0.5/1), Vehicle 2 Pad initial (0.5/1), Door initial (1.0/2)
     assert np.allclose(col[0, 2], col[2, 0])
     assert np.allclose(col[0, 2], col[1, 0])
-    # Door of train 1, tau 2: mu 2 is ratio 1, like mu 1 with tau 1
+    # Door of vehicle 1, tau 2: mu 2 is ratio 1, like mu 1 with tau 1
     assert np.allclose(col[1, 3], col[0, 3]) and np.allclose(col[1, 4], col[0, 3])
     cb = colorbar_axes(fig)
     assert tuple(cb.get_ylim()) == (0.0, 1.0)
@@ -271,7 +271,7 @@ def test_schedule_colour_scale_and_colorbar(monkeypatch, tmp_path):
 
 def test_schedule_marks_each_field(monkeypatch, tmp_path):
     """Spec 2320-2329: one mark per field of a day (4 rows x 4 days), none in the column 'initial'.
-    P replacement, R repair, M1 mission, D depot without intervention, I idle train."""
+    P replacement, R repair, M1 mission, D depot without intervention, I idle vehicle."""
     fig = draw_schedule(monkeypatch, tmp_path, DATA / "schedule_marks.yaml")
     ax = grid_axes(fig)
     found = marks(ax, 4, 4)

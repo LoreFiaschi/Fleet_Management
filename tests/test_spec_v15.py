@@ -8,7 +8,7 @@ The cell of the hand computation: inverse Gaussian, ``eta = 0.5``, ``epsilon = 0
 mean cap is ``mu_bar = 0.3823093163`` (``tests/test_inverse_gaussian.py``); ``mu_0 = 0.1``, replacement
 mean 0.05, off-mission increment 0.02, ``rho = 0.2``, ``ardinf``. Then ``a = 0.8``,
 ``S_mu = max(0.1, 0.05, mu_bar) = mu_bar``, ``M_mu = mu_bar + 0.02`` and
-``M^m_mu = 0.2 mu_bar + 0.02``. Two trains, one mission, ``H = [2, 2]`` (T = 4).
+``M^m_mu = 0.2 mu_bar + 0.02``. Two vehicles, one mission, ``H = [2, 2]`` (T = 4).
 
 The tests that build a model need ``gurobipy`` (the recording stand-in is enough); the tests that
 solve skip on the stand-in.
@@ -104,7 +104,7 @@ def test_no_relaxation_row_without_the_option(encoding):
 def test_v1_replaces_the_constant_on_the_repair_binary_in_the_big_m_form():
     cfg, ctx = _build(_data(relaxation_rows=True))
     assert _names(ctx, "mu_carry_") == []                           # V1 is the carry row
-    assert len(_names(ctx, "v1_")) == 2 * cfg.T                     # two trains, every day
+    assert len(_names(ctx, "v1_")) == 2 * cfg.T                     # two vehicles, every day
     row = _row(ctx, "v1_mu_0_0_1")                                  # version 1.8: V1 of the mean in r_k <= ...
     assert row["m[0,0,1]"] == pytest.approx(-_M_REPAIR)             # (1 - a) S + delta_off
     assert row["r[0,0,1]"] == pytest.approx(-_M_MU)                 # M_s on the replacement

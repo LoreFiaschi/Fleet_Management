@@ -120,7 +120,7 @@ def margin_table(cfg, result, margins, tol) -> pd.DataFrame:
     tau = cfg.tau[ii, ll]
     labels = np.array([[cell_label(cfg, i, l) for l in range(L)] for i in range(F)])
     table = pd.DataFrame({
-        "train": ii + 1,
+        "vehicle": ii + 1,
         "component": np.array(cfg.component_names, dtype=object)[ll],
         "model": labels[ii, ll],
         "day": kk + 1,
@@ -161,7 +161,7 @@ def loop_table(cfg, result, tol) -> pd.DataFrame:
     A row holds if ``margin >= -tol``. At a cell with ``C > 1`` cycles ``q_T`` is the value on
     day ``T`` of the last cycle (key ``q_cycles``).
     """
-    columns = ["train", "component", "quantity", "value_at_H1", "y", "value_at_T",
+    columns = ["vehicle", "component", "quantity", "value_at_H1", "y", "value_at_T",
                "margin_T", "margin_H1", "margin", "holds"]
     nan = float("nan")
     rows = []
@@ -189,9 +189,9 @@ def loop_table(cfg, result, tol) -> pd.DataFrame:
     table = pd.DataFrame(rows, columns=columns)
     order = {(i + 1, name): n for i in range(cfg.F) for n, name in enumerate(cfg.component_names)}
     keys = {key: n for n, key in enumerate(LOOP_KEYS)}
-    table = table.assign(_c=[order[(t, c)] for t, c in zip(table["train"], table["component"])],
+    table = table.assign(_c=[order[(t, c)] for t, c in zip(table["vehicle"], table["component"])],
                          _q=[keys[q] for q in table["quantity"]])
-    table = table.sort_values(["train", "_c", "_q"], kind="stable").drop(columns=["_c", "_q"])
+    table = table.sort_values(["vehicle", "_c", "_q"], kind="stable").drop(columns=["_c", "_q"])
     return table.reset_index(drop=True)
 
 
@@ -235,7 +235,7 @@ def load_inspector(input_path, results_path, tol) -> dict:
 # Figures (built without pyplot: no backend is needed)
 # ---------------------------------------------------------------------------
 def timeline_figure(cfg, result, i: int) -> Figure:
-    """Means of train i with tau and the marks of its days (spec, Dashboards, Train timeline)."""
+    """Means of vehicle i with tau and the marks of its days (spec, Dashboards, Vehicle timeline)."""
     fig = Figure(figsize=(max(cfg.T * 0.9, 7.0), 4.5), layout="constrained")
     ax = fig.subplots()
     mu = np.asarray(result["mu"], dtype=float)
@@ -253,7 +253,7 @@ def timeline_figure(cfg, result, i: int) -> Figure:
     ax.set_xticklabels(["initial"] + [str(k) for k in range(1, cfg.T + 1)])
     ax.set_xlabel("day")
     ax.set_ylabel("tracked mean mu")
-    ax.set_title(f"Train {i + 1}")
+    ax.set_title(f"Vehicle {i + 1}")
     ax.legend()
     return fig
 
@@ -268,7 +268,7 @@ def margin_heatmap_figure(cfg, margins) -> Figure:
     image = ax.imshow(margins.reshape(rows, cfg.T), aspect="auto", cmap="RdYlGn",
                       vmin=-vmax, vmax=vmax)
     ax.set_yticks(range(rows))
-    ax.set_yticklabels([f"Train {i + 1} - {cfg.component_names[l]}"
+    ax.set_yticklabels([f"Vehicle {i + 1} - {cfg.component_names[l]}"
                         for i in range(cfg.F) for l in range(cfg.L)])
     ax.set_xticks(range(cfg.T))
     ax.set_xticklabels([str(k) for k in range(1, cfg.T + 1)])
@@ -280,19 +280,19 @@ def margin_heatmap_figure(cfg, margins) -> Figure:
 
 
 def component_figure(cfg, result, l: int) -> Figure:
-    """One component across the trains (spec, Dashboards, Component comparison)."""
+    """One component across the vehicles (spec, Dashboards, Component comparison)."""
     fig = Figure(figsize=(max(cfg.T * 0.9, 7.0), 4.0), layout="constrained")
     ax = fig.subplots()
     mu = np.asarray(result["mu"], dtype=float)
     days = np.arange(1, cfg.T + 1)
     for i in range(cfg.F):
-        ax.plot(days, mu[i, l, :], marker="o", label=f"Train {i + 1}")
+        ax.plot(days, mu[i, l, :], marker="o", label=f"Vehicle {i + 1}")
     for value in np.unique(cfg.tau[:, l]):
         ax.axhline(value, linestyle="--", color="gray", label=f"tau = {value:g}")
     ax.set_xticks(days)
     ax.set_xlabel("day")
     ax.set_ylabel("tracked mean mu")
-    ax.set_title(f"{cfg.component_names[l]} across the trains")
+    ax.set_title(f"{cfg.component_names[l]} across the vehicles")
     ax.legend()
     return fig
 
@@ -307,11 +307,11 @@ def render_result_inspector(state: dict) -> None:
     cfg, result, table = state["cfg"], state["result"], state["table"]
     summary, loops, report = state["overview"], state["loops"], state["report"]
     names = list(cfg.component_names)
-    trains = list(range(1, cfg.F + 1))
+    vehicles = list(range(1, cfg.F + 1))
 
     (tab_overview, tab_reliability, tab_repeat, tab_timeline, tab_heatmap, tab_component,
      tab_validation, tab_raw) = st.tabs([
-        "Overview", "Reliability", "Repeatability", "Train timeline", "Heatmap",
+        "Overview", "Reliability", "Repeatability", "Vehicle timeline", "Heatmap",
         "Component comparison", "Validation", "Raw data"])
 
     with tab_overview:
@@ -332,12 +332,12 @@ def render_result_inspector(state: dict) -> None:
         st.write(f"A row holds if its margin is at least -{state['tol']:g}.")
         left, middle, right = st.columns(3)
         with left:
-            chosen_trains = st.multiselect("Train", trains, default=trains)
+            chosen_vehicles = st.multiselect("Vehicle", vehicles, default=vehicles)
         with middle:
             chosen_components = st.multiselect("Component", names, default=names)
         with right:
             only_violations = st.checkbox("Violations only")
-        shown = table[table["train"].isin(chosen_trains)
+        shown = table[table["vehicle"].isin(chosen_vehicles)
                       & table["component"].isin(chosen_components)]
         if only_violations:
             shown = shown[~shown["holds"]]
@@ -356,8 +356,8 @@ def render_result_inspector(state: dict) -> None:
             st.error(f"{violated} loop rows are violated.")
 
     with tab_timeline:
-        train = st.selectbox("Train", trains)
-        st.pyplot(timeline_figure(cfg, result, train - 1))
+        vehicle = st.selectbox("Vehicle", vehicles)
+        st.pyplot(timeline_figure(cfg, result, vehicle - 1))
         st.caption("Marks: P replacement, R repair, Mj mission j, D depot day without "
                    "intervention, I idle day.")
 
@@ -367,10 +367,10 @@ def render_result_inspector(state: dict) -> None:
     with tab_component:
         name = st.selectbox("Component", names)
         st.pyplot(component_figure(cfg, result, names.index(name)))
-        by_train = (table[table["component"] == name].groupby("train")
+        by_vehicle = (table[table["component"] == name].groupby("vehicle")
                     .agg(largest_mu=("mu", "max"), smallest_margin=("margin", "min"))
                     .reset_index())
-        st.dataframe(by_train, hide_index=True)
+        st.dataframe(by_vehicle, hide_index=True)
 
     with tab_validation:
         left, right = st.columns(2)

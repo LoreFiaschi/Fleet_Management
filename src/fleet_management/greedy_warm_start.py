@@ -1,7 +1,7 @@
 """
 Greedy heuristic that builds a warm-start source from the input (spec, "Greedy Heuristic").
 
-A construction pass assigns the missions to the trains and schedules the repairs
+A construction pass assigns the missions to the vehicles and schedules the repairs
 with a proxy state ``s_hat``. A loop pass then adds repairs, or replacements, in
 the operating phase until the reference trajectory of each cell meets its loop
 rows and its reliability row. The reference trajectory is the trajectory of the
@@ -79,7 +79,7 @@ def _matching_assignment(cfg, missions: list[int], k: int):
     """Missions of day ``k`` for every place, by a maximum bipartite matching.
 
     Spec, "Greedy Heuristic", the fall-back step. The places are the ``d_jk`` places of
-    each mission ``j`` of ``missions``; an edge joins a place of mission ``j`` to a train
+    each mission ``j`` of ``missions``; an edge joins a place of mission ``j`` to a vehicle
     ``i`` where ``eligible[i, j]``. Returns a list of ``(j, i)``, one per place, in the
     order of ``missions``. Raises ``ValueError`` if some place stays uncovered (the
     eligibility check of ``load_config`` rules this out).
@@ -93,18 +93,18 @@ def _matching_assignment(cfg, missions: list[int], k: int):
     graph = csr_matrix((np.ones(len(rows)), (rows, columns)), shape=(len(places), cfg.F))
     matched = maximum_bipartite_matching(graph, perm_type="column")
     if (matched < 0).any():
-        raise ValueError(f"day k={k + 1}: the eligible trains cannot cover the missions")
+        raise ValueError(f"day k={k + 1}: the eligible vehicles cannot cover the missions")
     return [(j, int(i)) for j, i in zip(places, matched)]
 
 
 def _construction_pass(cfg, mu_inc, mu_off, repair_trigger: float):
     """Missions and repairs of every day with a proxy state.
 
-    Spec, "Steps of the construction pass". Mission ``j`` gets ``cfg.d[j, k]`` trains on
-    day ``k``, one at a time, among the trains with ``cfg.eligible[i, j]``. If a mission
-    finds no eligible train without a mission, the day is assigned again by a maximum
+    Spec, "Steps of the construction pass". Mission ``j`` gets ``cfg.d[j, k]`` vehicles on
+    day ``k``, one at a time, among the vehicles with ``cfg.eligible[i, j]``. If a mission
+    finds no eligible vehicle without a mission, the day is assigned again by a maximum
     bipartite matching (``_matching_assignment``) and its proxy states are recomputed.
-    A train without a mission adds the off-mission increment to its proxy state, except
+    A vehicle without a mission adds the off-mission increment to its proxy state, except
     at a cell that it repairs on that day. A repair is scheduled only at cells with
     ``cfg.allow_repair``; the test of the trigger reads the proxy state before the
     off-mission increment of the day.
@@ -128,8 +128,8 @@ def _construction_pass(cfg, mu_inc, mu_off, repair_trigger: float):
         difficulty = [(float(np.max(mu_inc[:, :, j, k] / tau)), j) for j in range(M)]
         missions = [j for _, j in sorted(difficulty, reverse=True)]
         assignment_order.append([j + 1 for j in missions])
-        # Step 2: each mission gets its d_jk trains, one at a time, each time the free eligible
-        # train with the smallest (max, sum) of the ratios; a mission with d_jk = 0 gets none.
+        # Step 2: each mission gets its d_jk vehicles, one at a time, each time the free eligible
+        # vehicle with the smallest (max, sum) of the ratios; a mission with d_jk = 0 gets none.
         start = s_hat.copy()
         free = list(range(F))
         complete = True
@@ -149,7 +149,7 @@ def _construction_pass(cfg, mu_inc, mu_off, repair_trigger: float):
                 s_hat[i] += mu_inc[i, :, j, k]
             if not complete:
                 break
-        # Step 3: no eligible train for a mission: assign the day by a maximum matching.
+        # Step 3: no eligible vehicle for a mission: assign the day by a maximum matching.
         if not complete:
             x[:, :, k] = 0.0
             s_hat = start
@@ -158,7 +158,7 @@ def _construction_pass(cfg, mu_inc, mu_off, repair_trigger: float):
                 free.remove(i)
                 x[i, j + 1, k] = 1.0
                 s_hat[i] += mu_inc[i, :, j, k]
-        # Step 4: a train without a mission adds its off-mission increment and is idle,
+        # Step 4: a vehicle without a mission adds its off-mission increment and is idle,
         # unless some component that may be repaired is due.
         for i in free:
             due = (s_hat[i] > repair_trigger * tau[i]) & cfg.allow_repair[i]
@@ -336,7 +336,7 @@ def _reference_trajectory(cfg, x, m, r, i: int, l: int, quantities: list[dict], 
     ``new`` and the anchor to the state. On a day with a repair an anchored state
     becomes ``factor * s + (1 - factor) * g`` and the anchor the state; the other
     states are multiplied by ``factor``. Otherwise the state grows by the increment of
-    the mission flown that day; a day without a mission and without an intervention at
+    the mission served that day; a day without a mission and without an intervention at
     the cell adds the off-mission increment of the day (``item["off"]``).
 
     At a cell with ``C > 1`` cycles (``rc`` given, ``(F, L, C_max, H2)``, the replacements
@@ -353,8 +353,8 @@ def _reference_trajectory(cfg, x, m, r, i: int, l: int, quantities: list[dict], 
     else:
         for c in range(C):
             days += [(H1 + h, rc[i, l, c, h]) for h in range(H2)]
-    flights = x[i, 1:, :]
-    flown = np.where(flights.sum(axis=0) > 0.5, flights.argmax(axis=0), -1)
+    served = x[i, 1:, :]
+    served_mission = np.where(served.sum(axis=0) > 0.5, served.argmax(axis=0), -1)
     n = len(days)
     states, anchors = {}, {}
     for item in quantities:
@@ -371,8 +371,8 @@ def _reference_trajectory(cfg, x, m, r, i: int, l: int, quantities: list[dict], 
                     g = s
                 else:
                     s = factor * s
-            elif flown[k] >= 0:
-                s += float(increment[flown[k], k])
+            elif served_mission[k] >= 0:
+                s += float(increment[served_mission[k], k])
             else:
                 s += float(item["off"][k])
             state[d], anchor[d] = s, g
@@ -436,7 +436,7 @@ def _put(cfg, m, r, rc, i: int, l: int, kind: str, c: int, k: int, value: float)
 def _is_free(cfg, x, m, r, rc, i: int, l: int, kind: str, c: int, k: int) -> bool:
     """Whether day ``k`` is free for ``kind`` in cycle ``c`` at cell ``(i, l)``.
 
-    The train has no mission and the cell no repair. A repair also needs no replacement
+    The vehicle has no mission and the cell no repair. A repair also needs no replacement
     in any cycle; a replacement needs none in its own cycle.
     """
     if x[i, 1:, k].sum() > 0.5 or m[i, l, k] > 0.5:
@@ -453,10 +453,10 @@ def _best_trial(cfg, x, m, r, i: int, l: int, quantities: list[dict], rows: dict
                 kinds: tuple, rc=None):
     """The intervention that lowers the excess of cell ``(i, l)`` most.
 
-    Over every free day ``k`` of the operating phase (the train has no mission, the
+    Over every free day ``k`` of the operating phase (the vehicle has no mission, the
     cell no intervention) and every kind of ``kinds`` (``"m"`` for a repair, ``"r"``
     for a replacement; a replacement at a cell with ``C > 1`` cycles is tried in every
-    cycle): put the intervention on day ``k`` (the train goes to the depot), compute
+    cycle): put the intervention on day ``k`` (the vehicle goes to the depot), compute
     the excess and undo it. The smallest excess wins; a tie goes to the kind that
     comes first in ``kinds``, then to the later day, then to the earlier cycle. Returns
     ``(e, k, kind, c)`` (``c`` 0-based), or ``None`` if no day is free.

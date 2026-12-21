@@ -51,19 +51,19 @@ def _build(data):
 # ===========================================================================
 # Inverse Gaussian cell (one mean, no variance), law ardinf, rho = 0.5, tau = 2, eta = 0.5,
 # epsilon = 0.1: the cap is mu_bar = 2 * 0.3823093163 = 0.7646186326 on every day.
-# F = 2, M = 1, H = [2, 2], T = 4; mission increment 0.2 on train 0 (train 1 adds nothing and
+# F = 2, M = 1, H = [2, 2], T = 4; mission increment 0.2 on vehicle 0 (vehicle 1 adds nothing and
 # keeps mu = 0.5), replacement value 0, mu_0 = 0.5, C_M = 1, C_R = 10, C_rep = 3.
-# The flight plan is fixed (train 0 flies on days 1 and 3 and is in the depot on days 2 and 4;
-# train 1 the other way round); the repairs and replacements are free. Write s_k for mu of train 0
+# The service plan is fixed (vehicle 0 serves on days 1 and 3 and is in the depot on days 2 and 4;
+# vehicle 1 the other way round); the repairs and replacements are free. Write s_k for mu of vehicle 0
 # on day k and y for the start of the repetition.
 #
-#   day 1  fly:    s_1 = 0.5 + 0.2 = 0.7  (below the cap)
+#   day 1  serve:    s_1 = 0.5 + 0.2 = 0.7  (below the cap)
 #   day 2  depot (day H1): nothing, repair (s_2 = 0.5 s_1, z_2 = 0.5 s_1) or replace (s_2 = 0)
-#   day 3  fly:    s_3 = y + 0.2           (the rows of day H1 + 1 read y)
+#   day 3  serve:    s_3 = y + 0.2           (the rows of day H1 + 1 read y)
 #   day 4  depot:  nothing, repair (s_4 = 0.5 s_3, z_4 = 0.5 s_3) or replace (s_4 = 0)
 #   rows:  y >= s_2 and s_4 <= y; cap s_k <= 0.7646 on every day.
 #
-# The steady state of the operating phase "fly, repair" is the fixed point of
+# The steady state of the operating phase "serve, repair" is the fixed point of
 # y -> 0.5 (y + 0.2), which is y = 0.2: s_3 = 0.4, s_4 = 0.2, z_4 = 0.5 * 0.4 = 0.2.
 #
 # Schedules (cost without the depot days, which are fixed: 4 * C_M = 4):
@@ -84,7 +84,7 @@ _HAND = {
     "C_M": 1.0, "C_R": 10.0, "C_rep": 3.0, "C_D": 0.0,
     "verbose": 0, "mip_gap": 0.0, "time_limit": 60.0,
 }
-_FLIGHTS = {(0, 1, 0), (0, 1, 2), (1, 1, 1), (1, 1, 3), (0, 0, 1), (0, 0, 3), (1, 0, 0), (1, 0, 2)}
+_SERVED = {(0, 1, 0), (0, 1, 2), (1, 1, 1), (1, 1, 3), (0, 0, 1), (0, 0, 3), (1, 0, 0), (1, 0, 2)}
 
 
 def _solve_hand(encoding, old_loop_row):
@@ -92,7 +92,7 @@ def _solve_hand(encoding, old_loop_row):
     cfg = load_config({**_HAND, "encoding": encoding})
     ctx = base.build_fleet(cfg, base.resolve_run_options(cfg))
     for key, var in ctx.x.items():
-        var.LB = var.UB = 1.0 if key in _FLIGHTS else 0.0
+        var.LB = var.UB = 1.0 if key in _SERVED else 0.0
     if old_loop_row:       # the old row s_T <= s_{H1} on top of the new rows
         ctx.model.addConstr(ctx.mu_var[0, 0, cfg.T - 1] <= ctx.mu_var[0, 0, cfg.H1 - 1],
                             name="old_loop_mu_0_0")
@@ -135,7 +135,7 @@ def test_old_loop_row_refuses_the_schedule_and_costs_more(encoding):
 # (b) The rows of the interface, by name and coefficient
 # ===========================================================================
 def _data(model="gaussian", **changes):
-    """Two trains, one mission, H = [2, 2]; the day H1 + 1 has index 2 (0-based)."""
+    """Two vehicles, one mission, H = [2, 2]; the day H1 + 1 has index 2 (0-based)."""
     data = {
         "F": 2, "M": 1, "H": [2, 2], "model": model, "repair_model": "ard1",
         "reliability_impl": "tangent", "tau": 1.0, "epsilon": 0.1, "rho": 0.5,
@@ -373,7 +373,7 @@ def test_rows_of_the_start_indicator_encoding():
 # (c) The result keys and their NaN pattern
 # ===========================================================================
 def _hand_result():
-    """A small result with the start of the repetition: two trains, components (Gaussian, rainflow-like)."""
+    """A small result with the start of the repetition: two vehicles, components (Gaussian, rainflow-like)."""
     F, M, L, H1, H2, T = 2, 1, 2, 1, 2, 3
     nan = float("nan")
     y_mu = np.array([[0.5, 0.25], [0.125, 0.0625]])

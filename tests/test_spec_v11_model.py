@@ -6,7 +6,7 @@ Dynamics" (the rules), "Replacement", the day increments of each model section, 
 "Smallest rate" (Eq. gm_betastar) and the Bernstein support constant (Eq. rf_bsupport).
 
 The tests that build a Gurobi model skip without gurobipy; the others run anywhere. The inputs
-are small mappings: F = 3 trains, one mission, L = 2 components, H = [1, 2], so that day index
+are small mappings: F = 3 vehicles, one mission, L = 2 components, H = [1, 2], so that day index
 k = 1 is the first day of the operating phase and reads the start of the repetition ``y``.
 """
 
@@ -189,7 +189,7 @@ def test_an_ineligible_pair_has_upper_bound_zero():
     cfg, ctx = _build(_gauss(M=2, eligible=eligible))
     for k in range(cfg.T):
         assert ctx.x[0, 1, k].UB == 1.0
-        assert ctx.x[0, 2, k].UB == 0.0                       # train 0 may not fly mission 2
+        assert ctx.x[0, 2, k].UB == 0.0                       # vehicle 0 may not serve mission 2
         assert ctx.x[0, 0, k].UB == 1.0                       # the depot stays open
         assert ctx.x[1, 2, k].UB == 1.0
 

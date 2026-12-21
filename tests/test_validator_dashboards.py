@@ -1,7 +1,7 @@
 """Tests of the dashboards (spec, section "Dashboards").
 
 The fixture is ``results/validator_tests/input.yaml`` with the valid result ``result.yaml``
-(three trains, two missions, two components, H1 = 2, H2 = 3, T = 5). The tests call the
+(three vehicles, two missions, two components, H1 = 2, H2 = 3, T = 5). The tests call the
 functions without the prefix ``render_``: none of them needs Streamlit or Gurobi.
 """
 
@@ -44,7 +44,7 @@ FIXTURES = Path(__file__).resolve().parents[1] / "results" / "validator_tests"
 INPUT = FIXTURES / "input.yaml"
 RESULT = FIXTURES / "result.yaml"
 
-# Margins of the fixture: rows train 1 Wheelset, train 1 Brake pad, train 2 Wheelset, ...;
+# Margins of the fixture: rows vehicle 1 Wheelset, vehicle 1 Brake pad, vehicle 2 Wheelset, ...;
 # columns days 1 to 5.
 MARGINS = np.array([
     [0.654747228, 0.575976674, 0.960291778, 0.846021224, 0.756250670],
@@ -111,7 +111,7 @@ def test_margin_violation():
     violated = table[~table["holds"]]
     assert len(violated) == 1
     row = violated.iloc[0]
-    assert (row["train"], row["component"], row["day"]) == (1, "Wheelset", 3)
+    assert (row["vehicle"], row["component"], row["day"]) == (1, "Wheelset", 3)
     assert margin_table(cfg, result, margins, tol=1e-5)["holds"].all()
     # the side row mu <= tau decides when the quadratic row alone would hold
     result["mu"][0, 0, 2], result["v"][0, 0, 2] = 1.2, 0.0
@@ -137,7 +137,7 @@ def test_margin_table_and_overview():
     cfg, result = load_pair(INPUT, RESULT)
     table = margin_table(cfg, result, reliability_margins(cfg, result), tol=1e-6)
     assert len(table) == 30
-    assert list(table.columns) == ["train", "component", "model", "day", "phase", "mu", "tau",
+    assert list(table.columns) == ["vehicle", "component", "model", "day", "phase", "mu", "tau",
                                    "mu_over_tau", "margin", "holds"]
     assert table["phase"].tolist()[:5] == ["transitory"] * 2 + ["operating"] * 3
     assert table["mu_over_tau"].tolist() == pytest.approx((table["mu"] / table["tau"]).tolist())
@@ -145,7 +145,7 @@ def test_margin_table_and_overview():
     assert summary["reliability_violations"] == 0
     assert summary["largest_mu_over_tau"] == pytest.approx(0.33)
     first = summary["smallest_margins"].iloc[0]
-    assert (first["train"], first["component"], first["day"]) == (1, "Brake pad", 2)
+    assert (first["vehicle"], first["component"], first["day"]) == (1, "Brake pad", 2)
     assert first["margin"] == pytest.approx(0.282346972, abs=1e-9)
     assert summary["models"] == ["gamma", "gaussian", "inverse_gaussian", "rainflow (bernstein)",
                                  "rainflow (chernoff)", "wiener"]
@@ -160,7 +160,7 @@ def test_loop_table():
     assert loops["quantity"].value_counts().to_dict() == {"mu": 6, "v": 3, "K": 1, "g_mu": 5,
                                                          "g_v": 2, "g_K": 1}
     assert loops["holds"].all()
-    row = loops[(loops["train"] == 2) & (loops["component"] == "Wheelset")
+    row = loops[(loops["vehicle"] == 2) & (loops["component"] == "Wheelset")
                 & (loops["quantity"] == "mu")].iloc[0]
     assert row["value_at_H1"] == pytest.approx(0.27)
     assert row["value_at_T"] == pytest.approx(0.08)

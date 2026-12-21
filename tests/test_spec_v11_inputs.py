@@ -5,7 +5,7 @@ Every expected outcome comes from spec/spec.tex: "Input Specification" (the key 
 and the Phase Lookup"), "Consistency Checks" (the eligibility check by maximum flow, the off-mission
 checks, the list "Repair and replacement flags", the Gamma rate ``gamma_beta_off``) and Eq. rf_bsupport.
 
-Inputs are small mappings written inline: F = 4 trains, M = 2 missions, L = 2 components, H = [2, 3].
+Inputs are small mappings written inline: F = 4 vehicles, M = 2 missions, L = 2 components, H = [2, 3].
 """
 
 import re
@@ -123,14 +123,14 @@ def test_eligible_entries_are_flags(value):
 
 
 def test_eligibility_by_maximum_flow_beats_the_count():
-    # F = 4 > 2 trains needed, but only train 0 may fly either mission: the flow is 1 < 2.
+    # F = 4 > 2 vehicles needed, but only vehicle 0 may serve either mission: the flow is 1 < 2.
     eligible = [[True, True], [False, False], [False, False], [False, False]]
     msg = _refuse(_gauss(eligible=eligible), "'eligible'", "day k=1", "maximum flow 1 < 2")
     assert re.search(r"j=\[\d(, \d)*\]", msg)
 
 
 def test_eligibility_names_the_first_failing_day_and_the_missions():
-    # Trains 1 and 2 may fly mission 1 only; train 0 both. Day 2 needs two trains for mission 2.
+    # Vehicles 1 and 2 may serve mission 1 only; vehicle 0 both. Day 2 needs two vehicles for mission 2.
     eligible = [[True, True], [True, False], [True, False], [False, False]]
     data = _gauss(eligible=eligible, vehicles_per_mission=[[1, 0, 1], [1, 2, 1]])
     msg = _refuse(data, "day k=2", "maximum flow 1 < 2")
@@ -413,7 +413,7 @@ def test_repair_that_can_lose_damage():
     _refuse(_gauss(allow_repair=True, v=None, **wiener), "'mu_off'", "loop rows")
 
 
-def test_warning_when_a_cell_that_cannot_lose_damage_may_fly_a_mission():
+def test_warning_when_a_cell_that_cannot_lose_damage_may_serve_a_mission():
     with pytest.warns(UserWarning, match=r"cannot lose damage.*cell \(i=0, l=0\)"):
         load_config(_no_loss())
     # no warning where the cell can lose damage
@@ -421,7 +421,7 @@ def test_warning_when_a_cell_that_cannot_lose_damage_may_fly_a_mission():
     _quiet(_gauss(allow_replacement=False))                                # repair, ARD-inf
     # no warning without a mission with mu > 0 in the operating phase
     _quiet(_no_loss(mu=0.0, v=0.0))
-    # a train without eligible missions cannot fly one: only the other trains warn
+    # a vehicle without eligible missions cannot serve one: only the other vehicles warn
     eligible = [[False, False], [False, False], [False, False], [True, True]]
     with pytest.warns(UserWarning, match=r"2 cell\(s\).*\(i=3, l=0\)") as record:
         load_config(_no_loss(eligible=eligible, mu=[0.05, 0.0], v=[0.0001, 0.0],

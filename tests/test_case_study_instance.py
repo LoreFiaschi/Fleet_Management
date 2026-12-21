@@ -188,11 +188,15 @@ def test_week_cycles_only_at_battery_and_inverter(generated_week):
     assert (cfg.cycles[:, [STEER, DRIVE1, DRIVE2]] == 1).all()
 
 
-def test_week_winter_battery_increment_exceeds_summer(generated_week):
+def test_week_battery_increment_winter_against_summer(generated_week):
     module, _, cfg = generated_week
     j70 = module.LINES.index("70")
     winter, summer = 3 - 1, 33 - 1                       # week 3 is the coldest, week 33 the warmest
-    assert np.all(cfg.mu[:, BAT, j70, winter] > cfg.mu[:, BAT, j70, summer])
+    names = np.array([t["name"] for t in module.TYPES for _ in range(t["n"])])
+    hp = np.isin(names, module.HP_TYPES)                  # MAN types: a diesel heater below 7 C, only the heat pump runs
+    # electric heating raises the winter increment of the HESS; a MAN bus below 7 C spends less than in summer
+    assert np.all(cfg.mu[~hp, BAT, j70, winter] > cfg.mu[~hp, BAT, j70, summer])
+    assert np.all(cfg.mu[hp, BAT, j70, winter] < cfg.mu[hp, BAT, j70, summer])
     # the parked bus is the other way round: the calendar fade grows with the temperature
     assert np.all(cfg.mu_off[:, BAT, summer] > cfg.mu_off[:, BAT, winter])
 
@@ -306,13 +310,13 @@ def test_rotation_default_policy_is_unchanged(rotation, generated_week):
     h = hashlib.sha256()
     for a in (sched.x, sched.m, sched.r, sched.rc):
         h.update(np.ascontiguousarray(a).tobytes())
-    assert h.hexdigest()[:16] == "099986db29b10884"
-    assert (int(sched.m.sum()), int(sched.r.sum()), int(sched.rc.sum())) == (247, 653, 606)
+    assert h.hexdigest()[:16] == "a16f2536d1db0ec6"     # increments of the heating rule of the MAN types (21 Dec 2026)
+    assert (int(sched.m.sum()), int(sched.r.sum()), int(sched.rc.sum())) == (247, 649, 605)
     result = module.result_from_schedule(cfg, sched, _profiles(cfg), runs)
     # objective mode evaluation_total, E = H1 + 10 H2 = 533: J_init + 10 J_op in EUR over E weeks
     assert cfg.options["objective_mode"] == "evaluation_total" and cfg.options["evaluation_horizon"] == 533
-    assert result["objective"] == pytest.approx(18603184.33809416, rel=1e-12)
-    assert result["objective"] / 533 == pytest.approx(34902.7766, rel=1e-6)
+    assert result["objective"] == pytest.approx(18123494.703432195, rel=1e-12)
+    assert result["objective"] / 533 == pytest.approx(34002.8043, rel=1e-6)
     again = module.build_rotation(cfg, policy="default")[0]
     assert all(np.array_equal(getattr(again, k), getattr(sched, k)) for k in ("x", "m", "r", "rc"))
 
@@ -344,7 +348,7 @@ def test_units_and_inverter_chernoff_row(generated):
     assert "Units and the inverter row" in report
 
 
-def test_week_classes_of_identical_trains(generated_week):
+def test_week_classes_of_identical_vehicles(generated_week):
     _, _, cfg = generated_week
     sizes = sorted((len(c) for c in cfg.symmetry_classes), reverse=True)
     assert sizes == [6, 6, 6, 5, 5, 5, 5, 4, 4, 4, 3, 3, 3, 3, 3]
@@ -352,8 +356,8 @@ def test_week_classes_of_identical_trains(generated_week):
     assert sum(n - 1 for n in sizes) == 50              # rows of Eq. a_symmetry
 
 
-def test_week_train_groups_by_type(generated_week):
-    """The option --train-groups-by-type of solve_case.py: classes ignoring the initial states are the 3 bus types."""
+def test_week_vehicle_groups_by_type(generated_week):
+    """The option --vehicle-groups-by-type of solve_case.py: classes ignoring the initial states are the 3 bus types."""
     scripts = ROOT / "case_study" / "scripts" / "instance"
     spec = importlib.util.spec_from_file_location("solve_case", scripts / "solve_case.py")
     module = importlib.util.module_from_spec(spec)
@@ -365,8 +369,8 @@ def test_week_train_groups_by_type(generated_week):
     assert sorted(i for g in groups for i in g) == list(range(65))
 
 
-def test_week_train_groups_by_class(generated_week):
-    """The option --train-groups-by-class of solve_case.py: the 15 classes of identical trains, every train once."""
+def test_week_vehicle_groups_by_class(generated_week):
+    """The option --vehicle-groups-by-class of solve_case.py: the 15 classes of identical vehicles, every vehicle once."""
     scripts = ROOT / "case_study" / "scripts" / "instance"
     spec = importlib.util.spec_from_file_location("solve_case", scripts / "solve_case.py")
     module = importlib.util.module_from_spec(spec)

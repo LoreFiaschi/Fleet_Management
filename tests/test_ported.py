@@ -199,7 +199,7 @@ def test_five_models_solve_validate_and_plot(tmp_path):
 # Gamma ARD1: complete repair and consecutive repairs (hand-derived trajectories)
 # ---------------------------------------------------------------------------
 def _gamma_input(**changes):
-    """Two trains, one mission, one Gamma component, ard1; train 1 flies with mean 0."""
+    """Two vehicles, one mission, one Gamma component, ard1; vehicle 1 serves with mean 0."""
     data = {"F": 2, "M": 1, "model": "gamma", "repair_model": "ard1", "encoding": "bigm",
             "tau": 1.0, "epsilon": 0.1, "rho": 0.5, "mu_0": 0.4, "anchor_mu_0": 0.1,
             "replacement_mu": 0.1, "mu": [[[0.3]], [[0.0]]], "gamma_beta": 20.0,
@@ -210,10 +210,10 @@ def _gamma_input(**changes):
     return data
 
 
-def _solve_fixed(cfg, flights, repairs, replacements):
+def _solve_fixed(cfg, served, repairs, replacements):
     """Fix the schedule, minimise mu + g_mu + z and optimise; return the result dictionary.
 
-    ``flights`` are the keys ``(i, j, k)`` of ``x`` set to 1 (``j = 0``: a depot day), with
+    ``served`` are the keys ``(i, j, k)`` of ``x`` set to 1 (``j = 0``: a depot day), with
     ``k`` the 0-based day; ``repairs`` and ``replacements`` are keys ``(i, 0, k)``.
     """
     _gurobi()
@@ -221,7 +221,7 @@ def _solve_fixed(cfg, flights, repairs, replacements):
     from fleet_management.degradation_model import base
     ctx = base.build_fleet(cfg, base.resolve_run_options(cfg))
     for key, var in ctx.x.items():
-        var.LB = var.UB = 1.0 if key in flights else 0.0
+        var.LB = var.UB = 1.0 if key in served else 0.0
     for key, var in ctx.m_rep.items():
         var.LB = var.UB = 1.0 if key in repairs else 0.0
     for key, var in ctx.r_rep.items():
@@ -238,23 +238,23 @@ def _solve_fixed(cfg, flights, repairs, replacements):
 @pytest.mark.parametrize("encoding", ["bigm", "indicator"])
 def test_gamma_ard1_complete_repair(encoding):
     # rho = 1, H = [2, 2], T = 4, mission mean 0.3, mu_0 = 0.2, starting anchor 0, no replacement.
-    # Train 0 flies on days 1 and 3 and is in the depot, repaired, on days 2 and 4; train 1
-    # flies on days 2 and 4. ard1 repair (Eq. a_ard1): D+ = D- - rho (D- - g) with g the level
+    # Vehicle 0 serves on days 1 and 3 and is in the depot, repaired, on days 2 and 4; vehicle 1
+    # serves on days 2 and 4. ard1 repair (Eq. a_ard1): D+ = D- - rho (D- - g) with g the level
     # after the last intervention, so rho = 1 gives D+ = g (Eq. gm_map: (1 - rho) mu + rho g).
-    #   day 1: fly      mu = 0.2 + 0.3 = 0.5   g = 0
+    #   day 1: serve      mu = 0.2 + 0.3 = 0.5   g = 0
     #   day 2: repair   mu = 0 * 0.5 + 1 * 0 = 0    g = 0    z = rho (0.5 - 0) = 0.5
-    #   day 3: fly      mu = 0 + 0.3 = 0.3     g = 0
+    #   day 3: serve      mu = 0 + 0.3 = 0.3     g = 0
     #   day 4: repair   mu = 0 * 0.3 + 1 * 0 = 0    g = 0    z = rho (0.3 - 0) = 0.3
     # The loop rows hold: mu and g at day 4 (0, 0) are not above day 2 (0, 0).
     cfg = load_config(_gamma_input(H=[2, 2], rho=1.0, mu_0=0.2, anchor_mu_0=0.0,
                                    replacement_mu=0.0, encoding=encoding))
-    flights = {(0, 1, 0), (1, 1, 1), (0, 0, 1), (0, 1, 2), (1, 1, 3), (0, 0, 3)}
-    out = _solve_fixed(cfg, flights, {(0, 0, 1), (0, 0, 3)}, set())
+    served = {(0, 1, 0), (1, 1, 1), (0, 0, 1), (0, 1, 2), (1, 1, 3), (0, 0, 3)}
+    out = _solve_fixed(cfg, served, {(0, 0, 1), (0, 0, 3)}, set())
     assert out["status"] == "optimal"
     np.testing.assert_allclose(out["mu"][0, 0], [0.5, 0.0, 0.3, 0.0], atol=1e-6)
     np.testing.assert_allclose(out["g_mu"][0, 0], [0.0, 0.0, 0.0, 0.0], atol=1e-6)
     np.testing.assert_allclose(out["z"][0, 0], [0.0, 0.5, 0.0, 0.3], atol=1e-6)
-    # train 1 never has an intervention: mu_0 and the anchor stay
+    # vehicle 1 never has an intervention: mu_0 and the anchor stay
     np.testing.assert_allclose(out["mu"][1, 0], [0.2] * 4, atol=1e-6)
     np.testing.assert_allclose(out["g_mu"][1, 0], [0.0] * 4, atol=1e-6)
 
@@ -262,21 +262,21 @@ def test_gamma_ard1_complete_repair(encoding):
 @pytest.mark.parametrize("encoding", ["bigm", "indicator"])
 def test_gamma_ard1_consecutive_repairs(encoding):
     # rho = 0.5, H = [2, 3], T = 5, mission mean 0.3, mu_0 = 0.4, starting anchor 0.1,
-    # replacement_mu = 0.1. Train 0 flies on days 1 and 4; it is in the depot on days 2 and
-    # 3 (two repairs in a row) and on day 5 (replacement); train 1 flies on days 2, 3 and 5.
-    #   day 1: fly      mu = 0.4 + 0.3 = 0.7   g = 0.1
+    # replacement_mu = 0.1. Vehicle 0 serves on days 1 and 4; it is in the depot on days 2 and
+    # 3 (two repairs in a row) and on day 5 (replacement); vehicle 1 serves on days 2, 3 and 5.
+    #   day 1: serve      mu = 0.4 + 0.3 = 0.7   g = 0.1
     #   day 2: repair   mu = 0.5 * 0.7 + 0.5 * 0.1 = 0.4   g = 0.4   z = 0.5 (0.7 - 0.1) = 0.3
     #   day 3: repair   mu = 0.5 * 0.4 + 0.5 * 0.4 = 0.4   g = 0.4   z = 0.5 (0.4 - 0.4) = 0
     #          (the anchor is the level after the last intervention, so the second repair
     #          removes nothing)
-    #   day 4: fly      mu = 0.4 + 0.3 = 0.7   g = 0.4
+    #   day 4: serve      mu = 0.4 + 0.3 = 0.7   g = 0.4
     #   day 5: replace  mu = 0.1   g = 0.1   z = 0
     # mu = 0.7 on day 1 is below the cap A_1(20, 0.1) / 20 = 0.7445; the loop rows hold:
     # mu and g at day 5 (0.1, 0.1) are not above day 2 (0.4, 0.4).
     cfg = load_config(_gamma_input(H=[2, 3], encoding=encoding))
-    flights = {(0, 1, 0), (1, 1, 1), (0, 0, 1), (1, 1, 2), (0, 0, 2), (0, 1, 3),
+    served = {(0, 1, 0), (1, 1, 1), (0, 0, 1), (1, 1, 2), (0, 0, 2), (0, 1, 3),
                (1, 1, 4), (0, 0, 4)}
-    out = _solve_fixed(cfg, flights, {(0, 0, 1), (0, 0, 2)}, {(0, 0, 4)})
+    out = _solve_fixed(cfg, served, {(0, 0, 1), (0, 0, 2)}, {(0, 0, 4)})
     assert out["status"] == "optimal"
     np.testing.assert_allclose(out["mu"][0, 0], [0.7, 0.4, 0.4, 0.7, 0.1], atol=1e-6)
     np.testing.assert_allclose(out["g_mu"][0, 0], [0.1, 0.4, 0.4, 0.4, 0.1], atol=1e-6)

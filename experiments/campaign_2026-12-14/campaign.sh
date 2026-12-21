@@ -137,7 +137,7 @@ ROFF="--gurobi-param Cuts=0 --gurobi-param DegenMoves=0 --gurobi-param Heuristic
 RDEF=""
 RFAST="--fast"
 O5A="--branch-priority replacement=30,repair=20,depot=10,mission=0"
-O5B="--partition trains --train-groups-by-class --partition-place 6"
+O5B="--partition vehicles --vehicle-groups-by-class --partition-place 6"
 LINES="31 89 70 67 83 99 76 42"
 SIMTAG="--tag check --set n_seeds=2"
 TL_S=300; TL_S5=1200; TL_L=28800              # time limits of the solver runs (s)

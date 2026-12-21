@@ -25,24 +25,15 @@ from scipy.stats import beta as beta_distribution
 
 from fleet_management.config import FleetConfig, _integer, _number
 from fleet_management.degradation_model.gamma_utils.gamma_replay_validator import (
-    _binary,
     _check_report_path,
     _check_tolerance,
     _finish,
-    _increments,
-    _off_increments,
     _read_pair,
-    cell_days,
-    cell_event,
     gamma_cells,
-    gamma_cycle_data,
     validate_gamma_replay_schedule,
 )
-from fleet_management.validation.tolerance import (
-    binary_tolerance,
-    report_tolerance,
-    resolve_tolerance,
-)
+from fleet_management.validation.replay_mc import validate_replay_mc
+from fleet_management.validation.tolerance import resolve_tolerance
 
 
 VALIDATION_MODES = ("deterministic", "stochastic", "both")
@@ -138,153 +129,15 @@ def validate_gamma_stochastic_schedule(
     ):
         raise ValueError("maximum_schedule_failure_rate must lie in [0, 1].")
     _check_tolerance(tolerance)
-    single = resolve_tolerance(cfg, tolerance)
-    tol_binary = binary_tolerance(cfg, single)
-
-    started = time.perf_counter()
-    F, M, L, T = cfg.F, cfg.M, cfg.L, cfg.T
-    states = (F, L, T)
-    cells = gamma_cells(cfg, result)
-    models = np.asarray(result["model"]).astype(str)
-    gamma_set = set(cells)
-    excluded_cells = [
-        {
-            "i": i,
-            "l": l,
-            "component": cfg.component_names[l],
-            "model": str(models[i, l]),
-            "reason": "no unique sampling distribution is specified",
-        }
-        for i in range(F)
-        for l in range(L)
-        if (i, l) not in gamma_set
-    ]
-
-    x = _binary(result, "x", (F, M + 1, T), tol_binary)
-    m = _binary(result, "m", states, tol_binary)
-    r = _binary(result, "r", states, tol_binary, optional=True)
-    mu_inc, beta_inc = _increments(cfg)
-    mu_off, beta_off = _off_increments(cfg)
-    data = gamma_cycle_data(cfg, result, cells, tol_binary)
-    days = {cell: cell_days(cfg, *cell, data) for cell in cells}
-
-    rng = np.random.default_rng(random_seed)
-    schedule_failures = 0
-    cell_failure_counts = {cell: 0 for cell in cells}
-    step_failure_counts = {cell: np.zeros(len(days[cell]), dtype=np.int64) for cell in cells}
-    maximum_damage = {cell: 0.0 for cell in cells}
-    maximum_excess = {cell: 0.0 for cell in cells}
-
-    for first in range(0, repetitions, batch_size):
-        size = min(batch_size, repetitions - first)
-        batch_failed = np.zeros(size, dtype=bool)
-
-        for i, l in cells:
-            use_latch = str(cfg.repair_model[i, l]) == "ard1"
-            beta_0, beta_new = float(cfg.gamma_beta_0[i, l]), float(cfg.gamma_beta_new[i, l])
-            if use_latch:                             # two terms: the anchor and the rest
-                g_0 = float(cfg.anchor_mu_0[i, l])
-                latch = _draw(rng, g_0, beta_0, size)
-                state = latch + _draw(rng, float(cfg.mu_0[i, l]) - g_0, beta_0, size)
-            else:
-                latch = np.zeros(size)
-                state = _draw(rng, float(cfg.mu_0[i, l]), beta_0, size)
-            cell_failed = np.zeros(size, dtype=bool)
-            remaining = max(0.0, 1.0 - float(cfg.rho[i, l]))
-            threshold = float(cfg.tau[i, l])
-
-            for step, (k, c) in enumerate(days[i, l]):
-                event = cell_event(x, m, r, data, i, l, k, c)
-                if event == "replacement":
-                    state = _draw(rng, float(cfg.replacement_mu[i, l]), beta_new, size)
-                    if use_latch:
-                        latch = state.copy()
-                elif event == "repair":
-                    state = (
-                        latch + remaining * (state - latch)
-                        if use_latch else remaining * state
-                    )
-                    if use_latch:
-                        latch = state.copy()
-                elif event == "mission":
-                    for j0 in np.flatnonzero(x[i, 1:, k]):
-                        state += _draw(rng, float(mu_inc[i, l, j0, k]),
-                                       float(beta_inc[i, l, j0, k]), size)
-                else:                                 # idle: the off-mission term
-                    state += _draw(rng, float(mu_off[i, l, k]), float(beta_off[i, l, k]), size)
-
-                failed = state > threshold
-                step_failure_counts[i, l][step] += int(np.count_nonzero(failed))
-                cell_failed |= failed
-                batch_failed |= failed
-                maximum_damage[i, l] = max(maximum_damage[i, l], float(np.max(state)))
-                maximum_excess[i, l] = max(
-                    maximum_excess[i, l], max(0.0, float(np.max(state - threshold))))
-
-            cell_failure_counts[i, l] += int(np.count_nonzero(cell_failed))
-
-        schedule_failures += int(np.count_nonzero(batch_failed))
-
-    schedule_rate = schedule_failures / repetitions
-    schedule_upper = _one_sided_binomial_upper(
-        schedule_failures, repetitions, confidence_level)
-    target = maximum_schedule_failure_rate
-    observed_target_met = target is None or schedule_rate <= target
-    confidence_target_met = target is None or schedule_upper <= target
-
-    cell_results = []
-    for i, l in cells:
-        step_rates = step_failure_counts[i, l] / repetitions
-        worst_step = int(np.argmax(step_rates))
-        failures = cell_failure_counts[i, l]
-        worst_k, worst_c = days[i, l][worst_step]
-        cell_results.append({
-            "i": i,
-            "l": l,
-            "component": cfg.component_names[l],
-            "repair_model": str(cfg.repair_model[i, l]),
-            "threshold": float(cfg.tau[i, l]),
-            "analytical_epsilon": float(cfg.epsilon[i, l]),
-            "failed_replays": failures,
-            "failure_rate": failures / repetitions,
-            "failure_rate_upper_confidence_bound": _one_sided_binomial_upper(
-                failures, repetitions, confidence_level),
-            "worst_time_step": worst_k,
-            "worst_step_failures": int(step_failure_counts[i, l][worst_step]),
-            "worst_step_failure_rate": float(step_rates[worst_step]),
-            "worst_step_upper_confidence_bound": _one_sided_binomial_upper(
-                int(step_failure_counts[i, l][worst_step]), repetitions, confidence_level),
-            "maximum_sampled_damage": maximum_damage[i, l],
-            "maximum_threshold_excess": maximum_excess[i, l],
-        })
-        if data is not None and (i, l) in data["multi"]:
-            cell_results[-1]["worst_cycle"] = worst_c      # 1-based; None in the transitory phase
-
-    report = {
-        "validator": "Gamma Monte Carlo validator",
-        "mode": "stochastic",
-        "valid": bool(observed_target_met),
-        "repetitions": repetitions,
-        "random_seed": random_seed,
-        "maximum_schedule_failure_rate": target,
-        "confidence_level": confidence_level,
-        "batch_size": batch_size,
-        "tolerance": report_tolerance(cfg, single),
-        "scope": "Gamma cells only",
-        "complete_fleet_validation": not excluded_cells,
-        "excluded_cells": excluded_cells,
-        "schedule": {
-            "failed_replays": schedule_failures,
-            "failure_rate": schedule_rate,
-            "failure_rate_upper_confidence_bound": schedule_upper,
-            "maximum_failure_rate": target,
-            "observed_target_met": bool(observed_target_met),
-            "confidence_qualified_target_met": bool(confidence_target_met),
-        },
-        "cells": cell_results,
-        "timing": {"validation_wall_seconds": time.perf_counter() - started},
-    }
-    return _finish(report, None, raise_on_failure)
+    gamma_cells(cfg, result)                          # the errors on the key ``model``
+    return validate_replay_mc(
+        cfg, result, repetitions=repetitions, random_seed=random_seed,
+        maximum_schedule_failure_rate=maximum_schedule_failure_rate,
+        confidence_level=confidence_level, batch_size=batch_size, tolerance=tolerance,
+        models=("gamma",), check_epsilon=False, raise_on_failure=raise_on_failure,
+        _validator_name="Gamma Monte Carlo validator",
+        _reason="no unique sampling distribution is specified",
+    )
 
 
 # ===========================================================================
@@ -325,6 +178,7 @@ def validate_gamma_schedule(
     batch_size: int | None = None,
     tolerance: float | None = None,
     raise_on_failure: bool = False,
+    polish: bool = True,
 ) -> dict[str, Any]:
     """Run the replay validator, the Monte Carlo validator or both, as ``mode`` selects.
 
@@ -346,14 +200,14 @@ def validate_gamma_schedule(
     tolerance = settings.pop("tolerance")             # None: each validator resolves its own
     if mode == "deterministic":
         report = validate_gamma_replay_schedule(
-            cfg, result, tolerance=tolerance, raise_on_failure=False)
+            cfg, result, tolerance=tolerance, raise_on_failure=False, polish=polish)
         report["mode"] = "deterministic"
     elif mode == "stochastic":
         report = validate_gamma_stochastic_schedule(
             cfg, result, tolerance=tolerance, raise_on_failure=False, **settings)
     else:
         deterministic = validate_gamma_replay_schedule(
-            cfg, result, tolerance=tolerance, raise_on_failure=False)
+            cfg, result, tolerance=tolerance, raise_on_failure=False, polish=polish)
         stochastic = validate_gamma_stochastic_schedule(
             cfg, result, tolerance=tolerance, raise_on_failure=False, **settings)
         report = {

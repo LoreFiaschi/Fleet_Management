@@ -293,8 +293,8 @@ def test_cell_value_shapes_agree():
     _same_array(grid, scalar)
 
 
-def test_cell_value_list_copied_to_every_train():
-    """A list of L numbers is one per component, copied to every train (spec 354)."""
+def test_cell_value_list_copied_to_every_vehicle():
+    """A list of L numbers is one per component, copied to every vehicle (spec 354)."""
     data = _base("minimal")
     data["rho"] = [0.8, 0.7]
     _same_array(_cfg(data).rho, np.tile([0.8, 0.7], (3, 1)))
@@ -391,9 +391,9 @@ def test_profile_missing_axes_repeated():
     days = np.linspace(0.16, 0.45, 2 * 2 * 3).reshape(2, 2, 3)      # (L, M, H2)
     cfg = _cfg(_profile_input(mu=days.tolist()))
     _same_array(cfg.mu, np.broadcast_to(days[None], (3, 2, 2, 3)))
-    trains = np.linspace(0.16, 0.45, 3 * 2 * 2).reshape(3, 2, 2)    # (F, L, M)
-    cfg = _cfg(_profile_input(mu=trains.tolist()))
-    _same_array(cfg.mu, np.broadcast_to(trains[:, :, :, None], (3, 2, 2, 3)))
+    vehicles = np.linspace(0.16, 0.45, 3 * 2 * 2).reshape(3, 2, 2)    # (F, L, M)
+    cfg = _cfg(_profile_input(mu=vehicles.tolist()))
+    _same_array(cfg.mu, np.broadcast_to(vehicles[:, :, :, None], (3, 2, 2, 3)))
     full = np.linspace(0.16, 0.45, 3 * 2 * 2 * 3).reshape(3, 2, 2, 3)
     cfg = _cfg(_profile_input(mu=full.tolist()))
     _same_array(cfg.mu, full)

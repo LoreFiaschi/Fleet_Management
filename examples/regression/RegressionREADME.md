@@ -49,7 +49,7 @@ marked **numerical** use NumPy, SciPy and Matplotlib only.
 | `check_horizon_sweep_visualization.py` | numerical | `plot_horizon_sweep` on hand-made reports: file written, not blank, one report extended by another. |
 | `check_gamma_replay_validator.py` | solver | Solve of a mixed Gamma and rainflow fleet with `ard1` repairs, then the replay validator, and the detection of a corrupted mean. |
 | `check_matched_ard_inputs.py` | solver | The matched `ardinf` and `ard1` inputs: they differ only in `repair_model`; both solve; replay and Monte Carlo validation pass. |
-| `check_unrestricted_maintenance.py` | solver | No fleet-level depot capacity: the key `depot_capacity` is rejected, and two trains can be in the depot on one day. |
+| `check_unrestricted_maintenance.py` | solver | No fleet-level depot capacity: the key `depot_capacity` is rejected, and two vehicles can be in the depot on one day. |
 
 ## Runners and reports
 
@@ -139,7 +139,7 @@ python .\examples\regression\plot_optimization_progress.py `
 | `mixed_gamma_ard1_public.yaml` | Mixed Gamma and rainflow fleet with `ard1` repair; input of `check_gamma_replay_validator.py`. |
 | `matched_mixed_ardinf.yaml` | Controlled mixed numerical case with `ardinf` for both components. |
 | `matched_mixed_ard1.yaml` | Companion case with identical data and `ard1` repair. |
-| `vbz_progressive/vbz_00_reference.yaml`, `vbz_01_full_horizon.yaml`, `vbz_02_four_components.yaml`, `vbz_03_regional_fleet.yaml`, `vbz_04_three_missions.yaml`, `vbz_05_oberes_glattal.yaml` | Feasibility ladder of the VBZ case, from a small reference (4 trains, 1 mission, 2 components, `H = [4, 12]`) to 16 trains, 5 missions, 4 components and `H = [4, 48]`; input of `run_progressive_vbz_feasibility.py`. |
+| `vbz_progressive/vbz_00_reference.yaml`, `vbz_01_full_horizon.yaml`, `vbz_02_four_components.yaml`, `vbz_03_regional_fleet.yaml`, `vbz_04_three_missions.yaml`, `vbz_05_oberes_glattal.yaml` | Feasibility ladder of the VBZ case, from a small reference (4 vehicles, 1 mission, 2 components, `H = [4, 12]`) to 16 vehicles, 5 missions, 4 components and `H = [4, 48]`; input of `run_progressive_vbz_feasibility.py`. |
 
 The two matched files are meant for numerical tables. The Gamma cells use
 `replacement_mu = 0.001` and `replacement_as_new: false`; the rainflow cells use

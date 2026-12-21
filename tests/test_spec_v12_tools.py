@@ -26,12 +26,21 @@ from fleet_management.degradation_model.gamma_utils.gamma_tail_validator import 
 )
 from fleet_management.validation.validator import check_result, recomputed_objective
 
+# These tests check the saved values as saved. The polish default (``validation/polish.py``)
+# recomputes them, so these functions run with ``polish=False``; ``tests/test_polish.py``
+# tests the polish.
+import functools as _functools
+check_result = _functools.partial(check_result, polish=False)
+validate_gamma_replay_schedule = _functools.partial(validate_gamma_replay_schedule, polish=False)
+validate_gamma_tail_bound_schedule = _functools.partial(validate_gamma_tail_bound_schedule, polish=False)
+validate_gamma_schedule = _functools.partial(validate_gamma_schedule, polish=False)
+
 COSTS = {"C_M": 1.0, "C_R": 0.0, "C_rep": 5.0, "C_D": 0.0}
 RECORD_KEYS = ["i", "l", "k", "event", "field", "expected", "saved", "error"]
 
 
 def _inverter(**changes):
-    """Two trains, one mission, one inverse Gaussian cell each: no repair, positive increments, 3 cycles."""
+    """Two vehicles, one mission, one inverse Gaussian cell each: no repair, positive increments, 3 cycles."""
     data = {"F": 2, "M": 1, "H": [1, 4], "model": "inverse_gaussian", "tau": 1.0, "epsilon": 0.5,
             "rho": 1.0, "mu_0": 0.0625, "eta": 0.25, "mu": 0.0625, "allow_repair": False,
             "allow_replacement": True, "cycles": 3, "verbose": 0, **COSTS}
@@ -88,11 +97,11 @@ def test_greedy_finds_one_replacement_in_one_cycle_and_the_last_cycle_closes_the
     assert rc.shape == (2, 1, 3, 4)
     assert report.repeatability_failures == 0 and report.repairs == 0
     for i in range(2):
-        assert rc[i].sum() == 1.0                    # one replacement per train, in one cycle
+        assert rc[i].sum() == 1.0                    # one replacement per vehicle, in one cycle
         assert rc[i, 0, :2].sum() == 0.0             # not in cycle 1 or 2: it would not close the loop
         assert rc[i, 0, 2].sum() == 1.0
     assert source["r"].sum() == 0.0                  # r holds the transitory phase and cycle 1
-    # the replacement is on a depot day of the train
+    # the replacement is on a depot day of the vehicle
     for i, l, c, h in np.argwhere(rc > 0):
         assert source["x"][i, 0, cfg.H1 + h] == 1.0
     # the reference trajectory of the last cycle closes the loop; the oracle agrees
@@ -195,7 +204,7 @@ def test_validator_flags_a_last_cycle_that_does_not_close_the_loop(inverter):
     # y_mu is the start of the repetitions: the last cycle ends above it
     checks = _checks(check_result(cfg, result))
     assert not checks["loop_mu"]["passed"]
-    assert checks["loop_mu"]["violation"] == pytest.approx(3 * 0.0625 * 2)   # two flights per cycle
+    assert checks["loop_mu"]["violation"] == pytest.approx(3 * 0.0625 * 2)   # two served per cycle
     assert checks["binary"]["passed"] and checks["depot_gating"]["passed"]
     # day T of the last cycle, not of cycle 1, is compared: cycle 1 alone would close the loop
     assert result["mu"][0, 0, -1] - result["y_mu"][0] == pytest.approx(0.0625 * 2)
@@ -232,16 +241,16 @@ def test_validator_with_one_cycle_everywhere_needs_no_cycle_key():
 def test_oracle_chains_the_cycles_and_agrees_with_the_greedy(inverter):
     cfg, source, _ = inverter
     out, chain = _chain(cfg, source)
-    # train 0 flies on the operating days 2 and 4 of every cycle; its replacement is on day 3 of cycle 3
-    flights = source["x"][0, 1, cfg.H1:]
-    assert flights.tolist() == [0.0, 1.0, 0.0, 1.0]
-    expected = [0.0625 + 0.0625]                                   # day H1: mu_0 plus the flight of day 1
+    # vehicle 0 serves on the operating days 2 and 4 of every cycle; its replacement is on day 3 of cycle 3
+    served = source["x"][0, 1, cfg.H1:]
+    assert served.tolist() == [0.0, 1.0, 0.0, 1.0]
+    expected = [0.0625 + 0.0625]                                   # day H1: mu_0 plus the service of day 1
     s = expected[0]
     for c in range(3):
         for h in range(4):
             if source["r_cycles"][0, 0, c, h]:
                 s = 0.0
-            elif flights[h]:
+            elif served[h]:
                 s += 0.0625
             expected.append(s)
     np.testing.assert_allclose(out["mu_cycles"][0, 0].ravel(), expected[1:], atol=1e-15)
@@ -289,16 +298,16 @@ def _gamma(**changes):
 
 
 def _gamma_result(cfg, replace_cycle=1):
-    """Train 0 flies on day 1 and on the second operating day; train 1 on the first operating day.
+    """Vehicle 0 serves on day 1 and on the second operating day; vehicle 1 on the first operating day.
 
-    Train 0 replaces its cell in cycle 2 (index ``replace_cycle``) on the first operating day, a depot day.
+    Vehicle 0 replaces its cell in cycle 2 (index ``replace_cycle``) on the first operating day, a depot day.
     The saved states are those of the hand computation: 0.375 on day 1; cycle 1: 0.375, 0.625;
     cycle 2: 0.0, 0.25.
     """
     x = np.zeros((2, 2, 3))
     x[0, 1, [0, 2]] = 1.0
     x[1, 1, 1] = 1.0
-    x[0, 0, 1] = 1.0                                               # the depot day of train 0
+    x[0, 0, 1] = 1.0                                               # the depot day of vehicle 0
     m, r = np.zeros((2, 1, 3)), np.zeros((2, 1, 3))
     rc = np.zeros((2, 1, 2, 2))
     rc[0, 0, replace_cycle, 0] = 1.0
@@ -313,8 +322,8 @@ def _gamma_result(cfg, replace_cycle=1):
 def test_gamma_replay_with_cycles_matches_a_hand_computation():
     cfg = load_config(_gamma())
     result = _gamma_result(cfg)
-    # hand computation, train 0: day 1: 0.125 + 0.25; cycle 1: idle, then a flight; cycle 2: replacement
-    # (value 0), then a flight
+    # hand computation, vehicle 0: day 1: 0.125 + 0.25; cycle 1: idle, then a service; cycle 2: replacement
+    # (value 0), then a service
     np.testing.assert_allclose(result["mu"][0, 0], [0.375, 0.375, 0.625], atol=1e-15)
     np.testing.assert_allclose(result["mu_cycles"][0, 0], [[0.375, 0.625], [0.0, 0.25]], atol=1e-15)
     report = validate_gamma_replay_schedule(cfg, result)
@@ -392,7 +401,7 @@ def test_gamma_exact_and_monte_carlo_validators_replay_the_cycles():
     assert exact["transitions_checked"] == 10
     steps = [s for s in exact["steps"] if (s["i"], s["l"]) == (0, 0)]
     assert [s["cycle"] for s in steps] == [None, 1, 1, 2, 2]
-    # the exact mean of cycle 2 follows the replacement: 0, then one flight of mean 0.25
+    # the exact mean of cycle 2 follows the replacement: 0, then one service of mean 0.25
     assert steps[3]["exact_mean"] == pytest.approx(0.0, abs=1e-12)
     assert steps[4]["exact_mean"] == pytest.approx(0.25)
     stochastic = validate_gamma_stochastic_schedule(cfg, result, repetitions=200, batch_size=100)

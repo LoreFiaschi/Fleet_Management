@@ -36,7 +36,7 @@ tau: 1.0
 epsilon: [[0.05, 0.05], [0.05, 0.05], [0.10, 0.10]]
 tangent_ref: 0.4        # tangent cell only
 pwl_points: 6           # pwl cell only
-rho: [0.8, 0.7]         # per component, the same for every train
+rho: [0.8, 0.7]         # per component, the same for every vehicle
 
 mu_0: [[0.12, 0.10], [0.15, 0.08], [0.09, 0.14]]
 v_0: [[0.0004, null], [0.0005, null], [0.0004, null]]
@@ -89,7 +89,7 @@ def _example(**changes):
 
 
 def _small(model, bound=None, **changes):
-    """Two trains, one mission, one component: a valid input of one model."""
+    """Two vehicles, one mission, one component: a valid input of one model."""
     data = {"F": 2, "M": 1, "H": [1, 2], "model": model, "tau": 1.0, "epsilon": 0.1,
             "rho": 0.5, "mu_0": 0.1, "mu": 0.05, "C_M": 1.0, "C_R": 1.0, "C_rep": 1.0,
             "C_D": 1.0}
@@ -506,7 +506,10 @@ def test_quadratic_penalty():
 def test_derived_fields():
     cfg = load_config(_example())
     close = dict(rtol=1e-12, atol=0.0)
-    np.testing.assert_allclose(cfg.range_v[0, 0], 0.3696115094681951, **close)
+    # the range of v is the largest value that the row of the built form allows (Eq. a_mmu): V_max = 0.3696115094681951
+    # (exact form) minus c_2 mu_r^2, i.e. times 1 - 0.4^2 (tangent_ref 0.4) and 1 - 1/(4*6^2) (pwl, 6 points)
+    np.testing.assert_allclose(cfg.range_v[0, 0], 0.3696115094681951 * (1.0 - 0.4 ** 2), **close)
+    np.testing.assert_allclose(cfg.range_v[1, 0], 0.3696115094681951 * (1.0 - 1.0 / (4.0 * 6 ** 2)), **close)
     np.testing.assert_allclose(cfg.range_v[2, 0], 0.20048057428495922, **close)
     np.testing.assert_allclose(cfg.range_K[2, 1], 2.697414907005954, **close)
     assert np.isnan(cfg.range_R).all() and np.isnan(cfg.range_v[0, 1])

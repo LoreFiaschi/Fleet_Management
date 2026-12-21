@@ -132,7 +132,7 @@ its construction gives the same model, evidence basis.)
     vehicle state that repeats only after several short periods.
   - Differences:
     - The long period comes from a vehicle that moves to another daily route each day. In our
-      construction a vehicle flies the same missions in every cycle; only the long-lived
+      construction a vehicle serves the same missions in every cycle; only the long-lived
       component's state and replacements differ between cycles.
     - There is no copy of any decision per day: the whole solution is one rotation (one set of
       connections), and maintenance happens at fixed service opportunities in the network.

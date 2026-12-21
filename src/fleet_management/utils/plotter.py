@@ -35,7 +35,7 @@ REQUIRED_RESULT_KEYS = ("F", "M", "L", "H1", "H2", "tau", "mu_0", "mu", "x")
 def plot_management(input_file_path: str, plot_file_path: str | None = None) -> None:
     """Plot a result file of ``solve`` (spec, "Schedule Plot").
 
-    One row per cell (train, component), one column per day after the column
+    One row per cell (vehicle, component), one column per day after the column
     "initial"; the colour is the tracked mean over the failure threshold, the mark of
     a day is P, R, M_j, D or I. A side panel summarises the run.
     """
@@ -504,7 +504,7 @@ def _normalise_solution(data: dict[str, Any], presolved: dict[str, int]) -> dict
         "integer_variables": counts.get("integer_variables"),
         "linear_rows": counts.get("linear_constraints"),
         "counts_source": counts_source,
-        # Count component actions, not train visits: two components repaired on
+        # Count component actions, not vehicle visits: two components repaired on
         # the same depot day are two repairs.
         "repairs": int(np.count_nonzero(m > 0.5)),
         "replacements": int(np.count_nonzero(r > 0.5)),
@@ -559,7 +559,7 @@ def _draw_solution(view: dict[str, Any]):
         for i in range(F) for l in range(L)
     ])
     ax.set_xlabel("Day")
-    ax.set_ylabel("Train and component")
+    ax.set_ylabel("Vehicle and component")
     ax.set_title("Schedule and tracked mean degradation", loc="left", pad=42,
                  fontweight="bold")
 
@@ -591,7 +591,7 @@ def _draw_solution(view: dict[str, Any]):
                                      ("R repair", ACTION_COLOURS["repair"]),
                                      ("M$_j$ mission $j$", ACTION_COLOURS["mission"]),
                                      ("D depot, no intervention", ACTION_COLOURS["depot"]),
-                                     ("I idle train", ACTION_COLOURS["idle"]))]
+                                     ("I idle vehicle", ACTION_COLOURS["idle"]))]
     ax.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, -0.17),
               ncol=5, frameon=False, fontsize=8)
     _draw_statistics(stats_ax, view)
@@ -699,7 +699,7 @@ def _component_names(data: dict[str, Any], L: int) -> list[str]:
 
 def _component_row_label(view: dict[str, Any], i: int, l: int) -> str:
     component = view["component_names"][l]
-    return f"Train {i + 1} — {component}\n{view['models'][i, l]}"
+    return f"Vehicle {i + 1} — {component}\n{view['models'][i, l]}"
 
 
 def _unique_values(value: Any) -> list[str]:

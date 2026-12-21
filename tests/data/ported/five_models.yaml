@@ -1,4 +1,4 @@
-# Covers: one fleet with the five models (G, IG, W, Ga, RF Cantelli) and both repair laws, two trains, one mission, H = [1, 2].
+# Covers: one fleet with the five models (G, IG, W, Ga, RF Cantelli) and both repair laws, two vehicles, one mission, H = [1, 2].
 F: 2
 M: 1
 L: 5

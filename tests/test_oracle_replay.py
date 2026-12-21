@@ -20,7 +20,7 @@ Each case is an input in ``tests/data/oracle/replay_<case>.yaml``. The Gurobi te
 The variable domains of the table of spec 612-644 are checked as well; ``row_violations`` does not check them.
 
 The test of the non-triviality needs no Gurobi: in every case, every schedule without intervention
-breaks a row (the loop row ``s_T <= s_{H1}``, spec Eq. a_loop), because every mission is flown on every
+breaks a row (the loop row ``s_T <= s_{H1}``, spec Eq. a_loop), because every mission is served on every
 day and every increment of the operating phase is positive.
 """
 
@@ -89,18 +89,18 @@ def test_every_replay_file_is_listed():
 
 
 def _schedule_in_turn(cfg, depot_repair=False):
-    """Mission ``j`` is flown on day ``k`` by train ``(k + j) mod F``; no intervention, unless
-    ``depot_repair``: then every other train is in the depot and repairs every component."""
+    """Mission ``j`` is served on day ``k`` by vehicle ``(k + j) mod F``; no intervention, unless
+    ``depot_repair``: then every other vehicle is in the depot and repairs every component."""
     F, M, L, T = cfg.F, cfg.M, cfg.L, cfg.T
     x = np.zeros((F, M + 1, T), dtype=np.int8)
     m = np.zeros((F, L, T), dtype=np.int8)
     for k in range(T):
-        flyers = [(k + j) % F for j in range(M)]
-        for j, i in enumerate(flyers, start=1):
+        servers = [(k + j) % F for j in range(M)]
+        for j, i in enumerate(servers, start=1):
             x[i, j, k] = 1
         if depot_repair:
             for i in range(F):
-                if i not in flyers:
+                if i not in servers:
                     x[i, 0, k] = 1
                     m[i, :, k] = 1
     return x, m, np.zeros_like(m)
@@ -120,7 +120,7 @@ def test_case_is_not_trivial(name):
     """The input passes ``load_config`` and no schedule without intervention satisfies every row.
 
     Spec Eq. a_loop (loop row ``s_T <= s_{H1}`` for every tracked quantity). Without an intervention a
-    state never falls. Every mission is flown on every day (Eq. a_coverage) and every increment of the
+    state never falls. Every mission is served on every day (Eq. a_coverage) and every increment of the
     operating phase is positive, so the state of some cell is larger on day T than on day H1: the loop row
     breaks, whatever the assignment. The schedule in turn is checked with the oracle as an instance.
     """

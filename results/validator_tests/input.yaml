@@ -1,7 +1,7 @@
 # Fixture of the validator tests: the YAML example of the spec (section "YAML Example
-# (Mixed Models)"), with anchor_mu_0 = 0.05 at the rainflow Bernstein cell (train 3,
+# (Mixed Models)"), with anchor_mu_0 = 0.05 at the rainflow Bernstein cell (vehicle 3,
 # component 1), so that a replacement in the operating phase satisfies the loop row of
-# its anchor. Three trains, two missions, two components; H1 = 2, H2 = 3, T = 5.
+# its anchor. Three vehicles, two missions, two components; H1 = 2, H2 = 3, T = 5.
 F: 3
 M: 2
 L: 2

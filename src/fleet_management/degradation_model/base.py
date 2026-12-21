@@ -109,9 +109,9 @@ class FleetModel:
     pwl_points: int
     opts: dict                             # the run options
     profiles: dict                         # key -> (operating, transitory or None)
-    d: np.ndarray                          # trains per mission and day (M, T), cfg.d
+    d: np.ndarray                          # vehicles per mission and day (M, T), cfg.d
     cycles: Optional[np.ndarray] = None    # (F, L) int64, cycles C_il of each cell; None means 1
-    symmetry_classes: list = field(default_factory=list)   # classes of identical trains (cfg)
+    symmetry_classes: list = field(default_factory=list)   # classes of identical vehicles (cfg)
     base_range: Dict[str, np.ndarray] = field(default_factory=dict)   # q -> S_s = M_s minus the off-mission increment
     # --- filled by the helpers of the builders' prepare hooks ---
     state_vars: dict = field(default_factory=dict)    # q -> {(i, l, k): Var}
@@ -149,7 +149,7 @@ class FleetModel:
         return [(i, l) for i in range(self.F) for l in range(self.L)]
 
     def increment(self, key: str, i: int, j: int, l: int, k: int) -> float:
-        """Increment of profile ``key`` for train ``i``, activity ``j``,
+        """Increment of profile ``key`` for vehicle ``i``, activity ``j``,
         component ``l`` and day index ``k``, after the phase lookup (Eq. c_phase).
 
         ``j = 0`` is the depot and adds no increment; mission ``j`` is read at
@@ -274,7 +274,7 @@ def _part_index(position: int, count: int, parts: int) -> int:
 def apply_search_controls(ctx: FleetModel) -> dict:
     """Set ``BranchPriority`` and ``Partition`` of the variables and ``PartitionPlace`` (spec "Search Controls").
 
-    Reads ``branch_priority``, ``partition``, ``partition_parts``, ``train_groups`` and
+    Reads ``branch_priority``, ``partition``, ``partition_parts``, ``vehicle_groups`` and
     ``partition_place`` of ``ctx.opts``; with all of them absent nothing is set. The binaries come
     from the variable dictionaries of the context: replacement ``x^r`` and ``x^{r,c}`` (``r_rep``),
     repair ``x^m`` (``m_rep``), depot ``x_{i0k}``, mission ``x_{ijk}``, ``j >= 1``, and "other"
@@ -287,7 +287,7 @@ def apply_search_controls(ctx: FleetModel) -> dict:
     place = opts.get("partition_place")
     report = {"branch_priority": 0, "partition": 0}
 
-    binaries = []                       # (family, variable, train, real day)
+    binaries = []                       # (family, variable, vehicle, real day)
     for (i, j, k), var in ctx.x.items():
         binaries.append(("depot" if j == 0 else "mission", var, i, k))
     for family, table in (("repair", ctx.m_rep), ("replacement", ctx.r_rep),
@@ -302,10 +302,10 @@ def apply_search_controls(ctx: FleetModel) -> dict:
 
     if mode != "none":
         parts = int(opts["partition_parts"])
-        if mode == "trains":
-            groups = opts.get("train_groups")
+        if mode == "vehicles":
+            groups = opts.get("vehicle_groups")
             if groups is not None:
-                group_of = {train: p + 1 for p, group in enumerate(groups) for train in group}
+                group_of = {vehicle: p + 1 for p, group in enumerate(groups) for vehicle in group}
                 part_of = lambda i, k: group_of.get(i, -1)
             else:
                 part_of = lambda i, k: _part_index(i, ctx.F, parts)
@@ -993,7 +993,7 @@ def add_pwl_vars(ctx: FleetModel, cells) -> None:
 # ``add_selector_rows``, ``add_quantity_rows`` once per tracked quantity ("mu"
 # first), the reliability rows, ``add_repair_cost_rows``.
 def mission_count(ctx: FleetModel, i: int, k: int):
-    """Number of missions flown by train ``i`` on day index ``k`` (a virtual day reads its real day)."""
+    """Number of missions served by vehicle ``i`` on day index ``k`` (a virtual day reads its real day)."""
     k = ctx.vday(k)
     return gp.quicksum(ctx.x[i, j, k] for j in range(1, ctx.M + 1))
 
@@ -1393,14 +1393,87 @@ def add_quadratic_reliability_rows(ctx: FleetModel, i: int, l: int, q: str,
                          name=f"rel_{i}_{l}_{k}")                           # Eq. a_tangent
 
 
+def zeta_var(ctx: FleetModel, i: int, j: int):
+    """The mission binary ``zeta_ij`` of vehicle ``i`` and mission ``j`` (1-based), built on first use.
+
+    The rows ``zeta_ij >= x_ijk`` on every real day ``k`` (only this direction). ``None`` if the vehicle
+    is not eligible for the mission (``x_ij`` is 0, so no row depends on ``zeta_ij``).
+    """
+    cache = ctx.extras.setdefault("zeta", {})
+    if (i, j) not in cache:
+        if not ctx.eligible[i, j - 1]:
+            cache[i, j] = None
+        else:
+            md = ctx.model
+            z = md.addVar(vtype=GRB.BINARY, name=f"zeta[{i},{j}]")
+            for k in range(ctx.T):
+                md.addConstr(z >= ctx.x[i, j, k], name=f"zeta_link_{i}_{j}_{k}")
+            cache[i, j] = z
+    return cache[i, j]
+
+
+def add_bernstein_mission_rows(ctx: FleetModel, i: int, l: int, sched: dict) -> None:
+    """Rows of the schedule-dependent Bernstein support at a Bernstein cell (run option
+    ``bernstein_support = "schedule"``); the unconditional row (support ``b_0``) is built before.
+
+    ``sched`` is ``rainflow.schedule_constants`` of the cell. A mission with ``2 c_j >= tau`` fixes
+    ``zeta_ij = 0`` and gets no row. A mission with ``c_j > c_0`` gets, on every day, the Bernstein row of
+    the constant ``c_j`` and the side row ``mu <= tau - c_j``, both relaxed by ``1 - zeta_ij``: the side
+    row by ``c_j - c_0``, the reliability row, in the form of the cell, by the uniform constant
+    ``2 tau (tau - c_0)`` of a row written as ``2 kappa v <= ...`` (here divided by ``2 kappa``).
+    Rows of the form ``pwl`` read both ``zeta_ij`` and the segment binary: ``M (2 - zeta - w)``.
+    """
+    md, T = ctx.model, ctx.Tv(i, l)
+    tau, c0 = float(ctx.tau[i, l]), sched["c0"]
+    kappa = math.log(1.0 / float(ctx.eps[i, l]))
+    c2 = 1.0 / (2.0 * kappa)
+    big_m = sched["big_m_v"]
+    form = str(ctx.impl_of[i, l])
+    P = int(ctx.pwl_points)
+    chi, mu_var = ctx.state_vars["v"], ctx.mu_var
+    for j in sched["zero"]:
+        z = zeta_var(ctx, i, j + 1)
+        if z is not None:
+            z.UB = 0.0
+    for j in sched["rows"]:
+        z = zeta_var(ctx, i, j + 1)
+        if z is None:
+            continue
+        cj = sched["c"][j]
+        c1 = -cj / kappa                       # -b_j / 3 with c_j = kappa b_j / 3
+
+        def f(m):
+            return c2 * (tau - m) ** 2 + c1 * (tau - m)
+
+        def df(m):
+            return -2.0 * c2 * (tau - m) - c1
+
+        for k in range(T):
+            mu, v = mu_var[i, l, k], chi[i, l, k]
+            md.addConstr(mu <= tau - cj + (cj - c0) * (1 - z), name=f"zeta_side_{i}_{l}_{j}_{k}")
+            if form == "exact":
+                md.addQConstr(v <= c2 * (tau - mu) * (tau - mu) + c1 * (tau - mu)
+                              + big_m * (1 - z), name=f"zeta_rel_{i}_{l}_{j}_{k}")
+            elif form == "pwl" and P >= 2:
+                for p in range(P):
+                    mid = (p + 0.5) * tau / P
+                    md.addConstr(v <= f(mid) + df(mid) * (mu - mid)
+                                 + big_m * (2 - z - ctx.pwl_w[i, l, k, p]),
+                                 name=f"zeta_rel_{i}_{l}_{j}_{k}_{p}")
+            else:
+                mu_r = tau / 2.0 if form == "pwl" else float(ctx.tangent_ref[i, l]) * tau
+                md.addConstr(v <= f(mu_r) + df(mu_r) * (mu - mu_r) + big_m * (1 - z),
+                             name=f"zeta_rel_{i}_{l}_{j}_{k}")
+
+
 # ===========================================================================
 # General constraints and problem equations (model-agnostic)
 # ===========================================================================
 def add_assignment_rows(ctx: FleetModel) -> None:
-    """One activity per train and day, and every mission flown by its trains every day.
+    """One activity per vehicle and day, and every mission served by its vehicles every day.
 
     Eqs. a_one_activity and a_coverage; the depot counts as activity 0. Mission ``j`` is
-    flown by exactly ``d[j, k]`` trains on day ``k`` (spec, Assignment Constraints).
+    served by exactly ``d[j, k]`` vehicles on day ``k`` (spec, Assignment Constraints).
     """
     md, F, M, T = ctx.model, ctx.F, ctx.M, ctx.T
     x, d = ctx.x, ctx.d
@@ -1419,7 +1492,7 @@ def add_depot_rows(ctx: FleetModel) -> None:
     """A component is repaired or replaced only on a depot day, and not both.
 
     Eq. a_depot: ``x^m + x^r <= x[i, 0, k]``; a binary that is not built leaves the row, and
-    a cell with neither gets none. Several components of one train may be served on the
+    a cell with neither gets none. Several components of one vehicle may be served on the
     same day.
     """
     md = ctx.model
@@ -1433,7 +1506,7 @@ def add_depot_rows(ctx: FleetModel) -> None:
 
 
 def add_symmetry_rows(ctx: FleetModel) -> None:
-    """Order the trains of each class of identical trains by their depot days.
+    """Order the vehicles of each class of identical vehicles by their depot days.
 
     Eq. a_symmetry, spec "Symmetry-Breaking Rows": ``f_{i_a} >= f_{i_{a+1}}`` for the
     consecutive members of each class, with ``f_i = sum_k (T + 1 - k) x[i, 0, k]`` over the
@@ -1450,10 +1523,10 @@ def add_symmetry_rows(ctx: FleetModel) -> None:
 
 
 def add_damage_penalty_rows(ctx: FleetModel, penalty_type: str) -> None:
-    """Rows of the damage penalty ``u``, one per train and day; none if ``u`` is not built.
+    """Rows of the damage penalty ``u``, one per vehicle and day; none if ``u`` is not built.
 
     Eqs. a_u_inf and a_u_quad. The quadratic row is a rotated second-order cone
-    and needs no ``NonConvex``. On an operating day, train ``i`` has one row per
+    and needs no ``NonConvex``. On an operating day, vehicle ``i`` has one row per
     ``c = 1, ..., C_i``, ``C_i = max_l C_il``, that reads the copy ``((c - 1) mod C_il) + 1`` of
     each cell (spec, "Cycles of a Cell"); the row ``c = 1`` is the row of the other sections.
     """
@@ -1583,7 +1656,7 @@ def transitory_repair_cost(mu, g_mu, m, mu_0, anchor_mu_0, rho, ard1, H1: int) -
 def peak_damage(mu, penalty_type: str, mu_cycles=None, cycles=None, H1: int = 0) -> float:
     """The value of ``u`` recomputed from ``mu`` (Eq. c_u).
 
-    With ``mu_cycles`` ``(F, L, C_max, H2)`` and ``cycles`` ``(F, L)``, a train has one value per
+    With ``mu_cycles`` ``(F, L, C_max, H2)`` and ``cycles`` ``(F, L)``, a vehicle has one value per
     ``c = 1, ..., C_i`` on an operating day, reading the copy ``((c - 1) mod C_il) + 1`` of each
     cell (spec, "Cycles of a Cell"); ``mu`` holds the transitory days and cycle 1.
     """
