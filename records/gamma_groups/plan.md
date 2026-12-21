@@ -77,8 +77,8 @@ Searched 21 Dec 2026 (web search, four queries). Evidence basis per work:
 
 | Work | Basis | What it gives for the question |
 |---|---|---|
-| Diaconis, Perlman (1990), IMS LNMS 16, 147-166, doi:10.1214/lnms/1215457557 | **not read**: Project Euclid answered the PDF request with a bot block (Incapsula, 21 Dec 2026), as on 26 Oct 2026; not passed | unknown; as carried by Yu (2017, pp. 1-2) and Roosta-Khorasani, Szekely (2015, p. 3): weights of iid gamma units of one shape, majorisation |
-| Bock, Diaconis, Huffer, Perlman (1987), Canad. J. Statist. 15, 387-395 | **not read** (Wiley; a core.ac.uk copy answered 403, 21 Dec 2026) | as carried by Roosta-Khorasani, Szekely (2015, p. 3): Theorem 3, majorisation of weights of iid gamma units |
+| Diaconis, Perlman (1990), IMS LNMS 16, 147-166, doi:10.1214/lnms/1215457557 | **read in full** later on 21 Dec 2026 (Internet Archive copy of the Project Euclid chapter): `records/reading_gamma_tails.md` | iid gamma units of one shape, majorisation with equal sums; unique crossing in four cases (p. 149); no caps, no groups: no answer to item 7 |
+| Bock, Diaconis, Huffer, Perlman (1987), Canad. J. Statist. 15, 387-395 | article **not read** (Wiley, JSTOR: bot checks); its technical report (Stanford TR 379, 1986, three authors) **read in full** later on 21 Dec 2026: `records/reading_gamma_tails.md` | Theorem 5 of the report (p. 21): the cdf is concave in the weights where t ≥ (nα + 1) max θ_i, also across different sums; no answer to item 7, a possible tool (see the record) |
 | Szekely, Bakirov (2003); Roosta-Khorasani, Szekely, Ascher (2015); Yu (2017); Roosta-Khorasani, Szekely (2015); Janson (2018) | read in full on 26 Oct 2026; record `archive/merge-2026/analysis/gamma_literature.md` (used as the record states it, not re-read) | every extremal result is for weighted sums of iid gamma units of one shape, weights on the simplex or ordered by majorisation; none treats unequal shapes with a cap on the scales, and none treats several groups of caps |
 | Roosta-Khorasani, Szekely (2015), Theorem 4; Szekely, Bakirov (2003), proof of Theorem 4 | record `archive/merge-2026/analysis/gamma_unimodal.md` | unimodality of sums of independent gamma variables (used by thm:gamma_oneterm, step 3, so by F2) |
 | Strack, Westermann (2026), "Sharp tail bounds beyond twice the mean", arXiv:2608.06317 | **not read** (search snippet only) | Samuels-type problem: sup of P(S >= t) over independent nonnegative variables with prescribed means; its extremals are not gamma laws, so at most a weaker bound for our class |
@@ -86,7 +86,8 @@ Searched 21 Dec 2026 (web search, four queries). Evidence basis per work:
 Downloads: two attempts, both refused (the budget of two is used). Nothing downloaded into `literature/gamma/`.
 
 Verdict: no work read or found proves thm:gamma_oneterm or its extension to several groups of scale caps. The
-extension is our own. The gap: Diaconis and Perlman (1990), unreadable from this machine.
+extension is our own. Diaconis and Perlman (1990) and the report behind Bock et al. (1987) were read later on
+21 Dec 2026 and do not change this verdict (`records/reading_gamma_tails.md`).
 
 ## Numerical check
 
@@ -144,8 +145,9 @@ Face of the row: m = ((1 - th) A_1, th A_1 / w), th in [0, 1]; value max over th
   is a maximum over two variables; Proposition D builds G-group rows from such two-group certificates.
 - **A certified face test** (interval arithmetic or Lipschitz bounds on T_m(c)) would turn the offline
   computation into a proof for each instance.
-- **Diaconis and Perlman (1990)** could not be read (bot block); it should be checked for an equivalent result
-  when it can be retrieved on the ETH network.
+- **Diaconis and Perlman (1990)** read on 21 Dec 2026: no equivalent result (`records/reading_gamma_tails.md`).
+  A lead from the same record: Theorem 5 of the Bock-Diaconis-Huffer report (p. 21) makes the tail convex in the
+  weights where t ≥ (nα + 1) max θ_i, which could support a partial proof for large t.
 - **Proposal:** extract F2 (steps 3-4 of the proof of thm:gamma_oneterm) into a lemma of scoping.tex, so that
   thm:gamma_oneterm and Theorem A cite it; results.tex already states it as lem:gamma_omega_shape.
 - **Choice of the weights for the formulation** (for the user): w^1 with the face test, or a convex combination
