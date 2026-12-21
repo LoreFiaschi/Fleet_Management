@@ -1,0 +1,319 @@
+% Gamma cap with several rate groups.
+% Body text for scoping.tex, subsection "Gamma: a sharp cap on the mean" and its appendix.
+% Notation of scoping.tex: Q, \mathcal{G}(m), W(m,t), \omega_S, A_1(t,\varepsilon), w(A), t = \beta^*\tau.
+% Labels of scoping.tex used: def:gamma_class, lem:gamma_class, lem:gamma_rates, thm:gamma_oneterm,
+% lem:gamma_monotone, prop:gamma_safe, eq:gamma_cap; the proofs prf:thm:gamma_oneterm, prf:lem:gamma_rates.
+
+\paragraph{Several rate groups.}
+The sharp cap uses only the smallest rate~$\beta^*$.
+A component whose missions have larger rates has terms of smaller scale, and the sharp cap treats them as terms of scale~$1$.
+We now let the terms of a component form groups, each with its own cap on the scale.
+We first find the worst case of the class with groups.
+Then we derive which linear rows on the group means are safe.
+
+\begin{definition}[Class with groups of scale caps]\label{def:gamma_groups}
+Let $G \ge 1$ and $1 = \bar c_1 > \bar c_2 > \dots > \bar c_G \ge 0$.
+Let $\mathbf{m} = (m_1, \dots, m_G)$ with $m_g \ge 0$.
+The class $\mathcal{G}(\mathbf{m})$ holds the laws of the random variables
+\begin{equation}
+  S = \sum_{g=1}^{G} S_g, \qquad S_g = \delta_g + \sum_{i=1}^{n_g} c_{g,i}\, Y_{g,i},
+\end{equation}
+with all $Y_{g,i} \sim \mathrm{Ga}(a_{g,i}, 1)$ independent, $c_{g,i} \in (0, \bar c_g]$, $a_{g,i} > 0$, $\delta_g \ge 0$, $n_g \ge 0$, and $\mathbb{E} S_g = m_g$.
+\end{definition}
+\begin{itemize}
+  \item \textbf{The constant.} The constant of $S$ is $\sum_g \delta_g$. Scale~$0$ is at most every cap, so a known constant may be counted in any group. A group with $\bar c_g = 0$ has $n_g = 0$: it is the constant~$m_g$.
+  \item \textbf{One group.} For $G = 1$, $\mathcal{G}(m_1)$ is the class of Definition~\ref{def:gamma_class}. For every~$G$, $\mathcal{G}(\mathbf{m}) \subseteq \mathcal{G}\bigl(\sum_g m_g\bigr)$, because every scale is at most~$1$.
+\end{itemize}
+For $\sum_g m_g < t$, let $W(\mathbf{m}; t)$ be the supremum of $\Pr(S > t)$ over the random variables $S$ whose law is in $\mathcal{G}(\mathbf{m})$.
+
+For $c \in (0, 1]$, let $s_g = \min(c, \bar c_g)$ and let $S_c(\mathbf{m}) = \sum_g T_g$, with independent terms
+\begin{equation}
+  T_g = s_g\, \mathrm{Ga}(m_g/s_g, 1) \ \text{if } s_g m_g > 0, \qquad T_g = m_g \ \text{if } s_g = 0, \qquad T_g = 0 \ \text{if } m_g = 0.
+\end{equation}
+Its law is in $\mathcal{G}(\mathbf{m})$.
+Let $T_{\mathbf{m}}(c) = \Pr(S_c(\mathbf{m}) > t)$.
+For $c \in [\bar c_{j+1}, \bar c_j]$, with $\bar c_{G+1} = 0$ and $M_j = \sum_{g \le j} m_g$,
+\begin{equation}
+  S_c(\mathbf{m}) = c\, \mathrm{Ga}(M_j/c, 1) + \sum_{g > j} T_g:
+\end{equation}
+the groups with a cap of at least~$c$ merge into one term at scale~$c$, and every other group keeps its own cap.
+
+\begin{lemma}[Shape of the first-order rate]\label{lem:gamma_omega_shape}
+Let the law of~$S$ be in $\mathcal{G}(m)$, $m < t$, with at least one term.
+Let $\gamma = 1/c$.
+\begin{enumerate}[label=(\alph*)]
+  \item For every $v \in \mathbb{R}$, $\omega_S - v$ has at most two zeros in $\gamma \in (0, \infty)$, counted with multiplicity.
+  \item $\omega_S$ is quasi-concave in $c \in [0, \infty)$.
+  \item For every $c_0 > 0$, $\omega_S$ has exactly one maximiser on $[0, c_0]$.
+\end{enumerate}
+\end{lemma}
+\begin{proof}
+Steps~3 and~4 of the proof of Theorem~\ref{thm:gamma_oneterm} use only that the law of~$S^*$ is in $\mathcal{G}(m)$ with a term.
+They give (a), and quasi-concavity in $\gamma \in (0, \infty)$ with the limit $\omega_S(\infty) = f_S(t)$ (step~3); this is (b), because $c \mapsto 1/c$ is monotone.
+Step~4 gives (c) for $c_0 = 1$; its argument, two maximisers make $\omega_S$ constant between them, holds for every~$c_0$.
+\end{proof}
+
+\begin{theorem}[Worst case with several groups]\label{thm:gamma_groups}
+Let $0 < \sum_g m_g < t$, and $m_h > 0$ for some~$h$ with $\bar c_h > 0$.
+Then
+\begin{equation}
+  W(\mathbf{m}; t) = \max_{c \in (0, 1]} T_{\mathbf{m}}(c).
+\end{equation}
+\end{theorem}
+For $G = 1$ this is Theorem~\ref{thm:gamma_oneterm}.
+
+\begin{proof}[Proof of Theorem~\ref{thm:gamma_groups}]
+Let $N \ge 3$, and let $\mathcal{G}_N(\mathbf{m})$ be the elements with at most $N$ atoms in each group, the constant $\delta_g$ read as an atom at scale~$0$.
+Atoms of one group at one scale merge, so the atoms of a group have distinct scales.
+\begin{enumerate}
+  \item \emph{A maximiser exists.} As in step~1 of the proof of Theorem~\ref{thm:gamma_oneterm}, with the atoms of group~$g$ in the compact set
+    \begin{equation}
+      \Bigl\{(m_{g,i}, c_{g,i})_{i \le N} : m_{g,i} \ge 0,\ \textstyle\sum_i m_{g,i} = m_g,\ c_{g,i} \in [0, \bar c_g]\Bigr\},
+    \end{equation}
+    $\Pr(S > t)$ attains its maximum on $\mathcal{G}_N(\mathbf{m})$ at some~$S^*$.
+    Since
+    \begin{equation}
+      \Pr\Bigl(\textstyle\sum_g m_g > t\Bigr) = 0 < T_{\mathbf{m}}(1),
+    \end{equation}
+    $S^*$ has at least one term.
+    Every element has finitely many atoms, so
+    \begin{equation}
+      W(\mathbf{m}; t) = \sup_N \max_{\mathcal{G}_N(\mathbf{m})} \Pr(S > t).
+    \end{equation}
+  \item \emph{First-order conditions in each group.} Write $\omega = \omega_{S^*}$.
+    The law of $S^*$ is in $\mathcal{G}(\sum_g m_g)$, so Lemma~\ref{lem:gamma_rates} applies.
+    Moving mean between two atoms of group~$g$, or the scale of an atom of group~$g$ within $[0, \bar c_g]$, keeps the law in $\mathcal{G}_N(\mathbf{m})$.
+    So, for every~$g$ with $m_g > 0$:
+    \begin{enumerate}[label=(\roman*)]
+      \item $\omega$ takes one value $\omega_g$ at every atom of group~$g$ with positive mean;
+      \item at an atom of group~$g$ with scale in $(0, \bar c_g)$, $\partial\omega/\partial c = 0$.
+    \end{enumerate}
+  \item \emph{One atom per group.} By (i), (ii) and Lemma~\ref{lem:gamma_omega_shape}(a), an atom of group~$g$ with scale in $(0, \bar c_g)$ is a zero of $\omega - \omega_g$ of multiplicity at least~$2$, an atom at $\bar c_g$ a zero of multiplicity at least~$1$, and the constant atom lies at $\gamma = \infty$.
+    So group~$g$ has at most two atoms of positive mean.
+    As $N \ge 3$, a new atom can be opened in group~$g$ at every $c \in [0, \bar c_g]$, so
+    \begin{enumerate}[label=(\roman*), start=3]
+      \item $\omega(c) \le \omega_g$ for every $c \in [0, \bar c_g]$.
+    \end{enumerate}
+    By (i) and (iii), every atom of group~$g$ with positive mean maximises $\omega$ on $[0, \bar c_g]$.
+    By Lemma~\ref{lem:gamma_omega_shape}(c), this maximiser is one point~$s_g$, with $s_g = 0$ if $\bar c_g = 0$.
+    So group~$g$ is the single atom $(m_g, s_g)$.
+  \item \emph{The caps cut one scale.} Let $s^\circ$ be the maximiser of $\omega$ on $[0, 1]$ (Lemma~\ref{lem:gamma_omega_shape}(c)).
+    Then $s_g = \min(\bar c_g, s^\circ)$:
+    \begin{itemize}
+      \item if $s^\circ \le \bar c_g$, then $s^\circ \in [0, \bar c_g]$ and $\omega(s^\circ) = \max_{[0,1]} \omega \ge \max_{[0, \bar c_g]} \omega$;
+      \item if $s^\circ > \bar c_g$, then every $c \in [0, \bar c_g]$ has $c \le \bar c_g < s^\circ$, and by Lemma~\ref{lem:gamma_omega_shape}(b)
+        \begin{equation}
+          \omega(\bar c_g) \ge \min\bigl(\omega(c), \omega(s^\circ)\bigr) = \omega(c).
+        \end{equation}
+    \end{itemize}
+    If $s^\circ = 0$, every $s_g = 0$ and $S^*$ is the constant $\sum_g m_g$, against step~1.
+    So $s^\circ \in (0, 1]$ and $S^* = S_{s^\circ}(\mathbf{m})$.
+\end{enumerate}
+The law of $S_c(\mathbf{m})$ is in $\mathcal{G}_1(\mathbf{m}) \subseteq \mathcal{G}_N(\mathbf{m})$, so
+\begin{equation}
+  \max_{\mathcal{G}_N(\mathbf{m})} \Pr(S > t) = T_{\mathbf{m}}(s^\circ) \le \sup_{c \in (0,1]} T_{\mathbf{m}}(c) \le \max_{\mathcal{G}_N(\mathbf{m})} \Pr(S > t)
+\end{equation}
+for every $N \ge 3$.
+Therefore the supremum over~$c$ is attained, and $W(\mathbf{m}; t) = \max_{c \in (0,1]} T_{\mathbf{m}}(c)$ by step~1.
+\end{proof}
+
+Facts that follow from Definition~\ref{def:gamma_groups} and Theorem~\ref{thm:gamma_groups}:
+\begin{itemize}
+  \item \textbf{Monotone.} $W(\mathbf{m}; t)$ is non-decreasing in each~$m_g$, by the argument of Lemma~\ref{lem:gamma_monotone} with the constant added to group~$g$.
+  \item \textbf{Moving mean to a larger cap.} Moving mean from group~$g$ to a group $h < g$ enlarges the class, so it does not lower~$W$. In particular $W(\mathbf{m}; t) \le W\bigl(\sum_g m_g, t\bigr)$: the sharp cap is safe for the groups.
+  \item \textbf{One group alone.} With $s = \bar c_g u$,
+    \begin{equation}
+      Q(A/s, t/s) = Q\bigl((A/\bar c_g)/u,\ (t/\bar c_g)/u\bigr),
+    \end{equation}
+    so the cap of group~$g$ alone is
+    \begin{equation}
+      A^{(g)} = \bar c_g\, A_1(t/\bar c_g, \varepsilon) \quad \text{for } \bar c_g > 0,
+    \end{equation}
+    the sharp cap computed with the rate of the group.
+    For $\bar c_g = 0$ every mean below~$t$ is safe.
+\end{itemize}
+
+\begin{lemma}[True states belong to the class with groups]\label{lem:gamma_groups_class}
+Assign every Gamma term of a component, of rate~$\beta$, to a group~$g$ with $\beta^*/\beta \le \bar c_g$, and every known constant to any group.
+Let $\mu^{(g)}_k$ be the mean of the part of~$D_k$ that comes from group~$g$, and $\boldsymbol{\mu}_k = (\mu^{(1)}_k, \dots, \mu^{(G)}_k)$.
+On every day~$k$, under either repair law, the law of $\beta^* D_k$ is in $\mathcal{G}(\beta^* \boldsymbol{\mu}_k)$.
+\end{lemma}
+\begin{proof}
+By the proof of Lemma~\ref{lem:gamma_class},
+\begin{equation}
+  \beta^* D_k = \beta^*\delta + \sum_t (w_t\beta^*/\beta_t)\, Y_t,
+\end{equation}
+with $Y_t \sim \mathrm{Ga}(a_t, 1)$ independent and $w_t \in [0,1]$.
+A term of group~$g$ has the scale
+\begin{equation}
+  w_t\beta^*/\beta_t \le \beta^*/\beta_t \le \bar c_g.
+\end{equation}
+Therefore the terms and constants of group~$g$ form an~$S_g$ of Definition~\ref{def:gamma_groups} with $\mathbb{E} S_g = \beta^*\mu^{(g)}_k$.
+\end{proof}
+
+\paragraph{Linear rows on the group means.}
+Let $\varepsilon < 1/2$ and $A_1 = A_1(t, \varepsilon)$.
+For $\mathbf{w} \in (0, 1]^G$ with $w_1 = 1$, the row
+\begin{equation}\label{eq:gamma_groups_row}
+  \sum_g w_g\, m_g \le A_1
+\end{equation}
+is \emph{safe} if every $\mathbf{m} \ge 0$ that satisfies it has $\sum_g m_g < t$ and $W(\mathbf{m}; t) \le \varepsilon$.
+With $w_g = 1$ for every~$g$ it is the sharp cap, which is safe.
+Every row~\eqref{eq:gamma_groups_row} with $\mathbf{w} \le 1$ allows every mean vector that the sharp cap allows.
+The weight $w_1 = 1$ and the bound~$A_1$ are forced: the point $A_1 e_1$ has $W = w(A_1) = \varepsilon$.
+
+For every~$g$ with $\bar c_g > 0$, let $c^*_g \in (0, \bar c_g]$ attain
+\begin{equation}
+  W(A^{(g)} e_g; t) = \max_{s \in (0, \bar c_g]} Q\bigl(A^{(g)}/s,\ t/s\bigr),
+\end{equation}
+let $S^g = c^*_g\, \mathrm{Ga}(A^{(g)}/c^*_g, 1)$, and let $\omega^g = \omega_{S^g}$.
+For $g = 1$: $A^{(1)} = A_1$, and we write $c^* = c^*_1$.
+
+\begin{proposition}[Lower bounds on the weights]\label{prop:gamma_weights_lower}
+Let the row~\eqref{eq:gamma_groups_row} be safe.
+\begin{enumerate}[label=(\alph*)]
+  \item \emph{Vertex bound.} For every~$g$: $w_g \ge A_1/A^{(g)}$ if $\bar c_g > 0$, and $w_g > A_1/t$ if $\bar c_g = 0$.
+  \item \emph{Tangent bound.} For every~$g$ with $\bar c_g > 0$ and $w_g = A_1/A^{(g)}$, and every $h \ne g$:
+    \begin{equation}
+      w_h \ge w_g \max_{s \in [0, \bar c_h]} \frac{\omega^g(s)}{\omega^g(c^*_g)}.
+    \end{equation}
+\end{enumerate}
+For $g = 1$ the condition $w_1 = A_1/A^{(1)}$ holds.
+The bounds of (a), and of (b) with $g = 1$, lie in $(0, 1]$, and they equal~$1$ for every~$h$ with $\bar c_h \ge c^*$.
+\end{proposition}
+\begin{proof}[Proof of Proposition~\ref{prop:gamma_weights_lower}]
+(a) The point $\mathbf{m} = (A_1/w_g)\, e_g$ satisfies the row, so $A_1/w_g < t$.
+For $\bar c_g > 0$, Theorem~\ref{thm:gamma_groups} with one non-zero mean and the scale invariance above give
+\begin{equation}
+  \varepsilon \ge W(\mathbf{m}; t) = \max_{u \in (0,1]} Q\bigl((A_1/(w_g\bar c_g))/u,\ (t/\bar c_g)/u\bigr),
+\end{equation}
+and $A_1/(w_g\bar c_g) < t/\bar c_g$; so $A_1/(w_g \bar c_g) \le A_1(t/\bar c_g, \varepsilon)$ by the definition of the sharp cap.
+
+(b) Let $s \in [0, \bar c_h]$, $\rho = w_h/w_g$ and, for $\delta \in (0, A^{(g)}/\rho)$,
+\begin{equation}
+  \mathbf{m}(\delta) = (A^{(g)} - \rho\delta)\, e_g + \delta\, e_h.
+\end{equation}
+Since $w_g A^{(g)} = A_1$, $\mathbf{m}(\delta)$ satisfies the row with equality.
+The law of
+\begin{equation}
+  S(\delta) = c^*_g\, \mathrm{Ga}\bigl((A^{(g)} - \rho\delta)/c^*_g, 1\bigr) + s\, \mathrm{Ga}(\delta/s, 1)
+\end{equation}
+(the second term is the constant~$\delta$ if $s = 0$) is in $\mathcal{G}(\mathbf{m}(\delta))$, and $S(0) = S^g$.
+By Lemma~\ref{lem:gamma_rates}(a), whose rate is linear in the change of the drift and of the L\'evy density,
+\begin{equation}
+  \frac{\mathrm{d}}{\mathrm{d}\delta} \Pr\bigl(S(\delta) > t\bigr)\Big|_{\delta = 0^+} = \omega^g(s) - \rho\,\omega^g(c^*_g).
+\end{equation}
+The function $w$ at the threshold $t/\bar c_g$ is continuous, and $A_1(t/\bar c_g, \varepsilon)$ is the largest mean at which it is at most~$\varepsilon$, so
+\begin{equation}
+  \Pr(S^g > t) = W(A^{(g)} e_g; t) = \varepsilon.
+\end{equation}
+Safety gives $\Pr(S(\delta) > t) \le W(\mathbf{m}(\delta); t) \le \varepsilon$ for $\delta > 0$.
+So the rate is at most~$0$, that is $w_h \ge w_g\, \omega^g(s)/\omega^g(c^*_g)$.
+
+The bounds are positive, because $A_1 > 0$ and $\omega^1 > 0$ on $[0, 1]$.
+By the move of mean to a larger cap, $W(A_1 e_h; t) \le W(A_1, t) = \varepsilon$, so $A^{(h)} \ge A_1$.
+The law of $S^1$ maximises $\Pr(S > t)$ over $\mathcal{G}_N(A_1)$ for $N \ge 3$, so condition~(iii) in step~2 of the proof of Theorem~\ref{thm:gamma_oneterm} gives
+\begin{equation}
+  \omega^1(c^*) = \max_{[0,1]} \omega^1.
+\end{equation}
+So the bound of (b) with $g = 1$ is at most~$1$, and it equals~$1$ if $\bar c_h \ge c^*$.
+If $\bar c_h \ge c^*$, then for every $A \in (A_1, t)$
+\begin{equation}
+  W(A e_h; t) \ge Q(A/c^*, t/c^*) > Q(A_1/c^*, t/c^*) = \varepsilon,
+\end{equation}
+because $c^* \in (0, \bar c_h]$ and $Q$ increases in its first argument; so $A^{(h)} = A_1$ and the vertex bound is~$1$.
+\end{proof}
+Let $w^0_h$ be the larger of the bound of~(a) and the bound of~(b) with $g = 1$.
+Every safe row has $\mathbf{w} \ge \mathbf{w}^0$.
+A group whose cap is at least~$c^*$ gains nothing: its weight is~$1$.
+
+\begin{proposition}[Exact test of a row]\label{prop:gamma_weights_test}
+The row~\eqref{eq:gamma_groups_row} is safe if and only if
+\begin{enumerate}[label=(\roman*)]
+  \item $A_1/w_g < t$ for every~$g$, and
+  \item $T_{\mathbf{m}}(c) \le \varepsilon$ for every $c \in (0, 1]$ and every $\mathbf{m} \ge 0$ with $\sum_g w_g m_g = A_1$.
+\end{enumerate}
+\end{proposition}
+\begin{proof}[Proof of Proposition~\ref{prop:gamma_weights_test}]
+\emph{Only if.} The vertices $(A_1/w_g)\, e_g$ satisfy the row, which gives~(i). The law of $S_c(\mathbf{m})$ is in $\mathcal{G}(\mathbf{m})$, so $T_{\mathbf{m}}(c) \le W(\mathbf{m}; t) \le \varepsilon$, which gives~(ii).
+
+\emph{If.} Let $\mathbf{m} \ge 0$ satisfy the row, and
+\begin{equation}
+  \mathbf{m}' = \mathbf{m} + \Bigl(A_1 - \sum_g w_g m_g\Bigr) e_1.
+\end{equation}
+Then $\sum_g w_g m'_g = A_1$, and by~(i)
+\begin{equation}
+  \sum_g m_g \le \sum_g m'_g \le \frac{\sum_g w_g m'_g}{\min_g w_g} = \frac{A_1}{\min_g w_g} < t.
+\end{equation}
+If all the mean of~$\mathbf{m}'$ lies in groups of cap~$0$, the element is the constant $\sum_g m'_g < t$ and $W(\mathbf{m}'; t) = 0$.
+Otherwise, by monotonicity in each mean, Theorem~\ref{thm:gamma_groups} and~(ii),
+\begin{equation}
+  W(\mathbf{m}; t) \le W(\mathbf{m}'; t) = \max_{c \in (0,1]} T_{\mathbf{m}'}(c) \le \varepsilon.
+\end{equation}
+Therefore the row is safe.
+\end{proof}
+
+\begin{proposition}[Safe rows from safe rows]\label{prop:gamma_weights_build}
+Let the rows with weights $\mathbf{w}$ and $\mathbf{w}'$ be safe.
+\begin{enumerate}[label=(\alph*)]
+  \item Every $\mathbf{w}'' \in (0,1]^G$ with $w''_1 = 1$ and $\mathbf{w}'' \ge \mathbf{w}$ gives a safe row.
+  \item For every $\alpha \in [0, 1]$, $\alpha\mathbf{w} + (1-\alpha)\mathbf{w}'$ gives a safe row.
+  \item Let $k \in \{1, \dots, G-1\}$ and $v \in (0, 1]$, and let the row $m_1 + v\, m_2 \le A_1$ be safe for the two groups of caps $(1, \bar c_{k+1})$.
+    Then the row with $w_g = 1$ for $g \le k$ and $w_g = v$ for $g > k$ is safe.
+\end{enumerate}
+\end{proposition}
+\begin{proof}[Proof of Proposition~\ref{prop:gamma_weights_build}]
+(a) A vector $\mathbf{m} \ge 0$ that satisfies the row of~$\mathbf{w}''$ satisfies the row of~$\mathbf{w}$:
+\begin{equation}
+  \sum_g w_g m_g \le \sum_g w''_g m_g \le A_1.
+\end{equation}
+
+(b) Let $\mathbf{m} \ge 0$ satisfy the row of $\alpha\mathbf{w} + (1-\alpha)\mathbf{w}'$. Then
+\begin{equation}
+  \min\Bigl(\sum_g w_g m_g,\ \sum_g w'_g m_g\Bigr) \le \alpha \sum_g w_g m_g + (1-\alpha) \sum_g w'_g m_g \le A_1,
+\end{equation}
+so $\mathbf{m}$ satisfies one of the two safe rows.
+
+(c) Let $\mathbf{m} \ge 0$ satisfy the row, and let $\mathbf{m}' = \bigl(\sum_{g \le k} m_g,\ \sum_{g > k} m_g\bigr)$.
+Then
+\begin{equation}
+  m'_1 + v\, m'_2 = \sum_g w_g m_g \le A_1,
+\end{equation}
+so $\sum_g m_g = m'_1 + m'_2 < t$, and $W \le \varepsilon$ at~$\mathbf{m}'$ for the caps $(1, \bar c_{k+1})$.
+Moving the mean of every group $g \le k$ to group~$1$, and of every group $g > k$ to group~$k+1$, moves mean to a larger cap, so it does not lower~$W$.
+The result is the class of the two groups of caps $(1, \bar c_{k+1})$ with means~$\mathbf{m}'$.
+Therefore $W(\mathbf{m}; t) \le \varepsilon$.
+\end{proof}
+So a safe row for $G$ groups follows from safe rows for two groups, one for each cap $\bar c_2, \dots, \bar c_G$, and from their convex combinations.
+For two groups, the test of Proposition~\ref{prop:gamma_weights_test} is a maximum over two variables: the position on the face and the scale~$c$.
+
+\begin{proposition}[A safe row is safe for the schedules]\label{prop:gamma_groups_safe}
+Let the row~\eqref{eq:gamma_groups_row} be safe, and let the tracked value $\nu_k$ satisfy
+\begin{equation}
+  \beta^*\nu_k \le A_1(\beta^*\tau, \varepsilon) \quad\text{and}\quad \nu_k \ge \sum_g w_g\, \mu^{(g)}_k.
+\end{equation}
+Then $\Pr(D_k > \tau) \le \varepsilon$.
+\end{proposition}
+\begin{proof}[Proof of Proposition~\ref{prop:gamma_groups_safe}]
+Let $\mathbf{m} = \beta^* \boldsymbol{\mu}_k$.
+Then
+\begin{equation}
+  \sum_g w_g m_g \le \beta^*\nu_k \le A_1,
+\end{equation}
+so, by Lemma~\ref{lem:gamma_groups_class} and the safety of the row,
+\begin{equation}
+  \Pr(D_k > \tau) = \Pr(\beta^* D_k > t) \le W(\mathbf{m}; t) \le \varepsilon. \qedhere
+\end{equation}
+\end{proof}
+The tracked value $\nu_k$ has the day map of the tracked mean, with the mean of each mission of group~$g$ multiplied by~$w_g$: one tracked state and one row per cell and day, as for the sharp cap.
+
+\begin{remark}[Open: the best weights]\label{rem:gamma_weights_open}
+Every safe row has $\mathbf{w} \ge \mathbf{w}^0$ (Proposition~\ref{prop:gamma_weights_lower}).
+\begin{itemize}
+  \item \textbf{Two groups.} On $84$ grid cases ($\varepsilon$ from $0.001$ to $0.1$, $t$ from $0.1$ to $10$, $\bar c_2$ from $0.06$ to $0.6$), the row with $\mathbf{w}^0$ passes the test of Proposition~\ref{prop:gamma_weights_test}: the largest value of~$W$ on the face is~$\varepsilon$, at a vertex. The tangent bound binds for large~$t$, the vertex bound for small~$t$.
+  \item \textbf{Three groups.} The row with $\mathbf{w}^0$ can fail. With $\varepsilon = 0.01$, $t = 1$ and caps $(1, 0.3, 0)$, $\mathbf{w}^0 = (1, 0.288, 0.0689)$, and the point $\mathbf{m} = (0, 0.0758, 0.3168)$ of the face has $W = 1.233\,\varepsilon$ (Monte Carlo: $1.236\,\varepsilon \pm 0.004\,\varepsilon$). The vertex of group~$2$ binds there, and the tangent bound~(b) at that vertex asks $w_3 \ge 0.096$.
+  \item \textbf{Raised weights.} Let $\mathbf{w}^1$ be $\mathbf{w}^0$ raised, group by group, until~(b) holds at every binding vertex. On $6$ grid cases with three groups, the row with $\mathbf{w}^1$ passes the test.
+\end{itemize}
+Open: a proof that $\mathbf{w}^0$ is safe for two groups, and that $\mathbf{w}^1$ is safe for more groups.
+Until then, the weights are computed offline and certified by the test of Proposition~\ref{prop:gamma_weights_test}, or built by Proposition~\ref{prop:gamma_weights_build} from certified rows of two groups.
+\end{remark}

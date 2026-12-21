@@ -1,0 +1,275 @@
+{
+  "paper": {
+    "title": "Gamma Cap with Several Rate Groups",
+    "authors": "Fleet\\_Management project",
+    "pages": 6,
+    "scope": "Definition of the class with groups, Theorem worst case, Propositions on the weights and on safe schedules (abstract cores T1 to T7)"
+  },
+  "lean_file_name": "PaperFormalization.lean",
+  "report_name": "gamma_groups_lean_audit",
+  "conclusion": {
+    "headline": "The substance of all results in the paper survives intact with minimal changes.",
+    "body": "We formalized the class with groups of scale caps, Theorem \\texttt{thm\\_gamma\\_groups}, and Propositions \\texttt{prop:gamma\\_weights\\_lower}, \\texttt{\\_test}, \\texttt{\\_build} and \\texttt{prop:gamma\\_groups\\_safe}. Lean checked the abstract cores: the choice of one scale under a cap, the count of one atom per group, the bookkeeping of suprema in the theorem, the vertex bound, the tangent bound, the exact test of a row, the rules that build safe rows, and the safety of a schedule. Each core holds as printed, with non-vacuity witnesses, including a concrete instance with two groups for the theorem. No result was refuted, and no step of a proof failed. We found two points in the text. The domain of $\\omega_S$ in the scoping document is $(0,1]$, but the shape lemma uses $[0,\\infty)$. The tangent bound needs $\\omega^g(c^*_g)>0$ for $g\\ne 1$, and the paper states it only for $g=1$. Each has a one-line fix. The proofs use four groups of analytic facts as explicit hypotheses, because Mathlib lacks them: the rate formula and the first-order conditions, the shape of the rate, the existence of a maximiser with the tail values, and the class inclusions with the monotonicity of $W$. Lean settled neither these four groups nor their negation. The facts cite the paper's own lemmas and the unimodality of sums of Gamma variables of Yamazato (1978), which we did not check against the source. The class of laws is modelled by its atoms, and the tail and the rate are abstract functions with these properties. An independent check of the translation compared the statements with the paper and found six differences. One changed the truth of a statement: the monotonicity of $W$ was assumed without the condition $\\sum_g m_g<t$ where $W$ is defined. It is corrected. The others are generalizations, now stated in the docstrings. Lean found no shorter proof."
+  },
+  "fixes_intro": "No finding changes a result. Findings 3 and 6 add one sentence or one symbol; Lean proves the results with the added assumptions. Findings 1, 2, 4 and 5 are open: each is an analytic fact that the paper proves from cited results and that Mathlib does not contain. \\par\\smallskip\\textbf{Claims of the paper that are not formalized.} The scope is the abstract cores. These claims have no Lean statement:\\begin{itemize}\\item the bound $0<A_1/t<1$ for a group with cap $0$ (only $A_1/t<w_g$ is proved);\\item the case $g=1$ of the tangent bound ($w_1=A_1/A^{(1)}$): the theorem is not instantiated at $g=1$;\\item $\\mathbf w\\ge\\mathbf w^0$ for every safe row, and the weight $1$ for a group with cap at least $c^*$;\\item that a convex combination, or a raised weight vector, is again in $(0,1]^G$ with $w_1=1$ (trivial);\\item $\\mathcal G(\\mathbf m)\\subseteq\\mathcal G(\\sum_g m_g)$ and the reduction to Theorem \\texttt{thm:gamma\\_oneterm} for $G=1$ (used only as hypotheses);\\item the merged form $S_c(\\mathbf m)=c\\,\\mathrm{Ga}(M_j/c,1)+\\sum_{g>j}T_g$ (not used in the proofs);\\item the facts after the theorem: moving mean to a larger cap (only as hypotheses), and that for $\\bar c_g=0$ every mean below $t$ is safe;\\item the sharp cap with $w_g=1$ is safe, every row with $\\mathbf w\\le1$ allows what the sharp cap allows, and $w_1=1$ and $A_1$ are forced;\\item the consequence for $G$ groups from two-group rows, and the numerical claims of the open remark (84 grid cases, the three-group counterexample, 6 grid cases);\\item Lemma \\texttt{lem:gamma\\_groups\\_class} (entered only as a hypothesis in the safety proposition);\\item the analytic facts of the open items above.\\end{itemize}",
+  "findings": [
+    {
+      "title": "Rate Formula and First-Order Conditions (Lemma lem:gamma\\_rates)",
+      "location": "Lemma \\texttt{lem:gamma\\_rates}; step 2 of the proof of Theorem \\texttt{thm:gamma\\_groups}; proof of the tangent bound (Proposition on lower bounds, part (b))",
+      "table_issue": "Not settled. The cores use the rate of $\\Pr(S>t)$ when mean moves between atoms as a hypothesis. Mathlib has no Levy--Khintchine form and no rate formula.",
+      "table_fix": "None needed. Lean proved the cores conditional on the rate.",
+      "issue": "Lemma \\texttt{lem:gamma\\_rates} gives the rate at which $\\Pr(S>t)$ changes when mean moves between atoms. Step 2 and the tangent bound use it. Mathlib has the Gamma law (\\texttt{gammaMeasure}) but no infinitely divisible laws and no incomplete gamma function. We take the consequences as hypotheses: \\begin{paperquote}``$\\omega$ takes one value $\\omega_g$ at every atom of group $g$ with positive mean; at an atom of group $g$ with scale in $(0,\\bar c_g)$, $\\partial\\omega/\\partial c = 0$.''\\end{paperquote}",
+      "lean": [
+        {
+          "name": "GroupFacts",
+          "text": "the fields \\texttt{foc\\_move} and \\texttt{foc\\_scale} state these conditions at a maximiser; each quotes the lemma."
+        },
+        {
+          "name": "tangent_nonpos",
+          "text": "proves that a function equal to $\\varepsilon$ at $0$, at most $\\varepsilon$ nearby, has a non-positive right derivative at $0$."
+        },
+        {
+          "name": "prop_weights_lower_b",
+          "text": "proves the tangent bound, given the derivative of $\\Pr(S(\\delta)>t)$ as a hypothesis."
+        }
+      ],
+      "fix": {
+        "status": "open",
+        "title": "Rate Formula and First-Order Conditions",
+        "lean": [
+          {
+            "name": "tangent_nonpos",
+            "text": "and \\leanname{prop\\_weights\\_lower\\_b}: the core of the argument holds once the rate formula is given"
+          },
+          {
+            "name": "witness_prop_weights_lower_b",
+            "text": "shows that the hypotheses of the tangent bound are consistent."
+          }
+        ],
+        "location": "Lemma \\texttt{lem:gamma\\_rates} and its proof in the appendix of the scoping document.",
+        "tried": "We searched Mathlib for infinitely divisible laws, the Levy--Khintchine form and the incomplete gamma function; none exists. We proved the cores that use the rate formula."
+      }
+    },
+    {
+      "title": "Shape of the Rate (Lemma lem:gamma\\_omega\\_shape)",
+      "location": "Lemma \\texttt{lem:gamma\\_omega\\_shape} (a), (b), (c); steps 3 and 4 of the proof of Theorem \\texttt{thm:gamma\\_groups}",
+      "table_issue": "Not settled. The count of zeros, the quasi-concavity and the unique maximiser of $\\omega_S$ are hypotheses. Mathlib has no unimodality of sums of Gamma variables and no sign-change rule for Laplace transforms.",
+      "table_fix": "None needed. Lean proved steps 3 and 4 conditional on the lemma.",
+      "issue": "The lemma says that $\\omega_S-v$ has at most two zeros, that $\\omega_S$ is quasi-concave, and that $\\omega_S$ has exactly one maximiser on every $[0,c_0]$. Its proof uses the unimodality of sums of independent Gamma variables and a sign-change count for Laplace transforms. Mathlib has the Descartes rule for polynomials only. We take the three parts as hypotheses.",
+      "lean": [
+        {
+          "name": "GroupFacts",
+          "text": "the fields \\texttt{shape\\_a}, \\texttt{shape\\_b}, \\texttt{shape\\_c} state the three parts."
+        },
+        {
+          "name": "one_atom_of_multiplicity",
+          "text": "proves that at most one atom of positive scale remains, if the multiplicities sum to at most $2$."
+        },
+        {
+          "name": "argmax_under_cap",
+          "text": "proves that $\\min(\\bar c_g,s^\\circ)$ is the unique maximiser of $\\omega$ on $[0,\\bar c_g]$."
+        },
+        {
+          "name": "maximiser_eq_merged",
+          "text": "proves that a maximiser with a term is the merged element at $s^\\circ\\in(0,1]$."
+        }
+      ],
+      "fix": {
+        "status": "open",
+        "title": "Shape of the Rate",
+        "lean": [
+          {
+            "names": [
+              "one_atom_of_multiplicity",
+              "argmax_under_cap",
+              "maximiser_eq_merged"
+            ],
+            "text": "hold as printed once the lemma is given"
+          },
+          {
+            "names": [
+              "witness_argmax_under_cap",
+              "witness_one_atom_of_multiplicity",
+              "witness_thm_gamma_groups"
+            ],
+            "text": "show that the hypotheses are consistent."
+          }
+        ],
+        "location": "Lemma \\texttt{lem:gamma\\_omega\\_shape} and the cited result of Yamazato (1978).",
+        "tried": "We searched Mathlib for unimodality of sums of Gamma variables, self-decomposable laws and sign changes of Laplace transforms; none exists. The identity theorem for analytic functions exists, but the lemma needs more."
+      }
+    },
+    {
+      "title": "Domain of the Rate $\\omega_S$ (Scoping Document, Lemma lem:gamma\\_rates)",
+      "location": "Lemma \\texttt{lem:gamma\\_rates} (scoping document) and Lemma \\texttt{lem:gamma\\_omega\\_shape}(b)",
+      "table_issue": "The scoping document defines $\\omega_S(c)$ for $c\\in(0,1]$. The shape lemma uses $c\\in[0,\\infty)$. Lean takes $[0,\\infty)$.",
+      "table_fix": "Replace $(0,1]$ by $(0,\\infty)$ in the definition of $\\omega_S$.",
+      "issue": "The scoping document defines \\begin{paperquote}``For $c \\in (0, 1]$ let $\\omega_S(c) = \\frac{1}{c}\\int_0^\\infty \\Pr(t - y < S \\le t)\\,\\frac{e^{-y/c}}{y}\\,\\mathrm{d}y$, $\\omega_S(0) = f_S(t)$.''\\end{paperquote} Lemma \\texttt{lem:gamma\\_omega\\_shape}(b) states quasi-concavity in $c\\in[0,\\infty)$, and part (c) uses $[0,c_0]$ for every $c_0>0$. The formula makes sense for every $c>0$, but the text does not say so.",
+      "lean": [
+        {
+          "name": "GroupFacts",
+          "text": "the field \\texttt{shape\\_b} states quasi-concavity of $\\omega$ on $[0,\\infty)$, and \\texttt{shape\\_c} uses every $[0,c_0]$."
+        }
+      ],
+      "fix": {
+        "status": "fixed",
+        "title": "Defining $\\omega_S$ on $(0,\\infty)$",
+        "lean": [
+          {
+            "name": "GroupFacts",
+            "text": "already uses the corrected domain $[0,\\infty)$ in \\texttt{shape\\_b}; the results that use it, \\leanname{argmax\\_under\\_cap} and \\leanname{thm\\_gamma\\_groups}, are proved with it."
+          }
+        ],
+        "location": "Scoping document, Lemma \\texttt{lem:gamma\\_rates}, definition of $\\omega_S$ (near line 3670).",
+        "current_text": "For $c \\in (0, 1]$ let",
+        "replacement_label": "Minimal Replacement",
+        "replacements": [
+          {
+            "label": "",
+            "text": "For $c \\in (0, \\infty)$ let"
+          }
+        ],
+        "note": "The value $\\omega_S(0)=f_S(t)$ is unchanged. Lean does not prove that the formula is well defined for $c>1$; this is analytic."
+      }
+    },
+    {
+      "title": "Existence of a Maximiser and the Tail Values (Step 1)",
+      "location": "Step 1 of the proof of Theorem \\texttt{thm:gamma\\_groups}",
+      "table_issue": "Not settled. The existence of a maximiser on each $\\mathcal G_N(\\mathbf m)$, the bound $\\Pr\\le 1$, and the tail values $0$ and $T_{\\mathbf m}(1)>0$ are hypotheses.",
+      "table_fix": "None needed. Lean proved the theorem conditional on them.",
+      "issue": "Step 1 gets a maximiser by compactness of the atoms and continuity of the tail. It then states \\begin{paperquote}``$\\Pr(\\sum_g m_g > t) = 0 < T_{\\mathbf{m}}(1)$''\\end{paperquote} to show that the maximiser has a term. This needs weak convergence and the tail of a Gamma variable. Mathlib has the portmanteau theorem and compactness, but the continuity of the tail in the atoms is not available.",
+      "lean": [
+        {
+          "name": "GroupFacts",
+          "text": "the fields \\texttt{exists\\_max}, \\texttt{tail\\_le\\_one}, \\texttt{tail\\_const}, \\texttt{tail\\_merged\\_pos} state these facts."
+        },
+        {
+          "name": "thm_gamma_groups",
+          "text": "proves that $W(\\mathbf m;t)=\\max_{c\\in(0,1]}T_{\\mathbf m}(c)$, with the supremum attained, from \\leanname{GroupFacts}."
+        }
+      ],
+      "fix": {
+        "status": "open",
+        "title": "Existence of a Maximiser and the Tail Values",
+        "lean": [
+          {
+            "name": "thm_gamma_groups",
+            "text": "holds as printed, conditional on \\leanname{GroupFacts}"
+          },
+          {
+            "names": [
+              "wfacts",
+              "witness_thm_gamma_groups",
+              "witness_thm_gamma_groups_concl"
+            ],
+            "text": "prove \\leanname{GroupFacts} in a concrete model with two groups, so the hypotheses are consistent and the conclusion is non-vacuous."
+          }
+        ],
+        "location": "Step 1 of the proof, and step 1 of the proof of Theorem \\texttt{thm:gamma\\_oneterm}.",
+        "tried": "We searched Mathlib for the continuity of tails under weak convergence. The portmanteau theorem and compact sets of finite products exist, but the Gamma tail as a function of the atoms does not."
+      }
+    },
+    {
+      "title": "Class Inclusions, Monotonicity and the One-Mean Form of the Theorem",
+      "location": "Facts after Theorem \\texttt{thm:gamma\\_groups}; proofs of Propositions \\texttt{prop:gamma\\_weights\\_lower}, \\texttt{\\_test}, \\texttt{\\_build}, \\texttt{prop:gamma\\_groups\\_safe}",
+      "table_issue": "Not settled. The propositions use $W$ as a function with stated properties: monotone in the means, the one-mean form of the theorem, class inclusions, and properties of $Q$.",
+      "table_fix": "None needed. Lean proved the propositions conditional on these properties.",
+      "issue": "The propositions on weights use facts that need the law of the sums: the form of $W$ for one non-zero mean, the inclusion of classes when mean moves to a larger cap, $T_{\\mathbf m}(c)\\le W(\\mathbf m;t)$, and the increase of $Q$ in its first argument. We state each as a hypothesis that quotes the paper. For example: \\begin{paperquote}``$W(\\mathbf{m}; t)$ is non-decreasing in each $m_g$.''\\end{paperquote}",
+      "lean": [
+        {
+          "name": "prop_weights_lower_a",
+          "text": "proves the vertex bound for a safe row, with the one-mean form of the theorem as a hypothesis."
+        },
+        {
+          "names": [
+            "prop_weights_lower_c",
+            "prop_weights_lower_c_cap",
+            "prop_weights_lower_c_vertex",
+            "prop_weights_lower_c_vertex_eq"
+          ],
+          "text": "prove that the bounds lie in $(0,1]$ and equal $1$ when $\\bar c_h\\ge c^*$."
+        },
+        {
+          "name": "prop_weights_test",
+          "text": "proves that a row is safe if and only if conditions (i) and (ii) hold."
+        },
+        {
+          "names": [
+            "prop_weights_build_a",
+            "prop_weights_build_b",
+            "prop_weights_build_c"
+          ],
+          "text": "prove that safe rows can be raised, mixed and coarsened."
+        },
+        {
+          "name": "prop_groups_safe",
+          "text": "proves that a safe row gives $\\Pr(D_k>\\tau)\\le\\varepsilon$."
+        }
+      ],
+      "fix": {
+        "status": "open",
+        "title": "Class Inclusions, Monotonicity and the One-Mean Form of the Theorem",
+        "lean": [
+          {
+            "names": [
+              "prop_weights_lower_a",
+              "prop_weights_test",
+              "prop_groups_safe"
+            ],
+            "text": "hold as printed, conditional on these properties"
+          },
+          {
+            "names": [
+              "witness_prop_weights_lower_a",
+              "witness_prop_weights_test",
+              "witness_prop_weights_build_c",
+              "witness_prop_groups_safe",
+              "wfun_scale"
+            ],
+            "text": "show that the hypotheses are consistent and prove the scale invariance used in the vertex bound."
+          }
+        ],
+        "location": "Section ``Linear rows on the group means'' of the paper.",
+        "tried": "The properties need the class of laws of weighted sums of Gamma variables, which is not in Mathlib. We proved the inequalities, the sums over groups and the scale change in Lean."
+      }
+    },
+    {
+      "title": "Sign of the Rate in the Tangent Bound (Part (b) of the Lower Bounds)",
+      "location": "Tangent bound, part (b) of the lower bounds on the weights",
+      "table_issue": "The bound divides by $\\omega^g(c^*_g)$. The paper states $\\omega^1>0$ only for $g=1$. For $g\\ne 1$ the Lean proof needs $\\omega^g(c^*_g)>0$ as an added assumption.",
+      "table_fix": "Add one sentence: $\\omega^g(c^*_g)>0$, because $S^g$ has a positive density.",
+      "issue": "The proof ends with \\begin{paperquote}``So the rate is at most $0$, that is $w_h \\ge w_g\\, \\omega^g(s)/\\omega^g(c^*_g)$.''\\end{paperquote} Dividing by $\\omega^g(c^*_g)$ keeps the direction only if it is positive. The paper states positivity later, for $\\omega^1$ only (``$\\omega^1 > 0$ on $[0, 1]$''). So the statement for $g\\ne 1$ rests on an assumption that the paper does not state.",
+      "lean": [
+        {
+          "name": "prop_weights_lower_b",
+          "text": "proves the bound with the positivity of $\\omega^g(c^*_g)$ as a hypothesis."
+        }
+      ],
+      "fix": {
+        "status": "fixed",
+        "title": "Sign of the Rate in the Tangent Bound",
+        "lean": [
+          {
+            "name": "prop_weights_lower_b",
+            "text": "proves the tangent bound with the added assumption $\\omega^g(c^*_g)>0$"
+          },
+          {
+            "name": "witness_prop_weights_lower_b",
+            "text": "shows that the hypotheses, with the added assumption, are consistent."
+          }
+        ],
+        "location": "Proof of Proposition \\texttt{prop:gamma\\_weights\\_lower}(b), after the sentence ``So the rate is at most $0$''.",
+        "current_text": "",
+        "replacement_label": "Minimal Change",
+        "replacement_lead": "Add one sentence after ``that is $w_h \\ge w_g\\, \\omega^g(s)/\\omega^g(c^*_g)$'':",
+        "replacements": [
+          {
+            "label": "",
+            "text": "Here $\\omega^g(c^*_g) > 0$, because $S^g$ has a positive density on $(0,\\infty)$, so $\\Pr(t-y<S^g\\le t)>0$ in the integral formula of $\\omega^g$ for every $y>0$."
+          }
+        ],
+        "note": "Lean did not prove the added sentence. It is an analytic fact (the Gamma density), and it stays open in Lean. The paper's own use of $\\omega^1>0$ in the same proof is of the same kind."
+      }
+    }
+  ]
+}

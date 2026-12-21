@@ -1,0 +1,90 @@
+% lean-audit: style of the report (LuaLaTeX).
+% Reproduces the layout of the user's template, assets/example_report.pdf: title block, conclusion box,
+% grid table, italic quotations, replacement boxes with a bar on the left, Lean listing in a grey box.
+\usepackage{fontspec}
+\tracinglostchars=2
+% Lean uses many Unicode symbols. DejaVu Sans Mono has most of them; the fallback fonts supply the rest.
+\directlua{
+  luaotfload.add_fallback("leanauditfallback", {
+    "file:STIXTwoMath-Regular.otf:mode=harf;",
+    "file:latinmodern-math.otf:mode=harf;",
+    "file:DejaVuSans.ttf:mode=harf;"
+  })
+}
+\setmonofont{DejaVuSansMono}[
+  Extension=.ttf,
+  UprightFont=*,
+  BoldFont=*-Bold,
+  ItalicFont=*-Oblique,
+  BoldItalicFont=*-BoldOblique,
+  Scale=MatchLowercase,
+  RawFeature={fallback=leanauditfallback}]
+\usepackage{amsmath,amssymb}
+\usepackage[a4paper,margin=1.8cm]{geometry}
+\usepackage[dvipsnames]{xcolor}
+\usepackage{array,longtable}
+\usepackage{enumitem}
+\setlist{itemsep=2pt,topsep=3pt,parsep=0pt}
+\usepackage[skip=5pt plus 1pt]{parskip}
+\setlength{\emergencystretch}{3em}% long Lean names do not hyphenate
+\usepackage[most]{tcolorbox}
+\tcbuselibrary{listings}
+
+\definecolor{leankw}{HTML}{C0392B}
+\definecolor{leanname}{HTML}{2E4A9E}
+\definecolor{leancomment}{HTML}{7F7F7F}
+\definecolor{leanstring}{HTML}{2E7D32}
+
+% Title block of the template.
+\newcommand{\audittitle}[2]{%
+  \begin{center}
+    {\Large\bfseries Formal Audit and Minimal Corrections for\\[3pt]
+     \textit{``#1''}\par}
+    \vspace{8pt}
+    {\small\itshape #2\par}
+  \end{center}
+  \vspace{4pt}}
+
+\newcommand{\leanname}[1]{\texttt{#1}}
+\newcommand{\leanfile}[1]{\texttt{#1}}
+
+% The conclusion box: grey background, rounded frame.
+\newtcolorbox{conclusionbox}{enhanced, breakable, colback=black!4, colframe=black!25,
+  boxrule=0.5pt, arc=3pt, left=8pt, right=8pt, top=6pt, bottom=6pt, before skip=8pt, after skip=10pt}
+
+% A quotation from the paper: indented, italic.
+\newenvironment{paperquote}{\begin{quote}\itshape}{\end{quote}}
+
+% The replacement text: light grey, thick bar on the left.
+\newtcolorbox{replacementbox}{enhanced, breakable, colback=black!4, frame hidden,
+  borderline west={2.5pt}{0pt}{black!85}, sharp corners, left=10pt, right=8pt, top=5pt, bottom=5pt,
+  before skip=6pt, after skip=8pt}
+
+% The table of findings: grid lines, four columns.
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+
+% Lean 4 for listings. Declared names are added to emph by the renderer.
+\lstdefinelanguage{Lean4}{
+  morekeywords={abbrev,axiom,by,calc,class,def,deriving,do,else,end,example,export,extends,fun,have,if,
+    import,in,inductive,infix,infixl,infixr,instance,lemma,let,match,mutual,namespace,noncomputable,notation,
+    obtain,open,opaque,partial,private,protected,section,set_option,show,structure,suffices,then,theorem,
+    universe,variable,where,with,Type,Prop,Sort},
+  sensitive=true,
+  morecomment=[l]{--},
+  morecomment=[n]{/-}{-/},
+  morestring=[b]",
+  alsoletter={_'!?},
+}
+% listings handles only 8-bit characters: the renderer passes every run of other characters through the
+% escape (*@ ... @*), and wraps the runs inside comments in \leanincomment.
+\newcommand{\leanincomment}[1]{\textcolor{leancomment}{#1}}
+\lstdefinestyle{lean}{language=Lean4, basicstyle=\ttfamily\scriptsize, keywordstyle=\color{leankw},
+  emphstyle=\color{leanname}, commentstyle=\color{leancomment}, stringstyle=\color{leanstring},
+  columns=fullflexible, keepspaces=true, breaklines=true, showstringspaces=false, extendedchars=true,
+  upquote=true, tabsize=2, escapeinside={(*@}{@*)}}
+
+% The whole Lean file in a grey box over several pages.
+\newcommand{\leanlisting}[1]{%
+  \tcbinputlisting{listing file={#1}, listing only, breakable, enhanced, colback=black!3,
+    colframe=black!20, boxrule=0.4pt, arc=3pt, left=6pt, right=6pt, top=4pt, bottom=4pt,
+    listing options={style=lean}}}

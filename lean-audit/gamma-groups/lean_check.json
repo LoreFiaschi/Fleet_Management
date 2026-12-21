@@ -1,0 +1,505 @@
+{
+  "file": "C:\\Users\\utente\\LeanAudit\\LeanAudit\\GammaGroups\\PaperFormalization.lean",
+  "file_sha256": "ec25669b21cb0257b6e9ec6824192f3a6e882877b29abbe6c63f0d16d9e6cef4",
+  "checked_at": "2026-12-21T12:27:44",
+  "live": true,
+  "lean_version": "4.36.0-rc2",
+  "mathlib_rev": "9d581dfff2e41de989072ea63abf3daf69311520",
+  "escapes": [],
+  "returncode": 0,
+  "errors": [],
+  "sorry_warnings": [],
+  "other_warnings": [
+    {
+      "severity": "warning",
+      "line": 777,
+      "col": 13,
+      "text": "This simp argument is unused:\n  Fin.sum_univ_one"
+    },
+    {
+      "severity": "warning",
+      "line": 796,
+      "col": 8,
+      "text": "`Finsupp.support_single_ne_zero` has been deprecated: Use `Finsupp.support_single` instead"
+    },
+    {
+      "severity": "warning",
+      "line": 871,
+      "col": 10,
+      "text": "`if_pos` has been deprecated: Use `ite_eq_left` instead"
+    },
+    {
+      "severity": "warning",
+      "line": 876,
+      "col": 10,
+      "text": "`if_neg` has been deprecated: Use `ite_eq_right` instead"
+    },
+    {
+      "severity": "warning",
+      "line": 962,
+      "col": 54,
+      "text": "Used `tac1 <;> tac2` where `(tac1; tac2)` would suffice"
+    },
+    {
+      "severity": "warning",
+      "line": 962,
+      "col": 54,
+      "text": "Unused tactic linter: `<;>` can be replaced with `;`."
+    },
+    {
+      "severity": "warning",
+      "line": 1000,
+      "col": 6,
+      "text": "`Finsupp.support_single_ne_zero` has been deprecated: Use `Finsupp.support_single` instead"
+    },
+    {
+      "severity": "warning",
+      "line": 1117,
+      "col": 24,
+      "text": "This simp argument is unused:\n  Fin.sum_univ_two"
+    },
+    {
+      "severity": "warning",
+      "line": 1158,
+      "col": 10,
+      "text": "This simp argument is unused:\n  Fin.sum_univ_two"
+    },
+    {
+      "severity": "warning",
+      "line": 1159,
+      "col": 10,
+      "text": "This simp argument is unused:\n  Fin.sum_univ_two"
+    },
+    {
+      "severity": "warning",
+      "line": 1169,
+      "col": 14,
+      "text": "This simp argument is unused:\n  Fin.sum_univ_two"
+    },
+    {
+      "severity": "warning",
+      "line": 1169,
+      "col": 47,
+      "text": "This simp argument is unused:\n  Fin.sum_univ_two"
+    }
+  ],
+  "theorems": [
+    {
+      "name": "GammaGroups.sum_w_single",
+      "line": 143,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.sum_single",
+      "line": 148,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.argmax_under_cap",
+      "line": 159,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.one_atom_of_multiplicity",
+      "line": 198,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.witness_argmax_under_cap",
+      "line": 220,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.witness_one_atom_of_multiplicity",
+      "line": 249,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.wfun_scale",
+      "line": 258,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.prop_weights_lower_a",
+      "line": 285,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.tangent_nonpos",
+      "line": 323,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.prop_weights_lower_b",
+      "line": 343,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.prop_weights_lower_c",
+      "line": 388,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.prop_weights_lower_c_cap",
+      "line": 408,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.prop_weights_lower_c_vertex",
+      "line": 437,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.prop_weights_lower_c_vertex_eq",
+      "line": 456,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.sSup_image_const",
+      "line": 481,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.witness_prop_weights_lower_a",
+      "line": 492,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.witness_prop_weights_lower_b",
+      "line": 535,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.witness_prop_weights_lower_c",
+      "line": 555,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.prop_weights_test",
+      "line": 581,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.prop_weights_build_a",
+      "line": 649,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.prop_weights_build_b",
+      "line": 661,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.prop_weights_build_c",
+      "line": 689,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.prop_groups_safe",
+      "line": 722,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.witness_prop_weights_test",
+      "line": 736,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.witness_prop_weights_build_c",
+      "line": 756,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.witness_prop_groups_safe",
+      "line": 771,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.IsElem.mono",
+      "line": 784,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.merged_isElem",
+      "line": 791,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.maximiser_eq_merged",
+      "line": 811,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.thm_gamma_groups",
+      "line": 896,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.wcb_caps",
+      "line": 959,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.wphi_le",
+      "line": 964,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.wphi_eq",
+      "line": 971,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.wtail_le",
+      "line": 984,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.wtail_merged",
+      "line": 994,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.wtail_vertex",
+      "line": 1003,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.wm_nonneg",
+      "line": 1008,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.wmax_atoms",
+      "line": 1010,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.wphi_quasi",
+      "line": 1043,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.wphi_unique",
+      "line": 1053,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.wphi_deriv",
+      "line": 1060,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.wphi_shape_a",
+      "line": 1065,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.wvertex_ne",
+      "line": 1106,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.wfacts",
+      "line": 1111,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.witness_thm_gamma_groups",
+      "line": 1153,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    },
+    {
+      "name": "GammaGroups.witness_thm_gamma_groups_concl",
+      "line": 1164,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ]
+    }
+  ],
+  "nonstandard_axioms": [],
+  "axioms_not_found": [],
+  "ok": true
+}
