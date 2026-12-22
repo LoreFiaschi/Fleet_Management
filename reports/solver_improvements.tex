@@ -211,6 +211,56 @@ The instances week65b, week65c and week65d differ only as the improvements below
 \item \textbf{What is left.} The relaxation still chooses fractional replacements over repairs. Only 4 buses are free per week. A replacement removes up to 39.6 \% of the limit of a tire set per unit of depot time. A repair removes at most 7.9 \%.
 \end{itemize}
 
+\section{Tried without gain}
+
+These tests use the instance week65e: the same fleet, lines and components, with V1, V2 and V3+ (the strong form of V3) and the objective mode \texttt{evaluation\_total} over 533 weeks. So its costs are in EUR over that horizon, not per week. Its LP relaxation costs 12,640,428~EUR, and its best schedule 15,006,676~EUR, a gap of 15.8\,\%.
+
+\subsection{T1. Window rows for the renewals}
+
+\begin{itemize}
+\item \textbf{Problem.} The LP replaces tires in fractions. A fractional replacement lowers the state by its value times the range. In one week, the LP also serves a mission with a share of the bus and renews, with the depot share, the wear of that same mission (job 25560037, bus 44).
+\item \textbf{Principle.} Over consecutive weeks of one component, the state before them plus their wear stays below the cap, unless a repair or a replacement falls in them. This is the window form of the lot-sizing inequalities (Y.~Pochet, L.~A.~Wolsey, \emph{Production Planning by Mixed Integer Programming}, Springer, 2006, eq.~(7.30), p.~225), with the remaining life as the stock and the wear as the demand. The line assignment sets the wear, so each renewal takes the largest wear of the later weeks as its coefficient. The rows keep every schedule (scoping document, appendix ``Derivation of the window rows'').
+\item \textbf{Change.} Option \texttt{-{}-window-rows} of the scripts \texttt{solve\_case.py} and \texttt{gap\_split.py} (module \texttt{window\_rows.py}); the library is unchanged.
+\item \textbf{Effect.} The LP rose by 47~EUR (tires, windows of one week), by 14,862~EUR (tires, windows of 1 to 13 weeks, 51,350 rows) and by 27,291~EUR, or 0.22\,\% (all components, 224,575 rows). With the rows, the crossover did not finish in an hour. The best schedule kept its cost (jobs 25568935, 25568942, 25568944).
+\item \textbf{Reading.} The LP of one component alone is already close to its integer hull along this family. The rows are not used.
+\end{itemize}
+
+\subsection{T2. Decomposition by bus}
+
+\begin{itemize}
+\item \textbf{Problem.} The LP may blend whole bus schedules: one fractional depot week serves one component in one part of the blend and another component in another part. A real bus cannot do this.
+\item \textbf{Principle.} The coverage rows are the only rows that link two buses. With the LP prices $\lambda^*$ on them, the problem splits into one problem per bus. Solving each bus problem with its binaries gives a valid bound between the LP and the optimum (scoping document, section ``Decomposition by member'', the proposition on the Lagrangian bound with the LP prices). Column generation over whole bus schedules reaches the bound of the decomposition (scoping document, section ``Decomposition by member'').
+\item \textbf{Change.} Scripts of the case study, with their tests: \texttt{dw\_core.py} (the split by bus), \texttt{lagrange\_bound.py}, \texttt{colgen.py} (price-and-branch) and \texttt{branch\_price.py}; the library is unchanged.
+\item \textbf{Effect.} See the table below. The member problems took 99\,\% of the time; the master problem and the bookkeeping about 1\,\%.
+\item \textbf{Reading.} The problem of one bus is itself a hard program, so the column generation does not converge in an hour and its bound stays close to the LP. As it stands, the decomposition does not help. The bus problem still hides bound: for bus 44, 8,651 to 12,620 EUR over its relaxation. One group of components alone is easy, so the coupling of the groups through the shared weeks makes the bus hard.
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{lY}
+\rowcolor{headgrey} \textbf{Test (job)} & \textbf{Result} \\
+Split check (25638697) & the LP equals the sum of the 65 bus relaxations plus the term of the prices, to a relative $10^{-12}$ \\
+Bus 44, 300 s (25637381) & bus LP $-51{,}176$; best $-38{,}554$ and bound $-49{,}809$ after 209,677 nodes, not solved; bound gain at least 1,366 EUR \\
+Bus 44, 1 h (25661756) & best $-38{,}556$ and bound $-42{,}525$ after 5,687,917 nodes, not solved; bound gain between 8,651 and 12,620 EUR \\
+Bus 44, one group of components (25665436, 25665438, 25665442) & each solved: tires in 143 s, battery in 16 s, inverter in 13 s \\
+Bus 44, Lagrangian decomposition, 1 h (25683045, 25683046) & groups tires, battery, inverter: bound $-46{,}808$ after 11 min (35\,\% of the bus gap; Gurobi: 11\,\% at 5 min, 69\,\% at 1 h), not raised later; five single components as groups: the bound stays at the bus LP \\
+Price-and-branch, 1 h (25643964) & 31 master solves, 2,757 columns; bound 12,651,210 EUR (+0.46\,\% of the gap); the master over the columns returns the start schedule \\
+Branch-and-price, 2 h (25643120) & root bound 12,648,604 EUR after 1 h; 6 nodes in the second hour; no better schedule \\
+\end{tabularx}
+\caption{Tests of the decomposition by bus, 22 Dec 2026: LP prices $\lambda^*$, start schedule of 15,006,676 EUR, 60 s per bus problem in the column generation, dual prices kept in a box of 1,000 EUR around the center.}
+\end{table}
+
+\subsection{T3. Yearly wear rows and their rounding cut}
+
+\begin{itemize}
+\item \textbf{Problem.} The LP renews a tire set in small slices. In many weeks bus 44 serves line 1 with 94\,\% of the week and spends 6\,\% in the depot, which replaces exactly the wear of the week. The best schedule needs whole depot weeks: 5 against the LP's 3.16, and an integer number of interventions per year (job 25694392).
+\item \textbf{Principle.} The sum of the carry rows of a component over the operating year, with the loop row, gives the yearly balance: the wear removed by replacements and repairs covers the wear of the year (the row V4 proposed above). It is implied by the other rows, so it changes no LP point; its integer rounding gives a cut that does (Pochet and Wolsey 2006, Proposition 8.1, p.~237). Both keep every schedule (scoping document, item ``Yearly wear rows and their rounding cut'').
+\item \textbf{Change.} Option \texttt{-{}-yearly-rows} of the scripts (module \texttt{yearly\_rows.py}); the library is unchanged.
+\item \textbf{Effect.} In the whole model, the balance rows make the crossover fail to finish in 10 minutes, because each is a combination of other rows; with the cuts the barrier optimum rises by 40,744 EUR, 1.7\,\% of the gap (jobs 25698359--61). On bus 44 at the LP prices (jobs 25700226--28): the tire LP rises by 4,870 EUR, the whole-bus LP not at all; the bound after 300 s is $-48{,}153$ with rows and cuts, $-48{,}703$ with the rows alone, $-49{,}809$ without; the tires alone are solved in 202 s against 143 to 166 s.
+\item \textbf{Reading.} The rounding effect is real, but the cut is weak where the bus can trade wear for gentler lines or repairs, and the rows hurt the numerics of the LP. Not used.
+\end{itemize}
+
 \section{What remains, and the next round}
 
 \begin{itemize}
@@ -236,7 +286,7 @@ The instances week65b, week65c and week65d differ only as the improvements below
 
 \paragraph{Longer term.}
 \begin{itemize}
-\item Decomposition: Benders, or column generation with one yearly plan per bus. Gurobi 13 has no automatic decomposition, only the callbacks to build one. The source is the file \texttt{records/gurobi13\_reading.md}.
+\item Decomposition: Benders, or column generation with one yearly plan per bus. Gurobi 13 has no automatic decomposition, only the callbacks to build one. The source is the file \texttt{records/gurobi13\_reading.md}. Column generation by bus was tried on week65e (Section T2).
 \end{itemize}
 
 \end{document}

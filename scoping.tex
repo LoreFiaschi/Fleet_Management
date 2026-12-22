@@ -159,7 +159,12 @@ When a question is answered, its answer goes into the section that treats the to
     The gap lies mostly in the tire replacements.
     Between the LP relaxation (12,640,428~EUR) and the best schedule (15,006,676~EUR), 79\,\% of the difference comes from tire replacements, 25\,\% from battery repairs and 11\,\% from inverter replacements; the LP pays more for tire repairs ($-11\,\%$) and depot weeks ($-4\,\%$) (Euler job 25553741, 21 Dec 2026).
     The LP replaces the steer tires 108 times against 181, and the first drive tires 87 times against 155, with fractional values, and it repairs tires about four times as often.
+    Two tries did not close the gap.
+    Window rows for the renewals raise the root LP by 0.22\,\% (Section~\ref{sec:impl_tightening}).
+    A decomposition by member raises the bound by 0.46\,\% of the gap in an hour and finds no better schedule; the problem of one member is itself a hard program (Section~\ref{sec:impl_decomposition}).
+    For one bus, its problem with binaries raises the bound by 8,651 to 12,620~EUR over its relaxation; one group of its components alone is easy, so the coupling of the groups through the shared weeks makes it hard.
     How can the gap be closed?
+    Can a decomposition of the member problem by group of components give its bound and its schedules faster than Gurobi?
   \item \textbf{Tire regrooving.}
     Regrooving restores a fixed depth of tread, at most once per tread life.
     The repair laws $\text{ARD}_\infty$ and $\text{ARD}_1$ remove a fraction~$\rho$ of the damage, at any damage and any number of times.
@@ -1685,7 +1690,7 @@ Some works read have features that our setup does not have.
   \item \textbf{Long horizons.} Two works optimise over one year \cite[Sec.~3]{Basciftci2020} or over 90 to 120 monthly periods \cite[Sec.~4.1]{Peschiera2021}.
     Our setup plans a short operating phase and repeats it (Section~\ref{sec:loop_constraint}).
   \item \textbf{Methods for large instances.} Several works use decomposition \cite[Sec.~4]{Okumusoglu2022}, column generation \cite[Sec.~4]{Zhang2021scheduling}, \cite[Sec.~3]{Ricard2025}, learned cuts \cite[Secs.~6--7]{Peschiera2021}, bounds that converge under refinement \cite[Alg.~1]{Prause2024}, or matheuristics \cite[Sec.~2.5]{Vende2024}.
-    Our setup solves one mixed-integer program with Gurobi (Section~\ref{sec:algorithmic}).
+    Our setup solves one mixed-integer program with Gurobi (Section~\ref{sec:algorithmic}); a decomposition by member with column generation was tried on the case study (Section~\ref{sec:impl_decomposition}).
 \end{itemize}
 
 \subsection{Research gaps}
@@ -6327,7 +6332,146 @@ The bounds below are root bounds of the weekly instance, over its evaluation hor
   \item \textbf{Search controls.} Branching priorities and the parts of the partition heuristic of Gurobi set attributes of the variables; they add no row and keep every optimal value.
     Branching priorities act only in the search tree, so they help only once the root node is solved (Euler jobs 24759770--72, 13 Dec 2026).
     The partition heuristic improves a known schedule, one part of the buses or the days at a time, so it needs a warm start or a schedule that the search has found.
+  \item \textbf{Window rows for the renewals: tried, not used.} The relaxation renews a tire in proportion: a fractional replacement lowers the state by its value times the range.
+    In one week it can also serve a mission with a share of the bus and renew, with the depot share, the wear of that same mission (Euler job 25560037, 21 Dec 2026).
+    Let $W = (k, \ldots, e)$ be consecutive days of a cell $(i, \ell)$, $p_k$ the state that the rows of day~$k$ read, $\iota_u(x)$ the day increment of the carry row, $\bar s_e$ the cap of day~$e$, and $\gamma^r_u, \gamma^m_u \ge 0$ the coefficients of Appendix~\ref{drv:window_rows}.
+    The window row is
+    \begin{equation}\label{eq:window_row}
+      p_k + \sum_{u \in W} \iota_u(x) \;\le\; \bar s_e + \sum_{u \in W} \bigl( \gamma^r_u\, x^r_{i\ell u} + \gamma^m_u\, x^m_{i\ell u} \bigr).
+    \end{equation}
+    It is the window form of the lot-sizing inequalities \cite[eq.~(7.30), p.~225]{PochetWolsey2006}, \cite{BaranyVanRoyWolsey1984}, with the remaining life as the stock and the wear as the demand.
+    The line assignment sets the wear, so each renewal takes the largest wear of the later days of the window as its coefficient.
+    The rows hold at every point with binary values (Appendix~\ref{drv:window_rows}).
+    On the weekly instance they raise the root LP of 12,640,428~EUR by 47~EUR (tires, windows of one week), by 14,862~EUR (tires, windows of 1, 2, 4, 8 and 13 weeks, 51,350 rows) and by 27,291~EUR, or 0.22\,\% (all components, 224,575 rows); with them the crossover does not finish in an hour (Euler jobs 25568935, 25568942 and 25568944, 21 Dec 2026).
+    So the relaxation of one cell alone is close to its integer hull along this family, and the case study does not use the rows.
+    They are an option of the scripts of the case study (\nolinkurl{case_study/scripts/instance/window_rows.py}).
+  \item \textbf{Yearly wear rows and their rounding cut: tried, not used.} In the relaxation, a tire set is renewed in small slices: in many weeks a bus serves a mission with 94\,\% of the week and spends 6\,\% in the depot, which replaces exactly the wear of the week; a schedule needs whole depot weeks, and an integer number of interventions per year (Euler job 25694392, 22 Dec 2026).
+    Summing the carry rows of a cell over the operating days~$K$ and using the loop row~\eqref{eq:loop} gives the yearly balance
+    \begin{equation}\label{eq:yearly_balance}
+      M_s \sum_{k \in K} x^r_{i\ell k} + M^m_s \sum_{k \in K} x^m_{i\ell k} \;\ge\; \sum_{k \in K} \iota_k(x),
+    \end{equation}
+    with $M^m_s$ of V1; for a cell with $C$ cycles the replacement sum runs over all cycles and the other two terms count $C$ times.
+    The row is implied by the other rows, so it cuts no point of the relaxation; its value is the integer rounding.
+    Let $\hat\iota_k$ be the largest increment of day~$k$, $b = \sum_{k \in K} \hat\iota_k / M_s$ and $f = b - \lfloor b \rfloor$.
+    The simple mixed-integer rounding \cite[Proposition~8.1, p.~237]{PochetWolsey2006} of~\eqref{eq:yearly_balance} is the cut
+    \begin{equation}\label{eq:yearly_cut}
+      M^m_s \sum_{k \in K} x^m_{i\ell k} + \sum_{k \in K} \bigl(\hat\iota_k - \iota_k(x)\bigr) \;\ge\; M_s\, f \Bigl( \lceil b \rceil - \sum_{k \in K} x^r_{i\ell k} \Bigr).
+    \end{equation}
+    It holds at every point with binary values, because the number of replacements is an integer and the left side is not negative.
+    On the weekly instance, the rows~\eqref{eq:yearly_balance} make the crossover of the relaxation of the whole program fail to finish in 10 minutes, since each is a combination of other rows (Euler jobs 25698359--61, 22 Dec 2026); with the cuts~\eqref{eq:yearly_cut}, the barrier optimum of that relaxation rises by 40,744~EUR, 1.7\,\% of the gap.
+    On the problem of bus 44 at the LP prices (Euler jobs 25700226--28, 22 Dec 2026), the cuts raise the relaxation of its tires by 4,870~EUR, but not the relaxation of the whole bus; the bound after 300~seconds is $-48{,}153$ with the rows and the cuts and $-48{,}703$ with the rows alone, against $-49{,}809$ without them, and the tires alone are solved in 202~seconds against 143 to 166~seconds.
+    Presolve keeps four of the five rows of each kind of bus 44.
+    So the case study does not use them; they are an option of the scripts of the case study (\nolinkurl{case_study/scripts/instance/yearly_rows.py}).
 \end{itemize}
+
+\subsubsection{Decomposition by member}
+\label{sec:impl_decomposition}
+
+This subsubsection writes the program in blocks, one block per member, and gives the bound of the Lagrangian relaxation of the coverage rows.
+We first state the block form and the bound.
+Then, we give the master problem of the decomposition.
+Finally, we report what the tests on the weekly instance gave.
+
+\paragraph{Block form.}
+Let $w_i$ be the variables of member~$i$: $x_{ijk}$ for $j = 0, \ldots, M$, $x^m_{i\ell k}$, $x^r_{i\ell k}$, the tracked states and the other variables of its cells.
+Let $X_i$ be the set of $w_i$ that satisfy every row of member~$i$ with binary values, and $P_i \supseteq X_i$ its linear relaxation.
+Let $A_i w_i = (x_{ijk})_{j \ge 1,\, k}$, and let $c_i^\top w_i$ be the cost of member~$i$ in the objective.
+Then
+\begin{equation}\label{eq:block_ip}
+  z_{\mathrm{IP}} = \min\Bigl\{ \textstyle\sum_i c_i^\top w_i \;:\; \sum_i A_i w_i = d,\ w_i \in X_i\ \forall i \Bigr\},
+\end{equation}
+and $z_{\mathrm{LP}}$ is the same minimum over the sets $P_i$.
+Without the ordering rows and with $C_D = 0$, the coverage rows~\eqref{eq:mission_coverage} are the only rows that link two members.
+On the weekly instance, $z_{\mathrm{LP}}$ equals the sum of the 65 member relaxations plus the term of the coverage prices, to a relative $10^{-12}$ (Euler job 25638697, 22 Dec 2026).
+
+\paragraph{Lagrangian bound.}
+Let $\lambda \in \mathbb{R}^{M \times T}$.
+Let
+\begin{equation}\label{eq:member_problem}
+  v_i(\lambda) = \min\bigl\{ (c_i - A_i^\top \lambda)^\top w_i : w_i \in X_i \bigr\}, \qquad
+  L(\lambda) = \lambda^\top d + \textstyle\sum_i v_i(\lambda),
+\end{equation}
+and let $v^{\mathrm{LP}}_i(\lambda)$ be the minimum of the same objective over $P_i$.
+The member problem $v_i(\lambda)$ is the program of member~$i$ alone, without the coverage rows: the member earns $\lambda_{jk}$ for each day~$k$ on mission~$j$.
+Let $z_{\mathrm{DW}} = \min\{ \sum_i c_i^\top w_i : \sum_i A_i w_i = d,\ w_i \in \mathrm{conv}(X_i)\ \forall i \}$.
+Then
+\begin{equation}\label{eq:lagrange_facts}
+  L(\lambda) \le z_{\mathrm{IP}}\ \ \forall \lambda, \qquad \max_\lambda L(\lambda) = z_{\mathrm{DW}}, \qquad z_{\mathrm{LP}} \le z_{\mathrm{DW}} \le z_{\mathrm{IP}}
+\end{equation}
+\cite[Sec.~6.3.2, Theorem~6.5, p.~201]{PochetWolsey2006}, there for rows $Dx \ge d$ and $\lambda \ge 0$; for the equality rows~\eqref{eq:mission_coverage}, $\lambda$ is free.
+
+\begin{proposition}\label{prop:lagrange_lp}
+Let $\lambda^*$ be optimal duals of the coverage rows in the LP relaxation of~\eqref{eq:block_ip}.
+Then
+\begin{equation}
+  z_{\mathrm{LP}} \le L(\lambda^*) \le z_{\mathrm{DW}}, \qquad
+  L(\lambda^*) - z_{\mathrm{LP}} = \textstyle\sum_i \bigl( v_i(\lambda^*) - v^{\mathrm{LP}}_i(\lambda^*) \bigr).
+\end{equation}
+\end{proposition}
+
+So one solve of the LP relaxation and one member problem per class of identical members give a valid bound, and the share of each member in its gain over $z_{\mathrm{LP}}$.
+The dual simplex method does not give this gain.
+The dual of the LP relaxation is the Lagrangian dual with $P_i$ in place of $X_i$, and its value is $z_{\mathrm{LP}}$: the relaxation never optimises over $X_i$.
+
+\paragraph{Master problem.}
+Let $K$ be a class of $n_K$ identical members (Section~\ref{sec:impl_symmetry}); they share one set $X_K$.
+Let $S_K$ be the set of vertices of $\mathrm{conv}(X_K)$, a polyhedron for rational data \cite[p.~187]{PochetWolsey2006}.
+For $s \in S_K$, let $c_s$ be its cost and $a_s = A_i s$ its coverage.
+The master problem is
+\begin{equation}\label{eq:dw_master}
+  \min \sum_K \sum_{s \in S_K} c_s\, \theta_{Ks}
+  \quad \text{s.t.} \quad
+  \sum_K \sum_{s \in S_K} a_s\, \theta_{Ks} = d, \qquad
+  \sum_{s \in S_K} \theta_{Ks} = n_K\ \ \forall K, \qquad
+  \theta_{Ks} \in \mathbb{Z}_{\ge 0}.
+\end{equation}
+Its linear relaxation has the value $z_{\mathrm{DW}}$.
+On the weekly instance, the rays of $\mathrm{conv}(X_K)$ raise only the repair-cost variables, at a non-negative cost, so the vertices suffice.
+One column stands for every member of its class, so the copies of a schedule among identical members are one column.
+Column generation adds a schedule $s$ when its reduced cost $c_s - \lambda^\top a_s - \pi_K$ is negative, with $\pi_K$ the dual of the row of class~$K$; so its pricing problem is the member problem~\eqref{eq:member_problem}.
+The duals of the master are kept in a box of half-width $\delta$ around a center: the artificial variables of the coverage rows cost $\lambda_c \pm \delta$.
+The first center is $\lambda^*$; each new best Lagrangian bound moves it.
+Without the box, the master with the columns of the start schedule is degenerate, and its duals take the size of the cost of the artificial variables, $10^8$~EUR (Euler job 25638699, 22 Dec 2026).
+Price-and-branch generates columns at the root and then solves~\eqref{eq:dw_master} over them: it gives a schedule, without a proof of optimality.
+Branch-and-price branches on the binaries of one member and generates columns at every node.
+Both are scripts of the case study (\nolinkurl{case_study/scripts/instance/colgen.py}, \nolinkurl{branch_price.py}).
+
+\paragraph{Results on the weekly instance.}
+Table~\ref{tab:decomposition_runs} gives the tests of 22 Dec 2026, with the LP prices $\lambda^*$, the start schedule of 15,006,676~EUR and 60~seconds per member problem in the column generation.
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}lY@{}}
+\toprule
+Test & Result \\
+\midrule
+Member problem of bus 44, 300~s & LP $-51{,}176$; best $-38{,}554$, bound $-49{,}809$ after 209,677 nodes, not solved; so $v_{44} - v^{\mathrm{LP}}_{44} \ge 1{,}366$~EUR (job 25637381) \\
+Member problem of bus 44, 1~h & best $-38{,}556$, bound $-42{,}525$ after 5,687,917 nodes, not solved; so $8{,}651 \le v_{44} - v^{\mathrm{LP}}_{44} \le 12{,}620$~EUR (job 25661756) \\
+Bus 44 with one group of components, 900~s & each solved to optimality: tires (3 sets) in 143~s, battery in 16~s, inverter in 13~s (jobs 25665436, 25665438, 25665442) \\
+Bus 44 by Lagrangian decomposition, 1~h & groups tires, battery, inverter: bound $-46{,}808$ after 11~min, 35\,\% of the gap of the bus between its LP and its best schedule $-38{,}522$, not raised by 7 more rounds; the five components as groups: $-51{,}165$, 0.1\,\% (jobs 25683045, 25683046) \\
+Price-and-branch, 1~h & 31 master solves, 2,757 columns; bound 12,651,210~EUR (+0.46\,\% of the gap); the master over the columns returns the start schedule (job 25643964) \\
+Branch-and-price, 2~h & root bound 12,648,604~EUR after 1~h; 6 nodes in the second hour; no better schedule (job 25643120) \\
+Time split & member problems 99\,\%, master and bookkeeping about 1\,\% \\
+\bottomrule
+\end{tabularx}
+\caption{Tests of the decomposition by member on the weekly instance (Euler jobs of 22 Dec 2026).}
+\label{tab:decomposition_runs}
+\end{table}
+
+The problem of one member is itself a hard program: its relaxation blends whole schedules inside the member.
+For bus 44 alone, the member problem raises the bound by 8,651 to 12,620~EUR; the whole gap is 2,366,249~EUR for 65 members.
+One group of components alone is easy, so the difficulty lies in the coupling of the groups through the shared weeks: the missions and the depot days.
+With 60~seconds per member problem, the column generation does not converge in an hour, and its bound stays close to $z_{\mathrm{LP}}$.
+The cost of the method lies in the member problems.
+When the problems of the parts are easy, Lagrangian decomposition reaches the bound $\min\{c x : x \in \mathrm{conv}(Y) \cap \mathrm{conv}(Z)\}$: each part keeps a copy of the shared variables, and the rows that equate the copies are dualized \cite[Sec.~6.3.3, p.~201]{PochetWolsey2006}.
+For a member, the parts are its groups of components, and the shared variables are its assignment.
+On bus 44, with the duals of the LP of the copies as the first prices, the groups tires, battery and inverter give the bound $-46{,}808$ in 11~minutes, where Gurobi has $-49{,}809$ after 5~minutes and $-42{,}525$ after an hour.
+With the five components as groups, the bound stays at the LP.
+So one component alone is close to its hull, as the window rows found, while the three tire sets of a bus together hold a large part of its gap: they share the depot days and the missions.
+The later rounds do not raise the bound, because at the prices of the master the tire group is no longer easy: it stops at its time limit of 600~seconds in every round.
+Branch-and-price works on electric bus scheduling solve the pricing problem by labelling with dominance rules \cite[Sec.~4]{Zhang2021scheduling}, \cite[Sec.~3.1.2]{Ricard2025}.
+There, the state of a bus is one number, its charge.
+Here, a label holds the states of every component of the member: about 33 numbers on the weekly instance (three tire sets, and the battery and the inverter in 10 cycles each, with two numbers for the inverter), and the start of the repetition.
 
 \subsubsection{Symmetries of the schedule}
 \label{sec:impl_symmetry}
@@ -8298,6 +8442,44 @@ Also $s_{k-1} \le \max(s_0, s^{\mathrm{new}}, \bar s_{\mathrm{row}})$.
     \end{equation}
   \item The relaxed anchor rows allow every difference in $[-M_s, M_s]$.
 \end{itemize}
+\end{proof}
+
+\phantomsection\label{drv:window_rows}
+\begin{proof}[Derivation of the window rows~\eqref{eq:window_row}]
+Let $\iota^{\mathrm{off}}_u$ be the off-mission increment of day~$u$, $\hat\iota_u$ the largest increment of day~$u$ over the off-mission one and those of the eligible missions, $a$ the repair factor, and $B_u \ge p_u$ an upper bound of the state that day~$u$ reads. The coefficients are
+\begin{gather}
+  \alpha_u = \max(0, B_u - \bar s_e) + \iota^{\mathrm{off}}_u + \sum_{v \in W,\, v > u} \hat\iota_v, \\
+  \gamma^r_u = \min\bigl(\alpha_u,\ \iota^{\mathrm{off}}_u + B_u\bigr), \qquad
+  \gamma^m_u = \min\bigl(\alpha_u,\ \iota^{\mathrm{off}}_u + (1 - a) B_u\bigr).
+\end{gather}
+Let the binaries take values in $\{0, 1\}$, and let $u_1 < \cdots < u_q$ be the days of~$W$ with a repair or a replacement; let $a_t = a$ for a repair and $a_t = 0$ for a replacement, $\beta_t = \iota^{\mathrm{off}}_{u_t} + (1 - a_t) B_{u_t}$, and $P_t$ the part of the left side of~\eqref{eq:window_row} before day~$u_t$.
+An intervention day is a depot day, so $\iota_{u_t}(x) = \iota^{\mathrm{off}}_{u_t}$.
+Without an intervention, the carry rows chain the states; the start row and the loop row~\eqref{eq:loop} keep the chain across the first day of the repetition.
+A repair gives $s_{u_t} \ge a\, p_{u_t}$, and a replacement gives $s_{u_t} = s^{\mathrm{new}} \ge 0$.
+Then:
+\begin{itemize}
+  \item $q = 0$: $p_k + \sum_{u \in W} \iota_u(x) \le s_e \le \bar s_e$.
+  \item By induction on~$t$, $P_t \le p_{u_t} + \sum_{t' < t} \beta_{t'}$, because
+  \begin{equation}
+    P_{t+1} = P_t + \iota^{\mathrm{off}}_{u_t} + \sum_{u_t < u < u_{t+1}} \iota_u(x)
+    \le p_{u_t} + \sum_{t' < t} \beta_{t'} + \iota^{\mathrm{off}}_{u_t} + p_{u_{t+1}} - a_t\, p_{u_t}
+    \le p_{u_{t+1}} + \sum_{t' \le t} \beta_{t'} ,
+  \end{equation}
+  and in the same way the whole left side is at most $s_e + \sum_{t \le q} \beta_t \le \bar s_e + \sum_{t \le q} \beta_t$.
+  \item Bounding every increment after~$u_t$ by~$\hat\iota$, the left side is at most $P_t + \iota^{\mathrm{off}}_{u_t} + \sum_{v > u_t} \hat\iota_v \le \bar s_e + \sum_{t' < t} \beta_{t'} + \alpha_{u_t}$.
+\end{itemize}
+Let $t^*$ be the first~$t$ with $\alpha_{u_t} \le \beta_t$, if any. With $t = t^*$ in the last bound, and with the second bound if there is none, the left side is at most $\bar s_e + \sum_{t \le q} \gamma_{u_t}$, since every $\gamma \ge 0$.
+Therefore the row~\eqref{eq:window_row} holds at every point with binary values.
+\end{proof}
+
+\begin{proof}[Proof of Proposition~\ref{prop:lagrange_lp}]
+By LP duality,
+\begin{equation}
+  z_{\mathrm{LP}} = \lambda^{*\top} d + \textstyle\sum_i v^{\mathrm{LP}}_i(\lambda^*).
+\end{equation}
+Since $X_i \subseteq P_i$, we have $v^{\mathrm{LP}}_i(\lambda^*) \le v_i(\lambda^*)$.
+Therefore $z_{\mathrm{LP}} \le L(\lambda^*)$, and the difference $L(\lambda^*) - z_{\mathrm{LP}}$ is the sum of the differences.
+The right inequality is~\eqref{eq:lagrange_facts}.
 \end{proof}
 
 \end{document}
