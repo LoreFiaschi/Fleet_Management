@@ -3,7 +3,8 @@
 Usage: python gap_split.py INPUT --schedule RESULT.h5 [--relaxation-rows] [--symmetry-breaking]
        [--relaxation-set v1,v2,v3] [--v3-offmission {daily,max}] [--v3-form {plus,drop}]
        [--mean-dynamics {rows,removal}] [--gurobi-param NAME=VALUE] [--expected-cost EUR]
-       [--threads N] [--time-limit SECONDS] [--out REPORT.md]
+       [--window-rows LENGTHS] [--window-components SUBSTRINGS] [--yearly-rows {balance,smir,both}]
+       [--yearly-components SUBSTRINGS] [--threads N] [--time-limit SECONDS] [--out REPORT.md]
 
 The model is built as solve_case.py builds it (the same run options, the original cost coefficients, no tie-break).
 Step 1, the LP: the model is relaxed (Model.relax) and solved by the barrier method with crossover; the objective
@@ -27,6 +28,15 @@ largest drop of the state in one week and the tight rows that allow it). BUS and
 variable names (with --symmetry-breaking, the relabelled buses). --trace-auto N takes the N cells among the tire
 components (names with "tire") with the largest sum of r in the schedule minus the sum in the LP. The tables go
 into the report after the other tables. Without the options nothing changes.
+--window-rows LENGTHS (a comma list, for example 1,2,4,8,13) and --window-components SUBSTRINGS (a comma list of
+substrings of the component names; default all) add the window rows of window_rows.py to the model after the build,
+before the relaxation, so the LP and the model with the schedule fixed both have them. The report gets a section
+"Window rows": the options, the cells used and skipped, and per length the rows, the nonzeros, the rows tight at
+the LP solution and the rows tight at the schedule (slack below 1e-7), and the largest violation (it must be at
+most 1e-6). The same counts go to the log. Without the options nothing changes.
+--yearly-rows {balance,smir,both} and --yearly-components SUBSTRINGS add the yearly wear rows of yearly_rows.py in the
+same way; the report gets a section "Yearly rows": the statistics, per kind the rows, nonzeros, tight rows at the LP
+solution and at the schedule, the largest violation, and b and f of the rounding cut of each cell.
 """
 import argparse
 import os
@@ -38,6 +48,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from solve_case import load_source, parse_gurobi_param, prepare_start       # noqa: E402
+from window_rows import (add_window_rows, parse_window_components, parse_window_lengths,   # noqa: E402
+                         stats_lines, window_row_slack)
+from yearly_rows import (add_arguments as add_yearly_arguments, add_yearly_rows, cell_lines,   # noqa: E402
+                         check_arguments as check_yearly_arguments, stats_lines as yearly_stats_lines,
+                         yearly_row_slack)
 
 VAR_KEY = re.compile(r"^([A-Za-z]+)\[(\d+),(\d+),(\d+)\]$")
 TOL = 1e-6
@@ -188,6 +203,47 @@ def label(key, names):
     if l is None:
         return term
     return f"{term}, {names[l] if l < len(names) else l}"
+
+
+def window_lines(args, stats, lp_slack, sc_slack):
+    """The section "Window rows" of the report as Markdown lines: options, cells used and skipped, and per length the
+    rows, the nonzeros, the rows tight at the LP solution and at the schedule, and the largest violations."""
+    out = ["", "# Window rows", "",
+           f"- options: --window-rows {','.join(str(h) for h in stats['lengths'])}, --window-components "
+           f"{'all' if stats['components'] is None else ','.join(stats['components'])}",
+           f"- cells used {stats['cells_used']}, not selected {stats['cells_not_selected']}, skipped "
+           f"{sum(stats['cells_skipped'].values())}"]
+    for reason, n in sorted(stats["cells_skipped"].items()):
+        out.append(f"  - skipped ({reason}): {n}")
+    out += ["", "A row is tight when its slack is below 1e-7.", "",
+            "| length | rows | nonzeros | tight at the LP solution | tight at the schedule | largest violation LP / schedule |",
+            "|---:|---:|---:|---:|---:|---|"]
+    for h in stats["lengths"]:
+        lp, sc = lp_slack.get(h), sc_slack.get(h)
+        out.append(f"| {h} | {stats['rows'][h]} | {stats['nonzeros'][h]} | {'-' if lp is None else lp['tight']} | "
+                   f"{'-' if sc is None else sc['tight']} | "
+                   f"{'-' if lp is None else format(lp['max_violation'], '.3g')} / "
+                   f"{'-' if sc is None else format(sc['max_violation'], '.3g')} |")
+    return out
+
+
+def yearly_lines(stats, lp_slack, sc_slack):
+    """The section "Yearly rows" of the report as Markdown lines: the statistics of add_yearly_rows, then per kind the
+    rows, the nonzeros, the rows tight at the LP solution and at the schedule, and the largest violations."""
+    out = ["", "# Yearly rows", ""] + [f"- {line.strip()}" for line in yearly_stats_lines(stats)]
+    out += ["", "A row is tight when its activity is within 1e-7 of its right-hand side.", "",
+            "| kind | rows | nonzeros | tight at the LP solution | tight at the schedule | largest violation LP / schedule |",
+            "|---|---:|---:|---:|---:|---|"]
+    for kind in ("balance", "smir"):
+        if not stats["rows"][kind]:
+            continue
+        lp, sc = lp_slack.get(kind), sc_slack.get(kind)
+        out.append(f"| {kind} | {stats['rows'][kind]} | {stats['nonzeros'][kind]} | {'-' if lp is None else lp['tight']} | "
+                   f"{'-' if sc is None else sc['tight']} | "
+                   f"{'-' if lp is None else format(lp['max_violation'], '.3g')} / "
+                   f"{'-' if sc is None else format(sc['max_violation'], '.3g')} |")
+    cells = cell_lines(stats)
+    return out + (["", "Rounding cut of each cell:", ""] + cells if cells else [])
 
 
 def report_lines(args, names, lp_obj, sc_obj, lp_split, sc_split, lp_counts, sc_counts, expected, source_of_expected):
@@ -553,9 +609,21 @@ def main():
     parser.add_argument("--trace-auto", type=int, default=0, metavar="N",
                         help="trace the N tire cells with the largest difference between the schedule's and the LP's "
                              "sum of replacement binaries")
+    parser.add_argument("--window-rows", metavar="LENGTHS", default=None,
+                        help="add the window rows of window_rows.py with these lengths (comma list, for example "
+                             "1,2,4,8,13) after the build, before the relaxation; the report gets a section Window rows")
+    parser.add_argument("--window-components", metavar="SUBSTRINGS", default=None,
+                        help="with --window-rows: only the components whose name contains one of these substrings "
+                             "(comma list, case-insensitive; default all)")
+    add_yearly_arguments(parser)
     parser.add_argument("--out", metavar="REPORT.md", default=None,
                         help="report file (default: <input stem>_gap_split.md beside the input)")
     args = parser.parse_args()
+    yearly_kind, yearly_components = check_yearly_arguments(parser, args)
+    window_lengths = parse_window_lengths(args.window_rows)
+    window_components = parse_window_components(args.window_components)
+    if window_lengths is None and window_components is not None:
+        parser.error("--window-components needs --window-rows")
 
     from fleet_management.config import read_input
 
@@ -584,12 +652,24 @@ def main():
     expected, source_of_expected = expected_cost(args.schedule, args.expected_cost)
     cfg, ctx = build_model(data)
     names = list(cfg.component_names) or [f"component {l}" for l in range(cfg.L)]
+    window_stats = None
+    if window_lengths is not None:
+        window_stats = add_window_rows(ctx, window_lengths, window_components, names)
+        for line in stats_lines(window_stats):
+            print(line, flush=True)
+    yearly_stats = None
+    if yearly_kind is not None:
+        yearly_stats = add_yearly_rows(ctx, yearly_kind, yearly_components, names)
+        for line in yearly_stats_lines(yearly_stats):
+            print(line, flush=True)
 
     print("---- step 1: LP ----", flush=True)
     relaxed = solve_lp(ctx.model, args.time_limit, threads)
     lp_obj = float(relaxed.ObjVal)
     lp_split = objective_split(relaxed)
     lp_counts = binary_counts(relaxed, cfg.L)
+    lp_slack = window_row_slack(relaxed) if window_stats is not None else None
+    lp_yearly = yearly_row_slack(relaxed) if yearly_stats is not None else None
     tracing = bool(args.trace or args.trace_auto)
     if not tracing:
         relaxed.dispose()
@@ -603,6 +683,8 @@ def main():
     sc_obj = float(model.ObjVal)
     sc_split = objective_split(model)
     sc_counts = binary_counts(model, cfg.L)
+    sc_slack = window_row_slack(model) if window_stats is not None else None
+    sc_yearly = yearly_row_slack(model) if yearly_stats is not None else None
     trace_lines = trace_console = []
     if tracing:
         print("---- step 3: trace ----", flush=True)
@@ -619,6 +701,18 @@ def main():
                          "relative 1e-6 (the schedule does not map onto this model, or the run options differ)")
     lines = report_lines(args, names, lp_obj, sc_obj, lp_split, sc_split, lp_counts, sc_counts, expected,
                          source_of_expected)
+    if window_stats is not None:
+        lines += window_lines(args, window_stats, lp_slack, sc_slack)
+        worst = max([v["max_violation"] for v in list(lp_slack.values()) + list(sc_slack.values())] or [0.0])
+        if worst > 1e-6:
+            print(f"WARNING: a window row is violated by {worst:.3g} (limit 1e-6): the rows are not valid here",
+                  flush=True)
+    if yearly_stats is not None:
+        lines += yearly_lines(yearly_stats, lp_yearly, sc_yearly)
+        worst = max([v["max_violation"] for v in list(lp_yearly.values()) + list(sc_yearly.values())] or [0.0])
+        if worst > 1e-6:
+            print(f"WARNING: a yearly row is violated by {worst:.3g} (limit 1e-6): the rows are not valid here",
+                  flush=True)
     text = "\n".join(lines + trace_lines) + "\n"
     print("\n".join(lines))
     print("\n".join(trace_console))

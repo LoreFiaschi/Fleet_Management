@@ -4,6 +4,8 @@ Usage: python solve_case.py INPUT [--time-limit SECONDS] [--threads N] [--iis] [
        [--symmetry-breaking] [--gurobi-symmetry N] [--relaxation-rows] [--relaxation-set v1,v2,v3] [--lp-only]
        [--branch-priority "replacement=30,repair=20,depot=10,mission=0"] [--partition {none,vehicles,days}]
        [--partition-parts N] [--partition-place N] [--vehicle-groups-by-type] [--tag NAME] [--tie-break EPS[,SEED]]
+       [--window-rows LENGTHS] [--window-components SUBSTRINGS] [--yearly-rows {balance,smir,both}]
+       [--yearly-components SUBSTRINGS]
 
 With --tie-break EPS[,SEED] (SEED default 0) every nonzero objective coefficient c_j of the built model is
 replaced by c_j (1 + EPS u_j), u_j drawn uniformly in [0, 1) from numpy.random.default_rng(SEED) in the order of
@@ -14,6 +16,16 @@ exact true cost of the best schedule, K + sum c_j X_j with the original c_j, the
 and the valid true bound K + (B_pert - K) / (1 + EPS). The result file keeps the perturbed objective and bound;
 the true values are in the log (lines "true cost of the best schedule", "valid true bound", "true gap").
 Not with --lp-only.
+
+With --window-rows LENGTHS (a comma list, for example 1,2,4,8,13) the script adds the window rows of window_rows.py to the
+model after the build and before the solve (also with --lp-only), and prints the number of rows and nonzeros per
+length and the cells used and skipped. --window-components SUBSTRINGS (a comma list of substrings of the component
+names, case-insensitive; default all) limits the rows to those components. Without the options nothing changes.
+
+With --yearly-rows {balance,smir,both} the script adds the yearly wear rows of yearly_rows.py (the balance row yb_{i}_{l}
+and the rounding cut ys_{i}_{l} of each cell) after the build and before the solve (also with --lp-only), and prints the
+rows, nonzeros, cells used and skipped, and b and f of the cuts. --yearly-components SUBSTRINGS limits them to those
+components. Without the options nothing changes.
 
 With --rotation-start the script builds the depot-rotation warm start from the input (build_rotation_warm_start of
 fleet_management.rotation_warm_start: lanes, missions, interventions, then the cost-aware improvement step) and passes it
@@ -325,12 +337,13 @@ def lp_component_table(relaxed, names):
                            vals.get("z", {}), objs.get("z", {}), vals.get("mu", {}), caps, state)
 
 
-def lp_only(data, time_limit, threads, presolve_first=False):
+def lp_only(data, time_limit, threads, presolve_first=False, window=None, yearly=None):
     """Build the model of `data`, relax it, solve the LP and print the LP summary. Writes no file.
 
     With `presolve_first` the MIP is presolved first (Model.presolve) and the presolved model is
     relaxed, so the LP is the root LP of the MIP; the component table needs the original names and is
-    then left out."""
+    then left out. `window` is None or (lengths, components): the window rows are added after the build.
+    `yearly` is None or (kind, components): the yearly rows of yearly_rows.py are added after the build."""
     from fleet_management.config import load_config
     from fleet_management.degradation_model import base
 
@@ -339,6 +352,16 @@ def lp_only(data, time_limit, threads, presolve_first=False):
     ctx = base.build_fleet(cfg, base.resolve_run_options(cfg))
     ctx.model.update()
     print(f"model built in {time.perf_counter() - t0:.1f} s", flush=True)
+    if window is not None:
+        from window_rows import add_window_rows, stats_lines
+        names = list(cfg.component_names) or [f"component {l}" for l in range(cfg.L)]
+        for line in stats_lines(add_window_rows(ctx, window[0], window[1], names)):
+            print(line, flush=True)
+    if yearly is not None:
+        from yearly_rows import add_yearly_rows, stats_lines as yearly_stats_lines
+        names = list(cfg.component_names) or [f"component {l}" for l in range(cfg.L)]
+        for line in yearly_stats_lines(add_yearly_rows(ctx, yearly[0], yearly[1], names)):
+            print(line, flush=True)
     source = ctx.model
     if presolve_first:
         t1 = time.perf_counter()
@@ -651,7 +674,22 @@ def main():
                         help="multiply every nonzero objective coefficient of the built model by 1 + EPS u, u uniform "
                              "in [0, 1) (numpy default_rng(SEED), SEED default 0); print the exact true cost and a "
                              "valid true bound at the end; not with --lp-only")
+    parser.add_argument("--window-rows", metavar="LENGTHS", default=None,
+                        help="add the window rows of window_rows.py with these lengths (comma list, for example "
+                             "1,2,4,8,13) after the build, before the solve")
+    parser.add_argument("--window-components", metavar="SUBSTRINGS", default=None,
+                        help="with --window-rows: only the components whose name contains one of these substrings "
+                             "(comma list, case-insensitive; default all)")
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from yearly_rows import add_arguments as add_yearly_arguments, check_arguments as check_yearly_arguments
+    add_yearly_arguments(parser)
     args = parser.parse_args()
+    yearly_kind, yearly_components = check_yearly_arguments(parser, args)
+    from window_rows import parse_window_components, parse_window_lengths
+    window_lengths = parse_window_lengths(args.window_rows)
+    window_components = parse_window_components(args.window_components)
+    if window_lengths is None and window_components is not None:
+        parser.error("--window-components needs --window-rows")
     if args.tie_break is not None and args.lp_only:
         parser.error("--tie-break is exclusive with --lp-only")
     tie_break = parse_tie_break(args.tie_break) if args.tie_break is not None else None
@@ -734,8 +772,14 @@ def main():
           flush=True)
     print(f"gurobi_params: {data['gurobi_params']}", flush=True)
     print(f"tie_break (EPS, SEED): {tie_break}", flush=True)
+    if window_lengths is not None:
+        print(f"window rows: lengths {window_lengths}, components {window_components}", flush=True)
+    if yearly_kind is not None:
+        print(f"yearly rows: kind {yearly_kind}, components {yearly_components}", flush=True)
     if args.lp_only:
-        lp_only(data, args.time_limit, threads, presolve_first=args.presolve_first)
+        lp_only(data, args.time_limit, threads, presolve_first=args.presolve_first,
+                window=None if window_lengths is None else (window_lengths, window_components),
+                yearly=None if yearly_kind is None else (yearly_kind, yearly_components))
         return
     warm_start, greedy = None, None
     if args.start:
@@ -752,6 +796,18 @@ def main():
     if tie_break is not None:
         from fleet_management.degradation_model import base
         install_tie_break(base, *tie_break)
+    if window_lengths is not None:
+        from fleet_management.config import load_config
+        from fleet_management.degradation_model import base
+        from window_rows import install_window_rows
+        cfg_names = list(load_config(data).component_names)
+        install_window_rows(base, window_lengths, window_components, cfg_names)
+    if yearly_kind is not None:
+        from fleet_management.config import load_config
+        from fleet_management.degradation_model import base
+        from yearly_rows import install_yearly_rows
+        cfg_names = list(load_config(data).component_names)
+        install_yearly_rows(base, yearly_kind, yearly_components, cfg_names)
     if args.greedy_start:
         from fleet_management.config import load_config
         from fleet_management.greedy_warm_start import build_greedy_warm_start
